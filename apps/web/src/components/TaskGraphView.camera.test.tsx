@@ -3,7 +3,7 @@
  * density band must not rebuild card or edge layer rendering.
  */
 
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import type { MutableRefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -100,6 +100,25 @@ describe("TaskGraphView camera rendering", () => {
     expect(transformOf(view.container)).not.toBe(before);
     expect(layerRenders.cards).toBe(0);
     expect(layerRenders.edges).toBe(0);
+
+    // Entering and leaving pointer capture must not invalidate every card.
+    const panned = transformOf(view.container);
+    stage.setPointerCapture = vi.fn();
+    stage.hasPointerCapture = () => false;
+    const pointer = (type: string, clientX: number) =>
+      fireEvent(stage, Object.assign(new MouseEvent(type, { bubbles: true, clientX }), { pointerId: 1 }));
+    pointer("pointerdown", 200);
+    pointer("pointermove", 240);
+    const card = stage.querySelector('[data-task-id="task-root"]')!;
+    fireEvent.pointerEnter(card);
+    act(() => vi.advanceTimersByTime(100));
+    pointer("pointerup", 240);
+    expect(transformOf(view.container)).not.toBe(panned);
+    expect(layerRenders.cards).toBe(0);
+    expect(layerRenders.edges).toBe(0);
+    fireEvent.pointerEnter(card);
+    act(() => vi.advanceTimersByTime(100));
+    expect(card.getAttribute("data-hovered")).toBe("true");
   });
 });
 

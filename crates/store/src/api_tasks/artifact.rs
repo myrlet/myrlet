@@ -1,4 +1,6 @@
-//! Confirmed Artifact download and interrupted-publication recovery.
+//! Confirmed Artifact delete and download, and interrupted-publication recovery.
+
+use std::path::{Path, PathBuf};
 
 use protocol::{ArtifactUploadReceipt, HubEventEnvelope, TaskId, WorkerId};
 
@@ -16,6 +18,7 @@ impl HubStore {
         upload: VerifiedArtifact,
         now_ms: i64,
     ) -> Result<(ArtifactUploadReceipt, Option<HubEventEnvelope>), StoreError> {
+        let _publication = self.artifact_publication_gate.read().await;
         let prepared = self
             .db
             .call(move |conn| {
@@ -39,6 +42,40 @@ impl HubStore {
             .call(move |conn| deliverable::confirm_artifact(conn, &prepared))
             .await?;
         Ok((receipt, event))
+    }
+
+    /// Delete one confirmed Artifact under the backup and publication gates, then reconcile
+    /// an orphan file if direct unlink failed.
+    pub async fn delete_artifact(
+        &self,
+        root: PathBuf,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        artifact_id: String,
+        now_ms: i64,
+    ) -> Result<Vec<HubEventEnvelope>, StoreError> {
+        let (events, cleanup_pending) = {
+            let _backup = self.backup_gate.write().await;
+            let _publication = self.artifact_publication_gate.write().await;
+            let delete_root = root.clone();
+            self.db
+                .call(move |conn| {
+                    let (event, pending) = deliverable::delete_artifact(
+                        conn,
+                        &delete_root,
+                        &worker_id,
+                        &task_id,
+                        &artifact_id,
+                        now_ms,
+                    )?;
+                    Ok::<_, StoreError>((event.into_iter().collect(), pending))
+                })
+                .await?
+        };
+        if cleanup_pending {
+            self.reconcile_orphan_artifacts(root).await?;
+        }
+        Ok(events)
     }
 
     /// Download one confirmed Artifact.
@@ -79,23 +116,97 @@ impl HubStore {
     /// hash. Matching updates take the permit again only for those rows.
     pub async fn reconcile_artifacts(
         &self,
-        artifacts_root: std::path::PathBuf,
+        artifacts_root: PathBuf,
         now_ms: i64,
     ) -> Result<(), StoreError> {
-        let rows = self
-            .db
-            .call(|conn| deliverable::reconcile_artifacts::list_unconfirmed(conn))
-            .await?;
-        let matched = tokio::task::spawn_blocking(move || {
-            deliverable::reconcile_artifacts::matching_files(&artifacts_root, rows)
+        let _publication = self.artifact_publication_gate.write().await;
+        let scan_root = artifacts_root.clone();
+        let orphans = tokio::task::spawn_blocking(move || {
+            deliverable::reconcile_artifacts::cleanup_upload_temps(&scan_root)?;
+            deliverable::reconcile_artifacts::orphan_candidates(&scan_root)
         })
         .await
         .map_err(|_| StoreError::internal("artifact reconcile task failed"))??;
-        if matched.is_empty() {
+        self.reconcile_unconfirmed_artifacts_locked(&artifacts_root, now_ms)
+            .await?;
+        self.reconcile_orphan_artifacts_locked(artifacts_root, orphans)
+            .await
+    }
+
+    /// Bounded resident reconciliation used before retention deletes unconfirmed rows.
+    pub(crate) async fn reconcile_unconfirmed_artifacts(
+        &self,
+        artifacts_root: PathBuf,
+        now_ms: i64,
+    ) -> Result<(), StoreError> {
+        let _publication = self.artifact_publication_gate.write().await;
+        self.reconcile_unconfirmed_artifacts_locked(&artifacts_root, now_ms)
+            .await
+    }
+
+    async fn reconcile_unconfirmed_artifacts_locked(
+        &self,
+        artifacts_root: &Path,
+        now_ms: i64,
+    ) -> Result<(), StoreError> {
+        let mut after = None;
+        loop {
+            let query_after = after.clone();
+            let rows = self
+                .db
+                .call(move |conn| {
+                    deliverable::reconcile_artifacts::list_unconfirmed(conn, query_after)
+                })
+                .await?;
+            let Some(last) = rows.last().cloned() else {
+                break;
+            };
+            let hash_root = artifacts_root.to_path_buf();
+            let matched = tokio::task::spawn_blocking(move || {
+                deliverable::reconcile_artifacts::matching_files(&hash_root, rows)
+            })
+            .await
+            .map_err(|_| StoreError::internal("artifact reconcile task failed"))??;
+            if !matched.is_empty() {
+                self.db
+                    .call(move |conn| {
+                        deliverable::reconcile_artifacts::confirm(conn, &matched, now_ms)
+                    })
+                    .await?;
+            }
+            after = Some((last.created_at_ms, last.task_id, last.artifact_id));
+        }
+        Ok(())
+    }
+
+    async fn reconcile_orphan_artifacts(&self, artifacts_root: PathBuf) -> Result<(), StoreError> {
+        let scan_root = artifacts_root.clone();
+        let orphans = tokio::task::spawn_blocking(move || {
+            deliverable::reconcile_artifacts::orphan_candidates(&scan_root)
+        })
+        .await
+        .map_err(|_| StoreError::internal("artifact orphan scan task failed"))??;
+        if orphans.is_empty() {
+            return Ok(());
+        }
+        let _publication = self.artifact_publication_gate.write().await;
+        self.reconcile_orphan_artifacts_locked(artifacts_root, orphans)
+            .await
+    }
+
+    async fn reconcile_orphan_artifacts_locked(
+        &self,
+        artifacts_root: PathBuf,
+        orphans: Vec<deliverable::reconcile_artifacts::OrphanCandidate>,
+    ) -> Result<(), StoreError> {
+        if orphans.is_empty() {
             return Ok(());
         }
         self.db
-            .call(move |conn| deliverable::reconcile_artifacts::confirm(conn, &matched, now_ms))
+            .call(move |conn| {
+                deliverable::reconcile_artifacts::remove_orphans(conn, &artifacts_root, &orphans)
+                    .map(|_| ())
+            })
             .await
     }
 }

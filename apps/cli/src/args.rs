@@ -21,8 +21,8 @@ mod verb;
 pub use command::{
     AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
     CompletionShell, CreateCommand, DeleteCommand, DownloadCommand, DownloadTarget, ExportCommand,
-    ExportFormat, ListCommand, McpConfigClient, ShowCommand, TasksCommand, UpdateCommand,
-    WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
+    ExportFormat, ListCommand, McpConfigClient, RoleUpdate, ShowCommand, TasksCommand,
+    UpdateCommand, WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
 };
 
 use verb::Verb;
@@ -40,6 +40,7 @@ never uses HTTP. Results go to stdout; diagnostics go to stderr.
 
 Examples:
   myrlet list tasks --status idle
+  myrlet submit --title Review --prompt 'Review the PR' --completion-policy manual
   myrlet show <task-id> --round 2
   myrlet rounds <task-id>
   myrlet show prompt:hub
@@ -57,13 +58,13 @@ Examples:
   myrlet done <task-id> --close
 
 Environment:
-  MYRLET_HUB_URL       Hub base URL (default http://127.0.0.1:4140)
-  MYRLET_ADMIN_TOKEN   optional Admin override; never grants Local Root
+  MYRLET_HUB_URL       Hub URL (falls back to stored origin, then http://127.0.0.1:4140)
+  MYRLET_ADMIN_TOKEN   API credential override at its issued tier; never Local Root
   MYRLET_CREDENTIAL_MODE  set to `worker` by a launching Worker; uses only that Worker credential
   MYRLET_HUB_CA_FILE   optional additional PEM CA bundle
   MYRLET_HOME          credentials and local control sockets
 
-Exit codes: 0 success, 1 runtime error, 2 usage error, 8 watch wait timeout.";
+Exit codes: 0 success, 1 runtime error, 2 usage error, 8 watch or append --wait timeout.";
 
 /// Myrlet Hub CLI for humans and Owner Agents
 #[derive(Parser)]
@@ -101,8 +102,11 @@ pub struct ParsedCli {
 
 /// Read and decode one JSON host file (a TaskDefinition or Schedule template).
 pub(super) fn read_json_file<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, CliError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| CliError::Runtime(format!("failed to read {path}: {error}")))?;
+    let text = crate::input::read_file_text(
+        path,
+        protocol::MAX_REQUEST_BODY_BYTES,
+        &format!("JSON file {path:?}"),
+    )?;
     serde_json::from_str(&text)
         .map_err(|error| CliError::Runtime(format!("failed to decode {path}: {error}")))
 }
@@ -133,7 +137,7 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
             command: Command::Version,
         }),
         Err(error) if !error.use_stderr() => Ok(ParsedCli {
-            json: false,
+            json: args.iter().any(|arg| arg == "--json"),
             command: Command::Help(error.render().to_string()),
         }),
         Err(error) => {

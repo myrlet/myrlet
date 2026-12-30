@@ -8,7 +8,9 @@ import {
   MINIMAP_HEIGHT,
   MINIMAP_PADDING,
   MINIMAP_WIDTH,
+  extendsBeyondView,
   fitWholeAtlas,
+  focusPan,
   initialAtlasView,
   minimapPointFor,
   minimapRectFor,
@@ -18,6 +20,26 @@ import {
   visibleWorldRect,
   worldPointFromMinimap,
 } from "./atlasViewport";
+
+describe("keyboard focus with History open", () => {
+  const phone = { left: 0, top: 96, right: 390, bottom: 262 };
+  const card = { left: 12, top: 68, right: 378, bottom: 276 };
+
+  it("keeps the status at the top of an oversized card and reveals nested actions independently", () => {
+    expect(focusPan(phone, card, card)).toEqual({ dx: 0, dy: 36 });
+    const zoom = { left: 308, top: 267, right: 336, bottom: 295 };
+    expect(focusPan(phone, card, zoom)).toEqual({ dx: 0, dy: -41 });
+    expect(focusPan(phone, card, { ...zoom, top: 200, bottom: 228 })).toEqual({ dx: 0, dy: 0 });
+  });
+
+  it("clears the map to the right on a short stage or above it on a narrow one", () => {
+    const map = { left: 8, top: 436, right: 202, bottom: 730 };
+    const target = { left: 35, top: 302, right: 355, bottom: 462 };
+    const area = { ...phone, bottom: 738 };
+    expect(focusPan(area, target, target, map)).toEqual({ dx: 0, dy: -34 });
+    expect(focusPan({ ...area, right: 768 }, target, target, map)).toEqual({ dx: 175, dy: 0 });
+  });
+});
 
 describe("Atlas viewport anchor, dynamic Fit, and minimap sync", () => {
   it("pins the viewport safe-area anchor point across zoom-out and zoom-in steps with zero drift", () => {
@@ -139,4 +161,13 @@ describe("minimap math at high zoom", () => {
     expect(rect.left + rect.width).toBeLessThanOrEqual(MINIMAP_WIDTH - MINIMAP_PADDING);
     expect(rect.top + rect.height).toBeLessThanOrEqual(MINIMAP_HEIGHT - MINIMAP_PADDING);
   });
+});
+
+it("offers the map only when the full graph exceeds a visible edge", () => {
+  const bounds = { minX: -120, minY: 20, width: 720, height: 320 };
+  const view = { x: -120, y: 20, width: 720, height: 320 };
+  expect(extendsBeyondView(bounds, view)).toBe(false);
+  for (const delta of [{ x: -119 }, { y: 21 }, { width: 719 }, { height: 319 }]) {
+    expect(extendsBeyondView(bounds, { ...view, ...delta })).toBe(true);
+  }
 });

@@ -147,6 +147,10 @@ describe("AdminAccessPanel", () => {
     fireEvent.click(trigger);
     const cancel = screen.getByRole("button", { name: "Cancel" });
     expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Confirm revoke" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
     fireEvent.keyDown(cancel, { key: "Escape" });
     expect(screen.queryByRole("group", { name: /Confirm revoke/ })).toBeNull();
     expect(screen.getByRole("dialog", { name: "Admin access" })).toBeTruthy();

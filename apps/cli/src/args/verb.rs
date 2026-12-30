@@ -29,7 +29,7 @@ pub(super) enum Verb {
     /// protocol frames to standard output; diagnostics go to standard error. Tools reuse
     /// the existing Hub URL, credential selection, and server-side authorization.
     ///
-    /// Credential: the selected Worker, Owner, or Admin credential for each tool call.
+    /// Credential: the selected Worker, Readonly, Owner or Admin credential for each tool call.
     Mcp {
         #[command(subcommand)]
         command: Option<McpVerb>,
@@ -47,7 +47,7 @@ pub(super) enum Verb {
     /// skew against the Hub response `Date` header, local `worker.yaml` validity and Executor
     /// executability (when present), and `MYRLET_HOME` permissions.
     ///
-    /// Credential: none required; the selected Worker, Owner, or Admin credential is validated read-only when present.
+    /// Credential: none required; the selected Worker, Readonly, Owner or Admin credential is validated read-only when present.
     Doctor,
     /// Print a shell completion script for zsh, bash, or fish
     ///
@@ -56,17 +56,17 @@ pub(super) enum Verb {
     ///
     /// Credential: none.
     Completions(CompletionsArgs),
-    /// List tasks, messages, workers, spaces, prompts, roles, capabilities, schedules, webhooks, event-subscriptions, or webhook-deliveries
+    /// List tasks, messages, workers, spaces, prompts, roles, capabilities, credentials, schedules, webhooks, event-subscriptions, or webhook-deliveries
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
     /// Show one Task, one Round, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, or settings
     ///
     /// A prompt or document prints its Markdown, or the full record with --json.
     /// `--round <n>` prints that Round's summary, latest Progress, and Result.
-    /// `space:<id> --grants` lists that Space's explicit Worker grants for Owner/Admin.
+    /// `space:<id> --grants` lists that Space's explicit Worker grants for global readers.
     /// `doc:<id> --revisions` lists retained prior revisions; `--revision <n>` prints one.
     ///
-    /// Credential: Worker, Owner, or Admin for a Task or Space; Owner or Admin for an Inbox message; Owner or Admin otherwise (document targets require Owner-tier or Admin).
+    /// Credential: Admin for policy, settings and webhooks; none for local worker-config. Otherwise Readonly, Owner or Admin; scoped Workers can read Tasks and Spaces but not grants.
     Show(ShowArgs),
     /// Download one confirmed Artifact, or the raw Harness stdout archive with --archive
     ///
@@ -76,7 +76,7 @@ pub(super) enum Verb {
     /// With --archive, the Artifact ID is omitted and the response is fetched from
     /// GET /v1/tasks/:id/archive.
     ///
-    /// Credential: Worker, Owner, or Admin; the Task must be fully readable.
+    /// Credential: Readonly, Owner, Admin or scoped Worker; the Task must be fully readable.
     Download(DownloadArgs),
     /// Write a consistent Hub backup archive (.tar.gz) of the Hub data root
     ///
@@ -119,7 +119,7 @@ pub(super) enum Verb {
     /// --since <ms> keeps Tasks updated, Rounds started, or Space Chat messages created at
     /// or after the Unix-ms timestamp.
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Readonly, Owner or Admin.
     Export(ExportArgs),
     /// Create a draft Task, Inbox message, space:<id>, capability:<name>, role:<name>, schedule, webhook:<id>, credential, webtoken, or password
     ///
@@ -128,18 +128,23 @@ pub(super) enum Verb {
     /// sends a notice (default) or an immutable decision request with up to 16 choices.
     /// create space:<id> --name <name>; create
     /// capability:<name> --description <text>; create schedule --name <n> --file <path>
-    /// --next-trigger-at-ms <ms>; create credential --local; create webtoken --local; create
+    /// --next-trigger-at-ms <ms>; create credential [--local]; create webtoken --local; create
     /// password --local. A passphrase is read twice from the controlling terminal with echo disabled,
     /// never from an argument. Prompts are written with `update prompt:<id>`.
     ///
-    /// Credential: Owner or Admin for task; Worker or Owner for message; Owner-tier Worker or
-    /// Admin for schedule; Admin for space or capability; Local Root with --local for
-    /// credential, webtoken, or password.
+    /// Credential: Owner or Admin for task; claiming Worker for message; Owner or
+    /// Admin for schedule; Admin for space, capability, Role, webhook or credential. Local Root
+    /// with --local may issue credentials and is required for webtoken or password.
     Create(Box<resource::CreateArgs>),
     /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, webhook:<id>, prompt:<id>, role:<name>, doc:<id>, the approval policy, or runtime settings
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
-    /// one edit is required. update worker:<id> sets --permission-tier or --name;
+    /// one edit is required. update role:<name> reads the current Role and preserves omitted fields
+    /// with inline flags. --tag and --capability replace their respective lists. Use
+    /// --clear-capabilities, --clear-preferred-worker, --clear-preferred-executor-kind or
+    /// --clear-preferred-executor-name to clear routing fields. Use --file alone for full
+    /// replacement, resetting omitted fields to defaults.
+    /// update worker-config edits local worker.yaml offline. update worker:<id> sets --permission-tier or --name;
     /// update space:<id> sets --name, --grant-worker <id> --access read|collaborate,
     /// or --revoke-worker <id>; update prompt:<id> --file <path> creates or replaces the
     /// scope's Prompt; update doc:<id> --file <path> --expected-revision <n> replaces a
@@ -148,8 +153,8 @@ pub(super) enum Verb {
     /// mode/allowAdminToken/OAuth allowlists without restarting the Hub. update message:<id> sets the Admin-only shared read marker or
     /// withdraws the sending Worker's own unanswered decision request.
     ///
-    /// Credential: Owner or Admin for a Task, schedule, or Document; Admin for read state, settings, and other
-    /// non-Task targets; the originating sending Worker for Inbox withdrawal.
+    /// Credential: Owner or Admin for a Task, schedule, or Document; Admin for read state, settings and
+    /// other Hub configuration; the sending Worker for Inbox withdrawal; none for worker-config.
     Update(Box<resource::UpdateArgs>),
     /// Answer one Inbox decision request and forward the response to the originating Task
     ///
@@ -158,20 +163,20 @@ pub(super) enum Verb {
     /// recorded; inspect appendResult for the Task Append outcome, which never proves the
     /// requested work happened.
     ///
-    /// Credential: Owner-tier Worker or Admin.
+    /// Credential: Owner or Admin.
     Answer(AnswerArgs),
-    /// Post to or read a Space Chat timeline ("collaboration.md#space-chat-and-unified-messages")
+    /// Post messages and Task mentions or read Space Chat history
     ///
     /// chat post --space <id> [--from-task <id>] --message <text> [--intent notice|decision] [--choice <id>=<label>]...
     /// chat list --space <id> [--limit <n>] [--before <cursor>]
     ///
     /// Credential: a Task sender needs an active claim and Space collaborate authority;
-    /// Owner-tier Workers and Admin may post standalone; any Space reader may list.
+    /// Owner and Admin may post standalone; any Space reader may list.
     Chat {
         #[command(subcommand)]
         command: ChatVerb,
     },
-    /// Owner Task management primitives
+    /// Summarize Worker capacity, Tasks, decisions and mentions with owner brief
     ///
     /// `owner brief` prints one compact cross-Space operational snapshot for an Owner
     /// Agent: connected and offline Workers with slot usage, operational Tasks grouped by
@@ -179,7 +184,7 @@ pub(super) enum Verb {
     /// messages, and pointers to each Space's `doc:space:<id>:memory` and
     /// `doc:space:<id>:board`.
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Readonly, Owner or Admin.
     Owner {
         #[command(subcommand)]
         command: OwnerVerb,
@@ -197,11 +202,14 @@ pub(super) enum Verb {
     },
     /// Delete space:<id>, prompt:<id>, role:<name>, capability:<name>, schedule:<id>, webhook:<id>, or event-subscription:<id>
     ///
-    /// Credential: Admin, or Owner-tier for schedule:<id>.
+    /// Deleting a Space also removes its grants and Prompt. Deleting a Role leaves existing Tasks intact.
+    ///
+    /// Credential: Admin, or Owner for schedule:<id>.
     Delete(DeleteArgs),
     /// Submit a Task inline (--title/--prompt) or from a TaskDefinition (--file)
     ///
-    /// Every claimed Harness-backed Task starts a fresh native Session.
+    /// Every claimed Harness-backed Task starts a fresh native Session. Role defaults override
+    /// the normal priority, general Space and auto policy when those flags are omitted.
     ///
     /// Credential: Owner or Admin.
     Submit(Box<task::SubmitArgs>),
@@ -242,7 +250,7 @@ pub(super) enum Verb {
     ///
     /// Credential: Owner or Admin.
     Trigger(TaskKey),
-    /// Cancel a non-terminal Task
+    /// Cancel a non-terminal Task instead of draining accepted work with close
     ///
     /// Credential: Owner or Admin.
     Cancel(CancelArgs),
@@ -252,25 +260,25 @@ pub(super) enum Verb {
     ///
     /// Credential: Owner or Admin.
     Retry(TaskKey),
-    /// Take ownership of a Task
+    /// Change Task ownership metadata without moving the claim or changing permissions
     ///
     /// Credential: Owner or Admin.
     Take(TaskKey),
     /// Bounded ancestors or descendants of a Task
     ///
-    /// Credential: Worker, Owner, or Admin.
+    /// Credential: Readonly, Owner, Admin or scoped Worker.
     Tree(TreeArgs),
     /// The Task's ordered Activity timeline
     ///
-    /// Credential: Worker, Owner, or Admin.
+    /// Credential: Readonly, Owner, Admin or scoped Worker.
     Activity(ActivityArgs),
     /// The Task's durable Rounds, ascending
     ///
-    /// Credential: Worker, Owner, or Admin.
+    /// Credential: Readonly, Owner, Admin or scoped Worker.
     Rounds(RoundsArgs),
     /// Whether a Task is claimable now and which prerequisites block it
     ///
-    /// Credential: Worker, Owner, or Admin.
+    /// Credential: Readonly, Owner, Admin or scoped Worker.
     Eligibility(EligibilityArgs),
     /// Steer the active native turn of a live Task, or start the next Round from idle
     ///
@@ -293,7 +301,7 @@ pub(super) enum Verb {
     Close(CloseArgs),
     /// Interrupt the active native turn of a live Task, preserving its Execution and Session
     ///
-    /// An already-idle Task is an idempotent success. Resume with `myrlet append`.
+    /// Resume with `myrlet append`. Interrupt keeps the Slot but does not satisfy an idle dependency.
     ///
     /// Credential: Owner, Admin, or Worker with collaborate on the Task's Space.
     Pause(PauseArgs),
@@ -306,7 +314,7 @@ pub(super) enum Verb {
     /// Task IDs, --until idle, --until settled, --until inbox, --until any, --until attention,
     /// or --round <n> waits on the visible fleet, Inbox, or high-signal attention signals;
     /// --space scopes --until attention Space Chat mention polling; --after supplies the Inbox
-    /// cursor for inbox/any (Admin and Owner-tier Worker credentials share Inbox visibility).
+    /// cursor for inbox/any (global readers share Inbox visibility).
     /// --after-event resumes the Hub event stream from a previously observed eventSeq for the
     /// global stream and --until attention, settled, or any; optional --epoch carries the saved
     /// epochId so a restarted Hub can report resyncRequired. --until attention attaches the live
@@ -314,8 +322,19 @@ pub(super) enum Verb {
     /// unavailable. --json events include eventSeq and epochId. --timeout bounds the whole wait
     /// and reaching it exits 8.
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Task visibility for targeted waits; Readonly, Owner or Admin for global waits.
     Watch(WatchArgs),
+    /// Read the Hub prompt, Spaces, Roles, and stats in one brief
+    ///
+    /// With --space, include its prompt, memory and board when available.
+    /// Missing or forbidden Space documents are omitted. --json emits one object.
+    ///
+    /// Credential: Readonly, Owner or Admin.
+    Brief {
+        /// Include orientation for this Space
+        #[arg(long, value_name = "ID", value_parser = super::locator::canonical_space)]
+        space: Option<protocol::SpaceId>,
+    },
     /// Read-only Hub operations overview, or usage and latency analytics with --usage
     ///
     /// --usage reports Task terminal-state counts, total Rounds, token totals and cache hit
@@ -323,47 +342,47 @@ pub(super) enum Verb {
     /// --since filter the Task cohort; --since accepts a duration such as 24h or an
     /// RFC3339 timestamp.
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Readonly, Owner or Admin.
     Stats(StatsArgs),
     /// Print the complete claim-captured Context as Markdown
     ///
     /// --json prints the structured context object.
     ///
-    /// Credential: none; uses the Worker control socket.
+    /// Credential: none; requires the resident Worker control socket (no pull fallback).
     Context(LocalTask),
     /// Ask the Worker to reconcile the current Round's progress.json
     ///
     /// The Worker resolves the open Round and reads
     /// $MYRLET_HOME/worker/tasks/<task-id>/rounds/<number>/progress.json.
     ///
-    /// Credential: none; uses the Worker control socket.
+    /// Credential: none via Worker socket; direct pull fallback uses the Worker credential.
     Progress(LocalTask),
     /// Reconcile the Task Result copy; --check for advice, --status to compare
     ///
     /// The Task-wide result.md is appended to or replaced through the local file, then
     /// reconciled with `myrlet result`.
     ///
-    /// Credential: none; uses the Worker control socket.
+    /// Credential: none via Worker socket; direct pull fallback uses the Worker credential.
     Result(ResultArgs),
     /// Stage a local file as an Artifact; a relative path resolves against the cwd
     ///
-    /// Credential: none; uses the Worker control socket.
+    /// Credential: none via Worker socket; direct pull fallback uses the Worker credential.
     Attach(AttachArgs),
     /// Remove one pending or confirmed Artifact
     ///
-    /// Credential: none; uses the Worker control socket.
+    /// Credential: none via Worker socket; direct pull fallback uses the Worker credential.
     Detach(DetachArgs),
     /// Register one external HTTP(S) Link
     ///
     /// Myrlet never fetches it.
     ///
-    /// Credential: none; uses the Worker control socket.
+    /// Credential: none via Worker socket; direct pull fallback uses the Worker credential.
     Link(LinkArgs),
     /// Remove one Link
     ///
-    /// Credential: none; uses the Worker control socket.
+    /// Credential: none via Worker socket; direct pull fallback uses the Worker credential.
     Unlink(UnlinkArgs),
-    /// Harness finished; request Result reconciliation, optionally --close for graceful Close
+    /// Reconcile result.md; without --close a manual Task normally settles idle and retains its Slot
     ///
     /// With --close, the Worker first reconciles the Task Result and then latches the same
     /// graceful Close path used by `close` for this Worker's claimed execution. It drains the
@@ -371,7 +390,7 @@ pub(super) enum Verb {
     /// already closing or terminal. Finish is still reported only when the Worker observes
     /// execution end.
     ///
-    /// Credential: none; uses the Worker control socket.
+    /// Credential: none; requires the resident Worker control socket (no pull fallback).
     Done(DoneTask),
     /// Claim the next eligible queued Task or one explicit Task as a pull Worker
     ///
@@ -394,14 +413,14 @@ pub(super) enum Verb {
     ///
     /// Credential: Worker (worker/credentials.json bound to MYRLET_HUB_URL).
     Settle(SettleArgs),
-    /// Store an Admin CLI credential issued by an authenticated Admin
+    /// Validate and store a readonly, owner or admin API credential from stdin
     ///
     /// The secret is read from standard input (one line; no echo on a TTY), validated
     /// against the Hub, and persisted at $MYRLET_HOME/credentials.json (0600).
     ///
     /// Credential: the issued credential itself.
     Login(LoginArgs),
-    /// Clear the local Admin credential (no server-side revoke)
+    /// Clear the local API credential (no server-side revoke)
     ///
     /// Credential: none.
     Logout,
@@ -415,7 +434,7 @@ pub(super) enum Verb {
     ///
     /// Credential: Admin.
     Enroll(EnrollArgs),
-    /// Admit a pending worker:<id>
+    /// Admit a pending worker:<id> to scheduling (repeatable without side effects)
     ///
     /// Credential: Admin.
     Approve(LocalTarget),
@@ -428,7 +447,7 @@ pub(super) enum Verb {
     Rotate(LocalTarget),
     /// Revoke worker:<id>, credential:<id> [--local], or --all --local
     ///
-    /// --all revokes every remote Admin credential and clears the Web login credential.
+    /// --all revokes every remote API credential and clears the Web login credential.
     ///
     /// Credential: Admin; Local Root with --local for credential or --all.
     Revoke(RevokeArgs),

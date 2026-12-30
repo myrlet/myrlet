@@ -67,6 +67,23 @@ test('lazy locale index ranks literal titles, mixed Han queries and all terms', 
   assert.equal(ui.requests(), 1);
 });
 
+test('heading matches link to the localized section; title and prose matches open the guide', async () => {
+  const ui = search([{
+    ...page('operations', '运维', '在 Metrics 中查看容量'),
+    headings: [{ text: 'Metrics 工作台', id: 'metrics-工作台' }, { text: '运维工具', id: 'tools' }],
+  }]);
+  await ui.open.click();
+  ui.type('metrics');
+  ui.flush();
+  assert.ok(ui.results.innerHTML.includes(`href="./operations#${encodeURIComponent('metrics-工作台')}"`));
+  assert.match(ui.results.innerHTML, /<mark>Metrics<\/mark> 工作台/);
+  for (const query of ['运维', '容量']) {
+    ui.type(query);
+    ui.flush();
+    assert.match(ui.results.innerHTML, /href="\.\/operations"/);
+  }
+});
+
 test('literal markup, regexp syntax and oversized input stay inert; invalid slugs retry on open', async () => {
   const pages = [page('bad" onclick="x', 'Broken')];
   const ui = search(pages);

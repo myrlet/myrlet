@@ -10,6 +10,8 @@ use common::archive::artifacts_root;
 use common::task::definition;
 use common::T0;
 
+const RETENTION_MS: i64 = 1_000;
+
 /// Expired and consumed pairing codes are pruned; a live unredeemed code survives.
 #[tokio::test]
 async fn expired_and_consumed_pairing_codes_are_pruned() {
@@ -106,4 +108,158 @@ async fn old_idempotency_keys_are_pruned_and_recent_ones_replay() {
         .unwrap();
     assert!(!fresh.2, "the swept key no longer replays");
     assert_ne!(fresh.0.id, first.id);
+}
+
+/// Enrollment and idempotency retention boundaries are strict: rows exactly at the cutoff
+/// survive and are removed only after their age exceeds the configured retention.
+#[tokio::test]
+async fn enrollment_and_idempotency_cutoffs_are_strict() {
+    let store = HubStore::open_in_memory().unwrap();
+    let now = T0 + 10_000;
+    let cutoff = now - RETENTION_MS;
+
+    let _expired_older = store
+        .create_enrollment_code(Some(1), None, false, cutoff - 1_001)
+        .await
+        .unwrap();
+    let expired_boundary = store
+        .create_enrollment_code(Some(1), None, false, cutoff - 1_000)
+        .await
+        .unwrap();
+    let expired_newer = store
+        .create_enrollment_code(Some(1), None, false, cutoff - 999)
+        .await
+        .unwrap();
+    let consumed_older = store
+        .create_enrollment_code(Some(600), None, false, cutoff - 10_000)
+        .await
+        .unwrap();
+    let consumed_boundary = store
+        .create_enrollment_code(Some(600), None, false, cutoff - 10_000)
+        .await
+        .unwrap();
+    let live = store
+        .create_enrollment_code(Some(600), None, false, now)
+        .await
+        .unwrap();
+    assert_eq!(expired_boundary.expires_at_ms, cutoff);
+    assert_eq!(expired_newer.expires_at_ms, cutoff + 1);
+    for (code, consumed_at_ms) in [
+        (&consumed_older.enrollment_code, cutoff - 1),
+        (&consumed_boundary.enrollment_code, cutoff),
+    ] {
+        let request: PairWorkerRequest = serde_json::from_value(serde_json::json!({
+            "enrollmentCode": code,
+        }))
+        .unwrap();
+        store
+            .redeem_pairing_code(request, consumed_at_ms)
+            .await
+            .unwrap();
+    }
+
+    let old_definition = definition("idempotent older");
+    let old_task = store
+        .create_task(
+            "older-key".into(),
+            old_definition.clone(),
+            store::access::Coordinator::admin(),
+            cutoff - 1,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
+    let boundary_definition = definition("idempotent boundary");
+    let boundary_task = store
+        .create_task(
+            "boundary-key".into(),
+            boundary_definition.clone(),
+            store::access::Coordinator::admin(),
+            cutoff,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
+    let recent_task = store
+        .create_task(
+            "recent-key".into(),
+            definition("idempotent recent"),
+            store::access::Coordinator::admin(),
+            cutoff + 1,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
+
+    let first = store
+        .prune_retained(RETENTION_MS, RETENTION_MS, artifacts_root(), 0, now)
+        .await
+        .unwrap();
+    assert_eq!(first.pairing_codes, 2);
+    assert_eq!(first.idempotency_keys, 1);
+
+    let replay = store
+        .create_task(
+            "boundary-key".into(),
+            boundary_definition,
+            store::access::Coordinator::admin(),
+            now + 1,
+        )
+        .await
+        .unwrap();
+    assert!(replay.2, "an exact-cutoff key still replays");
+    assert_eq!(replay.0.id, boundary_task);
+    let recent = store
+        .create_task(
+            "recent-key".into(),
+            definition("idempotent recent"),
+            store::access::Coordinator::admin(),
+            now + 1,
+        )
+        .await
+        .unwrap();
+    assert!(recent.2, "a younger key still replays");
+    assert_eq!(recent.0.id, recent_task);
+    let reused = store
+        .create_task(
+            "older-key".into(),
+            old_definition,
+            store::access::Coordinator::admin(),
+            now + 1,
+        )
+        .await
+        .unwrap();
+    assert!(!reused.2, "a key swept on the first pass applies afresh");
+    assert_ne!(reused.0.id, old_task);
+
+    let second = store
+        .prune_retained(RETENTION_MS, RETENTION_MS, artifacts_root(), 0, now + 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        second.pairing_codes, 2,
+        "exact-cutoff expired and consumed codes cross the strict cutoff"
+    );
+    assert_eq!(second.idempotency_keys, 1);
+
+    let redeemer: PairWorkerRequest = serde_json::from_value(serde_json::json!({
+        "enrollmentCode": live.enrollment_code,
+    }))
+    .unwrap();
+    assert!(store.redeem_pairing_code(redeemer, now + 2).await.is_ok());
+    assert!(
+        store
+            .create_task(
+                "recent-key".into(),
+                definition("idempotent recent"),
+                store::access::Coordinator::admin(),
+                now + 2,
+            )
+            .await
+            .unwrap()
+            .2
+    );
 }

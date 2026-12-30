@@ -52,6 +52,51 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
 }
 
 #[tokio::test]
+async fn a_pending_owner_cannot_use_task_management_authority() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (_, token) = pair_as(&store, WORKER).await;
+    store
+        .update_worker_attributes(
+            worker(),
+            protocol::WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Owner),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let task = submit(&store, "pending-owner", definition("pending-owner")).await;
+    let caller = Coordinator::worker(worker(), &token);
+
+    let denied = store
+        .cancel_task(
+            "pending-owner-cancel".into(),
+            task.id.clone(),
+            cancel_request(),
+            caller.clone(),
+            T0 + 1,
+        )
+        .await;
+    assert!(
+        matches!(denied, Err(StoreError::OwnerTierRequired)),
+        "{denied:?}"
+    );
+
+    store.approve_worker(worker(), T0 + 2).await.unwrap();
+    store
+        .cancel_task(
+            "approved-owner-cancel".into(),
+            task.id,
+            cancel_request(),
+            caller,
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn pairing_rotation_and_revocation_fence_credentials() {
     let store = HubStore::open_in_memory().unwrap();
     let issued = store
@@ -107,6 +152,148 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
         .await
         .unwrap();
     assert!(workers[0].revoked && !workers[0].online);
+}
+
+#[tokio::test]
+async fn worker_credentials_are_unique_and_authenticated_by_their_hashed_verifier() {
+    let store = HubStore::open_in_memory().unwrap();
+    let first = WorkerId::new("2222222222220010").unwrap();
+    let second = WorkerId::new("2222222222220011").unwrap();
+    store
+        .pair_with_credential(first.clone(), "shared-token".into(), T0)
+        .await
+        .unwrap();
+
+    let authenticated = store
+        .authenticate_worker("shared-token".into())
+        .await
+        .unwrap();
+    assert_eq!(authenticated.worker_id, first);
+
+    // A bearer token is hashed before lookup; the stored verifier is not itself a credential.
+    let stored_verifier = protocol::sha256_hex(b"shared-token");
+    assert!(matches!(
+        store.authenticate_worker(stored_verifier).await,
+        Err(StoreError::Unauthorized)
+    ));
+    assert!(matches!(
+        store.authenticate_worker("unknown-token".into()).await,
+        Err(StoreError::Unauthorized)
+    ));
+    assert!(matches!(
+        store.authenticate_worker(String::new()).await,
+        Err(StoreError::Unauthorized)
+    ));
+
+    let duplicate = store
+        .pair_with_credential(second, "shared-token".into(), T0 + 1)
+        .await;
+    assert!(
+        duplicate.is_err(),
+        "the unique verifier index must reject two Workers sharing one credential"
+    );
+}
+
+#[tokio::test]
+async fn pairing_codes_are_redeemed_by_exact_key_and_consumed_once() {
+    let store = HubStore::open_in_memory().unwrap();
+    let first_worker = WorkerId::new("2222222222220020").unwrap();
+    let second_worker = WorkerId::new("2222222222220021").unwrap();
+    let first = store
+        .create_enrollment_code(Some(600), Some(first_worker.clone()), false, T0)
+        .await
+        .unwrap();
+    let second = store
+        .create_enrollment_code(Some(600), Some(second_worker.clone()), false, T0)
+        .await
+        .unwrap();
+
+    let wrong = store
+        .redeem_pairing_code(
+            pair_request_for("not-a-real-code".into(), first_worker.as_str()),
+            T0,
+        )
+        .await;
+    assert!(matches!(wrong, Err(StoreError::Unauthorized)));
+
+    let first_request = pair_request_for(first.enrollment_code, first_worker.as_str());
+    let (paired, _) = store
+        .redeem_pairing_code(first_request.clone(), T0)
+        .await
+        .unwrap();
+    assert_eq!(paired.worker_id, first_worker);
+    assert!(matches!(
+        store.redeem_pairing_code(first_request, T0).await,
+        Err(StoreError::Unauthorized)
+    ));
+
+    // The other code remains addressable by its own primary key after the first is consumed.
+    let (other, _) = store
+        .redeem_pairing_code(
+            pair_request_for(second.enrollment_code, second_worker.as_str()),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(other.worker_id, second_worker);
+
+    let expired = store
+        .create_enrollment_code(Some(1), None, false, T0 + 10_000)
+        .await
+        .unwrap();
+    let denied = store
+        .redeem_pairing_code(
+            pair_request_for(expired.enrollment_code, "3333333333330000"),
+            T0 + 11_000,
+        )
+        .await;
+    assert!(
+        matches!(denied, Err(StoreError::Unauthorized)),
+        "an expired code must not redeem: {denied:?}"
+    );
+}
+
+#[tokio::test]
+async fn concurrent_pairing_code_redemptions_have_one_winner() {
+    let store = HubStore::open_in_memory().unwrap();
+    let issued = store
+        .create_enrollment_code(Some(600), None, false, T0)
+        .await
+        .unwrap();
+    let request = pair_request_for(issued.enrollment_code, WORKER);
+
+    let (first, second) = tokio::join!(
+        store.redeem_pairing_code(request.clone(), T0),
+        store.redeem_pairing_code(request, T0),
+    );
+    assert_eq!(
+        usize::from(first.is_ok()) + usize::from(second.is_ok()),
+        1,
+        "a one-time pairing code must admit exactly one concurrent redemption"
+    );
+    let credentials = match (first, second) {
+        (Ok((credentials, _)), Err(StoreError::Unauthorized))
+        | (Err(StoreError::Unauthorized), Ok((credentials, _))) => credentials,
+        other => panic!("expected one winner and one Unauthorized rejection, got {other:?}"),
+    };
+    assert_eq!(credentials.worker_id, worker());
+    assert_eq!(
+        store
+            .authenticate_worker(credentials.credential)
+            .await
+            .unwrap()
+            .worker_id,
+        worker()
+    );
+    let workers = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        workers.len(),
+        1,
+        "only the winning redemption enrolls a Worker"
+    );
 }
 
 #[tokio::test]

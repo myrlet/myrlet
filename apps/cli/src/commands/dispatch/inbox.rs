@@ -30,8 +30,18 @@ pub(super) async fn execute<W: Write>(
             }
         }
         Command::Chat(command) => chat::execute(client, command, json, stdout).await,
-        Command::OwnerBrief { inbox_cursor } => {
-            owner::brief(client, inbox_cursor.as_deref(), json, stdout).await
+        Command::OwnerBrief {
+            inbox_cursor,
+            mentions_cursor,
+        } => {
+            owner::brief(
+                client,
+                inbox_cursor.as_deref(),
+                mentions_cursor.as_deref(),
+                json,
+                stdout,
+            )
+            .await
         }
         Command::Answer(AnswerCommand {
             id,

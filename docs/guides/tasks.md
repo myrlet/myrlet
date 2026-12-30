@@ -2,7 +2,7 @@
 
 This guide follows one Task from creation to a recorded outcome. You will create a draft, release it, let a Worker claim it, follow its Rounds, read each Round Result and the Task Result, and decide whether to accept the work, send a further instruction that starts another Round, or retry. Later sections cover bundles, edits, cancellation, live control, and how to read status.
 
-Myrlet is CLI-first: these commands are usually run by your own coding Harness acting as the Owner Agent, while the Web UI is a read-only Task monitor. The normative Task and Round model is owned by the [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
+Myrlet is CLI-first: these commands are usually run by your own coding Harness acting as the Owner Agent, while the Web UI’s Task workspace is read-only. The normative Task and Round model is owned by the [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
 **Task is the unit of work; Round is the unit of interaction; Idle separates Rounds.** A Task keeps its ID, ownership, dependencies, claim, Slot, and live native execution across Rounds. A Round is one contiguous interval of actual work, numbered from 1. Two successive Rounds are separated by a real Worker-observed Idle boundary; running Steers without an intervening Idle stay in the same Round. A rejected input creates no Round.
 
@@ -33,6 +33,8 @@ Drafts release only through an explicit `trigger`. No successor Draft is created
 ## Schedule work with standalone Schedules
 
 Schedules are standalone records, not Drafts or Tasks. Global readers can list and inspect them; `owner` or `admin` can create, edit, pause, resume and delete them; Task owner assignment is not an authorization boundary. A due Schedule transactionally creates a normal Task from its Task Definition template (with no Task owner assignment) and records the occurrence identity so restart or duplicate scans cannot create a second Task for one occurrence. A repeating Schedule advances to the first whole interval after the firing time; a one-shot Schedule clears its trigger after firing. The Web UI only monitors standalone Schedules read-only; create, edit, pause/resume, and delete them through the CLI or an Owner Agent.
+
+A Schedule’s Task Definition template cannot set `role` or `handle`: both apply only to Task submission, and the Hub rejects either with `400 InvalidInput`.
 
 ```bash
 # Start five minutes from now, then repeat every 24 hours.
@@ -132,8 +134,8 @@ Put reusable project conventions in the Space Prompt, and instruct Harnesses to 
 (`.yaml`/`.yml`). Entries may use a stored
 [Role](../architecture/collaboration.md#roles-and-readable-handles) for defaults, set a readable
 `handle`, and declare bundle-local dependencies with `dependsOn` (`finished`) or
-`dependsOnIdle` (`idle`). A dependency value is either a `clientRef` or `@handle` from the same
-file:
+`dependsOnIdle` (`idle`). Bundle-local `parentTaskId` and dependency values use a `clientRef` or
+`@handle` from the same file:
 
 ```yaml
 tasks:
@@ -175,8 +177,10 @@ myrlet import --file release.yaml --var version=1.4.0 --dry-run
 ```
 
 `--var` is repeatable and replaces `{key}` and `{{key}}` in string values. A missing variable
-stops the command before submission. During a real import, the CLI orders prerequisites before
-dependents, rejects unresolved local references and cycles, and sends the Bundle atomically:
+stops the command before submission. During both `--dry-run` and real import, the CLI orders
+bundle-local parents and prerequisites before dependents and rejects unresolved local references,
+duplicate resolved dependencies, self-parenting, and parent or dependency cycles. A real import
+then sends the Bundle atomically:
 
 ```bash
 myrlet --json import --file release.yaml \
@@ -271,7 +275,7 @@ myrlet --json retry '<task-id>'
 
 **Goal:** guide the work that is already executing, or start the next Round after an idle boundary.
 
-A `claude`, `codex`, `pi`, or `acp` execution on a `running` or `idle` Task accepts live control over the CLI through its claiming Worker. `acp` has no Steer, so a running `append` is `unsupported`; `pause` (`session/cancel`) and idle `append` work. A `process` Executor has no interactive control. The Web UI exposes no live control surface; appended messages appear passively in the Activity timeline.
+A `claude`, `codex`, `pi`, or `acp` execution on a `running` or `idle` Task accepts live control over the CLI through its claiming Worker. `acp` has no Steer, so a running `append` is `unsupported`; `pause` (`session/cancel`) and idle `append` work. A `process` Executor has no interactive control. The Task workspace shows appended messages in **Activity** but offers no direct Harness controls. An explicit mention in [Space Chat](operations.md#space-chat) can also reach a live Task through `append`.
 
 ```bash
 # Steer the active turn (or start the next Round from idle)

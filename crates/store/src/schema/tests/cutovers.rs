@@ -362,6 +362,8 @@ fn a_late_index_failure_rolls_back_the_entire_cutover_then_retries_once() {
          ALTER TABLE admin_credentials DROP COLUMN label;
          CREATE INDEX idx_tasks_status_created ON tasks(status, created_at_ms);
          CREATE INDEX idx_tasks_space ON tasks(space_id);
+         CREATE INDEX idx_tasks_parent ON tasks(parent_task_id);
+         CREATE INDEX idx_tasks_owner ON tasks(owner_worker_id);
          CREATE TABLE idx_tasks_status_created_id (conflict INTEGER);",
     )
     .unwrap();
@@ -407,7 +409,24 @@ fn a_late_index_failure_rolls_back_the_entire_cutover_then_retries_once() {
     assert_eq!(version(), migrated, "no DDL on a current catalog");
     let fresh = Connection::open_in_memory().unwrap();
     initialize(&fresh, false).unwrap();
-    for name in ["idx_tasks_space_created", "idx_tasks_status_created_id"] {
+    for name in [
+        "idx_tasks_space_created",
+        "idx_tasks_status_created_id",
+        "idx_tasks_parent_created",
+        "idx_tasks_owner_created",
+        "idx_tasks_space_live_role",
+        "idx_roles_space_id",
+        "idx_schedules_definition_space_id",
+        "idx_task_rounds_usage",
+        "idx_task_rounds_stats",
+        "idx_task_archives_unpruned_confirmed",
+        "idx_messages_inbox_task",
+        "idx_tasks_unarchived_created",
+        "idx_tasks_archived_created",
+        "idx_workers_token_sha256",
+        "idx_enrollment_codes_expires_at",
+        "idx_enrollment_codes_consumed_at",
+    ] {
         let sql = |db: &Connection| {
             db.query_row(
                 "SELECT sql FROM sqlite_schema WHERE type='index' AND name=?1",
@@ -420,7 +439,7 @@ fn a_late_index_failure_rolls_back_the_entire_cutover_then_retries_once() {
     }
     assert!(!indexes().iter().any(|name| matches!(
         name.as_str(),
-        "idx_tasks_space" | "idx_tasks_status_created"
+        "idx_tasks_space" | "idx_tasks_status_created" | "idx_tasks_parent" | "idx_tasks_owner"
     )));
     assert_eq!(
         conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))

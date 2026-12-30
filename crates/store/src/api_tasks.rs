@@ -94,7 +94,14 @@ store_facade! {
     {
         reads::get_task_tree(conn, &task_id, direction, max_depth, limit)
     }
-    failed_task_ids() -> HashSet<TaskId> { reads::failed_task_ids(conn) }
+    failed_task_watermark() -> Option<reads::FailedTaskCursor> {
+        reads::failed_task_watermark(conn)
+    }
+    failed_tasks_after(after: Option<reads::FailedTaskCursor>, limit: usize)
+        -> Vec<reads::FailedTaskCursor>
+    {
+        reads::failed_tasks_after(conn, after.as_ref(), limit)
+    }
     list_tasks(query: TaskListQuery) -> TaskListResponse { reads::list_tasks(conn, &query) }
     list_tasks_for_worker(worker_id: WorkerId, query: TaskListQuery)
         -> TaskListResponse
@@ -146,6 +153,16 @@ store_facade! {
     {
         scoped::rounds_for_worker(conn, &worker_id, &task_id, after, limit)
     }
+    worker_task_rounds_since(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        after: Option<u32>,
+        limit: usize,
+        since_ms: Option<i64>,
+    ) -> Option<RoundPage>
+    {
+        scoped::rounds_since_for_worker(conn, &worker_id, &task_id, after, limit, since_ms)
+    }
     worker_task_round(worker_id: WorkerId, task_id: TaskId, number: u32)
         -> Option<RoundDetail>
     {
@@ -156,6 +173,14 @@ store_facade! {
     }
     task_rounds(task_id: TaskId, after: Option<u32>, limit: usize) -> RoundPage {
         crate::rounds::read_rounds(conn, &task_id, after, limit)
+    }
+    task_rounds_since(
+        task_id: TaskId,
+        after: Option<u32>,
+        limit: usize,
+        since_ms: Option<i64>,
+    ) -> RoundPage {
+        crate::rounds::read_rounds_since(conn, &task_id, after, limit, since_ms)
     }
     task_round(task_id: TaskId, number: u32) -> RoundDetail {
         crate::rounds::read_round_detail(conn, &task_id, number)
@@ -232,16 +257,6 @@ store_facade! {
     }
     require_upload(worker_id:WorkerId,task_id:TaskId) -> () {
         crate::access::require_claimant(conn,&worker_id,&task_id)
-    }
-    delete_artifact(
-        root: std::path::PathBuf,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        artifact_id: String,
-        now_ms: i64,
-    ) -> Vec<HubEventEnvelope> {
-        deliverable::delete_artifact(conn, &root, &worker_id, &task_id, &artifact_id, now_ms)
-            .map(|event| event.into_iter().collect())
     }
     register_link(
         worker_id: WorkerId,

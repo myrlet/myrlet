@@ -9,6 +9,7 @@ use crate::support;
 
 use std::time::Duration;
 
+use protocol::{LifecycleEvent, RoundEndReason};
 use support::{eventually, Report};
 
 /// Serialize the process-wide signal across the tests in this binary.
@@ -53,6 +54,213 @@ async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
         .await
         .expect("the draining Worker keeps heartbeating");
     assert_eq!(frame["kind"], "worker.heartbeat");
+
+    run.stop().await;
+}
+
+/// Drain stops new work but does not abandon the Slot that is already running: the existing
+/// claim finishes and converges Settle + Finish while a later wakeup is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draining_worker_finishes_its_existing_claim_and_refuses_new_claims() {
+    let _serial = DRAIN_TEST_LOCK.lock().await;
+    let mut hub = support::start().await;
+    let (directory, home) = support::temp_home();
+    let release = directory.path().join("release");
+    let script = format!(
+        "while [ ! -f '{}' ]; do sleep 0.05; done",
+        release.display()
+    );
+    let yaml = support::process_yaml(&hub.url, 1, &[script.as_str()]);
+    let run = support::boot_in(directory, home, &yaml, None);
+    let home = run.home.clone();
+
+    hub.complete_handshake().await;
+
+    const ACTIVE: &str = "0NSZPHX8B00X2CK8";
+    const REFUSED: &str = "M3KY34JRCK61T1BY";
+    hub.send_frame(support::wakeup_frame(ACTIVE));
+    assert!(
+        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == ACTIVE),
+        "the active Task is claimed before drain"
+    );
+    let began = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Report::Lifecycle {
+                task_id,
+                event:
+                    LifecycleEvent::Begin {
+                        round_number: 1, ..
+                    },
+                ..
+            } = hub.next_report().await
+            {
+                if task_id == ACTIVE {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        began.is_ok(),
+        "the active claim opened Round 1 before drain"
+    );
+
+    enter_drain().await;
+
+    hub.send_frame(support::wakeup_frame(REFUSED));
+    let ignored = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
+    assert!(
+        !matches!(ignored, Ok(Report::Claim { .. })),
+        "a wakeup arriving during drain must not claim: {ignored:?}"
+    );
+    assert!(!home.worker_tasks_dir().join(REFUSED).exists());
+
+    std::fs::write(&release, b"go").expect("release the existing execution");
+    let mut saw_settle = false;
+    let mut saw_finish = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !saw_finish {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "the existing claim did not finish while draining"
+        );
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    LifecycleEvent::Settle {
+                        round_number: 1,
+                        reason,
+                    },
+                ..
+            }) if task_id == ACTIVE => {
+                assert_eq!(reason, RoundEndReason::Closed);
+                saw_settle = true;
+            }
+            Ok(Report::Lifecycle {
+                task_id,
+                event: LifecycleEvent::Finish,
+                ..
+            }) if task_id == ACTIVE => saw_finish = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(saw_settle, "the existing claim settled while draining");
+    assert!(saw_finish, "the existing claim finished while draining");
+    assert!(
+        eventually(
+            || support::occupied_slots(&home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the drained Slot is released after Finish"
+    );
+
+    run.stop().await;
+}
+
+/// Drain keeps cancellation handling live for work already claimed: an explicit Hub cancel
+/// still terminates the existing execution through the normal path and converges Finish.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draining_worker_still_cancels_an_existing_claim() {
+    let _serial = DRAIN_TEST_LOCK.lock().await;
+    let mut hub = support::start().await;
+    let run = support::boot(
+        &hub,
+        &support::process_yaml(
+            &hub.url,
+            1,
+            &["trap 'exit 0' TERM; while :; do sleep 0.05; done"],
+        ),
+    );
+    let home = run.home.clone();
+
+    hub.complete_handshake().await;
+
+    const TASK: &str = "QMRV7X9ZK2NDP4AE";
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    let began = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Report::Lifecycle {
+                task_id,
+                event:
+                    LifecycleEvent::Begin {
+                        round_number: 1, ..
+                    },
+                ..
+            } = hub.next_report().await
+            {
+                if task_id == TASK {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        began.is_ok(),
+        "the existing claim opened Round 1 before drain"
+    );
+
+    enter_drain().await;
+    hub.send_frame(hub.cancel_frame(TASK));
+    let cancelled = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
+            if frame["kind"] == "task.cancelled" && frame["payload"]["taskId"] == TASK {
+                return frame["payload"].clone();
+            }
+        }
+    })
+    .await
+    .expect("the draining Worker still answers cancellation");
+    assert_eq!(cancelled["state"], "confirmed", "{cancelled}");
+
+    let mut saw_settle = false;
+    let mut saw_finish = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !saw_finish {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "the cancelled claim did not converge while draining"
+        );
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle {
+                task_id,
+                event:
+                    LifecycleEvent::Settle {
+                        round_number: 1,
+                        reason,
+                    },
+                ..
+            }) if task_id == TASK => {
+                assert_eq!(reason, RoundEndReason::Cancelled);
+                saw_settle = true;
+            }
+            Ok(Report::Lifecycle {
+                task_id,
+                event: LifecycleEvent::Finish,
+                ..
+            }) if task_id == TASK => saw_finish = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(saw_settle, "the drained cancellation settled Round 1");
+    assert!(saw_finish, "the drained cancellation finished");
+    assert!(
+        eventually(
+            || support::occupied_slots(&home).is_empty(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the cancelled Slot is released after Finish"
+    );
 
     run.stop().await;
 }

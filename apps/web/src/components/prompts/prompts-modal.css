@@ -11,6 +11,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  scroll-padding-block: var(--space-2);
   padding: var(--space-2) var(--space-1) var(--space-3);
   display: flex;
   flex-direction: column;
@@ -43,7 +44,7 @@
 
 .prompts-scope-row {
   width: 100%;
-  min-height: var(--control-compact);
+  min-height: var(--workbench-control-min);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -58,8 +59,6 @@
   min-width: 0;
   transition: var(--transition-colors);
 }
-
-.prompts-scope-row:hover { background: var(--bg-hover); }
 
 .prompts-scope-row[data-active="true"] { background: var(--bg-selected); }
 .prompts-scope-row[data-active="true"] .prompts-scope-icon { color: var(--accent); }
@@ -125,7 +124,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: var(--control-compact);
+  min-height: var(--workbench-control-min);
   padding: 0 var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -137,11 +136,13 @@
   transition: var(--transition-control);
 }
 
-.prompts-copy-btn:hover { background: var(--bg-hover); border-color: var(--border-default); color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .prompts-scope-row:hover { background: var(--bg-hover); }
+  .prompts-copy-btn:hover { background: var(--bg-hover); border-color: var(--border-default); color: var(--text-primary); }
+  .prompts-delete-btn:hover { border-color: var(--status-cancelled-fg); color: var(--status-cancelled-fg); }
+}
 
 .prompts-copy-btn[aria-pressed="true"] { background: var(--bg-selected); color: var(--text-primary); }
-
-.prompts-delete-btn:hover { border-color: var(--status-cancelled-fg); color: var(--status-cancelled-fg); }
 
 /* Inline edit / create editor */
 .prompts-editor {
@@ -161,7 +162,7 @@
   width: 100%;
   resize: none;
   padding: var(--space-3);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
   color: var(--text-primary);
@@ -254,7 +255,7 @@
   .prompts-preview-content { flex: 1 0 auto; overflow: visible; }
   .prompts-preview-head { padding: var(--space-3); gap: var(--space-2); }
   .prompts-preview-content, .prompts-editor, .prompts-scope-note { padding: var(--space-3); }
-  .prompts-copy-btn { min-height: var(--control-default); padding-inline: var(--space-1); }
+  .prompts-copy-btn { padding-inline: var(--space-1); }
   .prompts-scope-unset { padding: var(--space-2); }
 }
 @media (max-height: 500px) {

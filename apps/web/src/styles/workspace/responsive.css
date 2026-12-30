@@ -1,6 +1,21 @@
+/* The scope shares space with live counts. Keep the Space name and Filter
+   reachable; the picker and filter popover also expose the full details. */
+.dock-scope { container: scope / inline-size; }
+.workspace-quick:has(.island-token) .workspace-filter-trigger > span:first-of-type { display: none; }
+@container scope (width < 26rem) {
+  .workspace-bar .brand-name,
+  .workspace-bar .workspace-nav-slash,
+  .workspace-bar .space-picker-count { display: none; }
+}
+@container scope (width < 20rem) {
+  .workspace-quick .island-token,
+  .space-picker-trigger .space-signals,
+  .workspace-filter-trigger > span:first-of-type { display: none; }
+}
+
 /* ---- 4 Standard Responsive Breakpoints (1280 / 1024 / 768 / 640) ---- */
 @media (width > 640px) {
-  .settings-popover .mobile-drawer-item { display: none; }
+  .browser-preferences .mobile-drawer-item { display: none; }
   .workspace-bar .drawer-trigger { width: var(--control-default); height: var(--control-default); }
 }
 
@@ -39,9 +54,11 @@
 }
 
 @media (max-width: 768px) {
+  .workspace-root { padding-bottom: env(safe-area-inset-bottom); }
+  .history-ledger-toggle { max-height: 100%; }
   .workspace-bar-left { flex: 1 1 auto; }
   .workspace-bar .projection-switch-btn span { display: none; }
-  .workspace-bar .projection-switch-btn { min-width: var(--workbench-control-min); min-height: var(--workbench-control-min); }
+  .workspace-bar .projection-switch-btn { min-width: var(--workbench-control-min); }
   .workspace-bar .running-now-trigger { gap: var(--space-1); padding-inline: var(--space-1); justify-content: center; }
   .running-now-chevron { display: none; }
   .workspace-chrome .space-picker-trigger { max-width: 132px; }
@@ -55,12 +72,13 @@
 }
 
 @media (max-width: 640px) {
-  /* Scope and filters have their own row; reserve both rows above the canvas and drawers. */
-  .workspace-root { --dock-edge: var(--space-2); --dock-height: calc(2 * var(--workbench-control-min)); }
+  /* Scope and filters have their own row; reserve both rows and the bottom border. */
+  .workspace-root { --dock-edge: var(--space-2); --dock-height: calc(2 * var(--workbench-control-min) + 1px); }
   .workspace-bar { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr 1fr; gap: 0 var(--space-1); }
   .workspace-bar .dock-scope { grid-column: 1 / -1; }
   .workspace-bar-right { max-width: 100%; overflow-x: auto; }
-  .workspace-bar-right button:focus-visible { outline-offset: -2px; }
+  .workspace-bar .running-now-trigger { flex-wrap: wrap; row-gap: var(--space-half); align-content: center; }
+  .running-now-stat { gap: var(--space-half); }
   .workspace-bar :is(.drawer-trigger, .telemetry-trigger) { display: none; }
   .workspace-bar .workspace-quick { max-width: 50%; gap: 0; overflow-x: auto; }
   .workspace-bar .island-token { flex: none; height: var(--workbench-control-min); }
@@ -84,7 +102,6 @@
   .mode-switch-btn .kbd { display: none; }
   .workspace-filter-popover .perspective-btn,
   .digest-body button,
-  .digest button,
-  .workspace-chrome .projection-switch-btn { height: auto; min-height: calc(2 * var(--space-6)); }
+  .digest button { height: auto; min-height: calc(2 * var(--space-6)); }
   .icon-button { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
 }

@@ -37,6 +37,7 @@ mod chat;
 mod context;
 mod control;
 mod credentials;
+mod cursor;
 mod deliverable;
 mod document;
 mod events;

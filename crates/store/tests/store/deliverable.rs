@@ -1,10 +1,13 @@
 //! Deliverable parts, Artifact upload/retry/integrity, restart recovery, retention, and Links.
 
+use std::io::Read;
+
 use crate::support::*;
 use protocol::{
     ArtifactRegistrationRequest, LinkRegistrationRequest, MAX_ARTIFACTS_PER_TASK,
     MAX_LINKS_PER_TASK,
 };
+use rusqlite::OptionalExtension;
 use store::deliverable::VerifiedArtifact;
 
 fn root(dir: &tempfile::TempDir) -> std::path::PathBuf {
@@ -13,6 +16,13 @@ fn root(dir: &tempfile::TempDir) -> std::path::PathBuf {
 
 fn payload() -> Vec<u8> {
     b"the exact artifact bytes\n".repeat(64)
+}
+
+fn download_bytes(artifact: store::ArtifactDownload) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut file = artifact.file;
+    file.read_to_end(&mut bytes).unwrap();
+    bytes
 }
 
 fn registration(name: &str, bytes: &[u8]) -> ArtifactRegistrationRequest {
@@ -190,15 +200,12 @@ async fn publication_is_idempotent_and_rejects_conflicts_and_nonclaimants() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        store
-            .read_artifact(root, record.id, "art_one".into())
-            .await
-            .unwrap()
-            .unwrap()
-            .bytes,
-        b"one"
-    );
+    let artifact = store
+        .read_artifact(root, record.id, "art_one".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(download_bytes(artifact), b"one");
 }
 
 #[tokio::test]
@@ -223,15 +230,12 @@ async fn incomplete_publication_recovers_but_confirmed_missing_or_corrupt_bytes_
         .reconcile_artifacts(root.clone(), T0 + 1)
         .await
         .unwrap();
-    assert_eq!(
-        store
-            .read_artifact(root.clone(), record.id.clone(), "art_one".into())
-            .await
-            .unwrap()
-            .unwrap()
-            .bytes,
-        bytes
-    );
+    let artifact = store
+        .read_artifact(root.clone(), record.id.clone(), "art_one".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(download_bytes(artifact), bytes);
     for missing in [false, true] {
         if missing {
             std::fs::remove_file(&path).unwrap();
@@ -513,9 +517,283 @@ async fn a_filesystem_cleanup_failure_after_commit_never_restores_metadata() {
 
     store.reconcile_artifacts(root, T0 + 4).await.unwrap();
     assert!(
-        published.exists(),
-        "startup does not delete unreferenced files"
+        !published.exists(),
+        "startup reconciliation removes the unreferenced canonical file"
     );
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn orphan_cleanup_after_failed_delete_allows_reusing_the_artifact_id() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "delete-orphan-reuse").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    let published = confirmed_artifact_file(&store, &record, &root, "art_reuse", &bytes).await;
+    let task_dir = root.join(record.id.as_str());
+
+    // A permissive directory makes the post-commit unlink fail its private-path guard even
+    // when tests run as root, leaving a canonical file with no metadata row.
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let removed = store
+        .delete_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_reuse".into(),
+            T0 + 3,
+        )
+        .await;
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(removed.is_ok());
+    assert!(published.exists(), "the failed unlink leaves an orphan");
+    assert!(store
+        .get_task(record.id.clone())
+        .await
+        .unwrap()
+        .deliverable
+        .artifacts
+        .is_empty());
+
+    let conflict = store
+        .publish_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_reuse".into(),
+            stage(&root, "reuse.txt", &bytes),
+            T0 + 4,
+        )
+        .await;
+    assert!(
+        matches!(conflict, Err(StoreError::ArtifactConflict)),
+        "the orphan blocks ID reuse before reconciliation: {conflict:?}"
+    );
+
+    store
+        .reconcile_artifacts(root.clone(), T0 + 5)
+        .await
+        .unwrap();
+    assert!(!published.exists(), "reconciliation removed the orphan");
+
+    let (receipt, event) = store
+        .publish_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_reuse".into(),
+            stage(&root, "reuse.txt", &bytes),
+            T0 + 6,
+        )
+        .await
+        .unwrap();
+    assert!(receipt.confirmed);
+    assert!(event.is_some(), "reusing the ID publishes afresh");
+    let artifact = store
+        .read_artifact(root, record.id, "art_reuse".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(download_bytes(artifact), bytes);
+}
+
+#[tokio::test]
+async fn orphan_reconciliation_keeps_referenced_files_and_removes_each_orphan() {
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "orphan-batch").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    let referenced = [
+        confirmed_artifact_file(&store, &record, &root, "art_ref_one", &bytes).await,
+        confirmed_artifact_file(&store, &record, &root, "art_ref_two", &bytes).await,
+    ];
+    let task_dir = root.join(record.id.as_str());
+    let orphans = ["art_orphan_one", "art_orphan_two", "art_orphan_three"]
+        .into_iter()
+        .map(|artifact_id| {
+            let path = task_dir.join(artifact_id);
+            protocol::write_private_file_atomic(&path, b"orphan").unwrap();
+            path
+        })
+        .collect::<Vec<_>>();
+
+    store.reconcile_artifacts(root, T0 + 10).await.unwrap();
+
+    for path in referenced {
+        assert!(path.exists(), "referenced Artifact file must remain");
+    }
+    for path in orphans {
+        assert!(!path.exists(), "unreferenced Artifact file must be removed");
+    }
+}
+
+#[tokio::test]
+async fn periodic_retention_reconciles_a_resident_interrupted_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub_dir = dir.path().join("hub");
+    let db = hub_dir.join("hub.sqlite");
+    let root = hub_dir.join("artifacts");
+    let store = HubStore::open(&db).unwrap();
+    let record = claimed_task(&store, "resident-recovery").await;
+    let bytes = payload();
+    let published = confirmed_artifact_file(&store, &record, &root, "art_resident", &bytes).await;
+
+    let other = rusqlite::Connection::open(&db).unwrap();
+    other
+        .execute(
+            "UPDATE task_artifacts SET confirmed_at_ms=NULL, created_at_ms=?1 \
+             WHERE task_id=?2 AND artifact_id='art_resident'",
+            rusqlite::params![T0, record.id.as_str()],
+        )
+        .unwrap();
+    drop(other);
+
+    let sweep = store
+        .prune_retained(0, 0, root.clone(), 0, T0 + 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        sweep.artifacts, 0,
+        "the matching interrupted publication is confirmed before prune"
+    );
+    assert!(published.exists());
+    let artifact = store
+        .read_artifact(root, record.id.clone(), "art_resident".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(download_bytes(artifact), bytes);
+
+    let other = rusqlite::Connection::open(&db).unwrap();
+    let confirmed_at: Option<i64> = other
+        .query_row(
+            "SELECT confirmed_at_ms FROM task_artifacts \
+             WHERE task_id=?1 AND artifact_id='art_resident'",
+            [record.id.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(confirmed_at, Some(T0 + 10));
+}
+
+/// Periodic retention reconciles matching files first, preserves every confirmed Artifact,
+/// and prunes abandoned intents only once their age exceeds the upload retention cutoff.
+#[tokio::test]
+async fn periodic_retention_enforces_artifact_age_and_preserves_confirmed_rows() {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+
+    let dir = tempfile::tempdir().unwrap();
+    let hub_dir = dir.path().join("hub");
+    let db = hub_dir.join("hub.sqlite");
+    let root = hub_dir.join("artifacts");
+    let store = HubStore::open(&db).unwrap();
+    let record = claimed_task(&store, "artifact-retention-boundary").await;
+    let now = T0 + 5 * DAY_MS;
+    let cutoff = now - DAY_MS;
+    let bytes = payload();
+
+    let confirmed_path =
+        confirmed_artifact_file(&store, &record, &root, "art_confirmed", &bytes).await;
+    let reconciled_path =
+        confirmed_artifact_file(&store, &record, &root, "art_reconciled", &bytes).await;
+
+    let other = rusqlite::Connection::open(&db).unwrap();
+    other
+        .execute(
+            "UPDATE task_artifacts SET created_at_ms=?1 WHERE artifact_id='art_confirmed'",
+            rusqlite::params![cutoff - 1],
+        )
+        .unwrap();
+    other
+        .execute(
+            "UPDATE task_artifacts SET created_at_ms=?1, confirmed_at_ms=NULL \
+             WHERE artifact_id='art_reconciled'",
+            rusqlite::params![cutoff - 1],
+        )
+        .unwrap();
+    for (artifact_id, created_at_ms) in [
+        ("art_older", cutoff - 1),
+        ("art_boundary", cutoff),
+        ("art_recent", cutoff + 1),
+    ] {
+        other
+            .execute(
+                "INSERT INTO task_artifacts \
+                 (task_id, artifact_id, name, media_type, size_bytes, sha256, created_at_ms) \
+                 VALUES (?1, ?2, 'abandoned.txt', 'text/plain', 0, ?3, ?4)",
+                rusqlite::params![
+                    record.id.as_str(),
+                    artifact_id,
+                    "0".repeat(64),
+                    created_at_ms
+                ],
+            )
+            .unwrap();
+    }
+    drop(other);
+
+    let first = store
+        .prune_retained(0, 0, root.clone(), DAY_MS, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        first.artifacts, 1,
+        "only the strictly older abandoned intent is pruned"
+    );
+
+    let artifact_state = |artifact_id: &str| -> Option<Option<i64>> {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.query_row(
+            "SELECT confirmed_at_ms FROM task_artifacts \
+             WHERE task_id=?1 AND artifact_id=?2",
+            rusqlite::params![record.id.as_str(), artifact_id],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()
+        .unwrap()
+    };
+    assert_eq!(artifact_state("art_confirmed"), Some(Some(T0)));
+    assert_eq!(artifact_state("art_reconciled"), Some(Some(now)));
+    assert_eq!(artifact_state("art_older"), None);
+    assert_eq!(artifact_state("art_boundary"), Some(None));
+    assert_eq!(artifact_state("art_recent"), Some(None));
+    assert!(confirmed_path.exists());
+    assert!(reconciled_path.exists());
+
+    for artifact_id in ["art_confirmed", "art_reconciled"] {
+        let artifact = store
+            .read_artifact(root.clone(), record.id.clone(), artifact_id.into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(download_bytes(artifact), bytes);
+    }
+    assert_eq!(
+        store
+            .get_task(record.id.clone())
+            .await
+            .unwrap()
+            .deliverable
+            .artifacts
+            .len(),
+        2
+    );
+
+    let second = store
+        .prune_retained(0, 0, root, DAY_MS, now + 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        second.artifacts, 1,
+        "the exact-cutoff intent expires once its age exceeds retention"
+    );
+    assert_eq!(artifact_state("art_boundary"), None);
+    assert_eq!(artifact_state("art_recent"), Some(None));
 }
 
 fn stage_with_round(
@@ -537,20 +815,12 @@ fn stage_with_round(
 async fn deliverable_provenance_is_per_object_and_survives_later_rounds() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let record = submit(
+    let record = claimed(
         &store,
-        "deliverable-provenance",
         manual_definition("deliverable-provenance"),
+        "deliverable-provenance",
     )
     .await;
-    store
-        .claim_task(worker(), claim(&record.id), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(worker(), record.id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let root = root(&dir);
     let bytes_one = payload();
@@ -592,31 +862,7 @@ async fn deliverable_provenance_is_per_object_and_survives_later_rounds() {
         .unwrap();
 
     // Round 2 updates the current Task Result and adds its own Deliverable entries.
-    store
-        .report_lifecycle(
-            worker(),
-            record.id.clone(),
-            settle_idle(2, 1, T0 + 4),
-            T0 + 4,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            record.id.clone(),
-            report(
-                3,
-                T0 + 5,
-                protocol::LifecycleEvent::Begin {
-                    round_number: 2,
-                    request_id: Some("req-round-2".into()),
-                },
-            ),
-            T0 + 5,
-        )
-        .await
-        .unwrap();
+    begin_second_round(&store, &record.id, T0 + 4).await;
     store
         .record_result(
             worker(),

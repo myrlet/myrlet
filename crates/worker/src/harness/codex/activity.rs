@@ -15,15 +15,15 @@
 //! any reply, the first thread observed). Notifications of other threads — nested agents run
 //! on their own — never change run facts or the timeline, mirroring the native codec.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
 use protocol as p;
 
 use crate::activity::{
-    error_event, lifecycle_event, record_unknown, string_field, ActivityEvent, RunEndOutcome,
-    RunFacts,
+    error_event, lifecycle_event, record_unknown, string_field, ActivityEvent, RecentKeys,
+    RunEndOutcome, RunFacts,
 };
 
 mod items;
@@ -33,21 +33,23 @@ pub struct CodexParser {
     /// This execution's thread, pinned at its first observation.
     thread_id: Option<String>,
     started: HashMap<String, ActivityEvent>,
-    /// Tool item keys that already reached a terminal observation, so a late start,
-    /// duplicate completion or late progress cannot reopen or downgrade them.
-    terminal: HashSet<String>,
+    /// Bounded live text for started agent messages, keyed by item identity.
+    agent_messages: HashMap<String, items::AgentMessageAccumulator>,
+    /// Recent tool item keys that already reached a terminal observation, so a late start,
+    /// duplicate completion or late progress is ignored while they remain in the window.
+    terminal: RecentKeys,
     /// Genuine user-input items seen, to exclude the echoed startup prompt.
     user_messages: u64,
     /// Item ids whose startup-prompt projection is suppressed (start and completion).
-    suppressed_items: HashSet<String>,
+    suppressed_item: Option<String>,
     /// User-message item ids observed, so each snapshot is projected exactly once.
-    seen_user_items: HashSet<String>,
+    seen_user_items: RecentKeys,
     session_started: bool,
     unknown: HashMap<String, u64>,
-    unknown_seen: HashMap<String, u64>,
-    /// Turn ids started (`turn/start` reply, `turn/started`) or completed in this stream, plus
-    /// the persisted current turn restored from a checkpoint.
-    turns: HashSet<String>,
+    unknown_seen: RecentKeys,
+    /// Recent turn ids started (`turn/start` reply, `turn/started`) or completed in this
+    /// stream, plus the persisted current turn restored from a checkpoint.
+    turns: RecentKeys,
     /// A turn is open (started and not yet completed); an open final turn leaves the run
     /// outcome unknown instead of inheriting an earlier turn's.
     turn_open: bool,
@@ -65,14 +67,15 @@ impl CodexParser {
         Self {
             thread_id: None,
             started: HashMap::new(),
-            terminal: HashSet::new(),
+            agent_messages: HashMap::new(),
+            terminal: RecentKeys::default(),
             user_messages: 0,
-            suppressed_items: HashSet::new(),
-            seen_user_items: HashSet::new(),
+            suppressed_item: None,
+            seen_user_items: RecentKeys::default(),
             session_started: false,
             unknown: HashMap::new(),
-            unknown_seen: HashMap::new(),
-            turns: HashSet::new(),
+            unknown_seen: RecentKeys::default(),
+            turns: RecentKeys::default(),
             turn_open: false,
             restored: false,
         }
@@ -88,7 +91,7 @@ impl CodexParser {
     pub(crate) fn restore(&mut self, current_turn: Option<&str>, active: bool) {
         self.restored = true;
         if let Some(turn) = current_turn {
-            self.turns.insert(turn.to_owned());
+            self.turns.remember(turn.to_owned());
             self.turn_open = active;
         }
     }
@@ -372,7 +375,7 @@ impl CodexParser {
             .and_then(|turn| string_field(turn, "id"));
         if let Some(id) = id {
             facts.turn_id = Some(id.to_owned());
-            self.turns.insert(id.to_owned());
+            self.turns.remember(id.to_owned());
         }
     }
 

@@ -13,7 +13,7 @@ pub const CONNECT_TIMEOUT: Duration = http_transport::CONNECT_TIMEOUT;
 /// Fixed command request bound (`storage.md` fixed constants: Request timeout 30 s).
 ///
 /// It covers the request after the connection is established; the long-lived SSE stream has
-/// no total bound, but its handshake and streamed download reads are bounded by this value.
+/// no total bound, but its handshake and each chunk wait are bounded by this value.
 pub(crate) const REQUEST_TIMEOUT: Duration = http_transport::REQUEST_TIMEOUT;
 
 /// Maximum JSON document read by one unauthenticated public probe.
@@ -306,7 +306,7 @@ where
 }
 
 /// Map the shared transport classification onto the client's public error surface.
-fn map_error(error: TransportError) -> ClientError {
+pub(crate) fn map_error(error: TransportError) -> ClientError {
     match error {
         TransportError::Transport(message) => ClientError::Transport(message),
         other => ClientError::Decode(other.to_string()),
@@ -316,8 +316,9 @@ fn map_error(error: TransportError) -> ClientError {
 /// Open the Hub SSE stream and pump decoded events into a bounded receiver.
 ///
 /// The stream is long-lived and explicitly excluded from the 30 s total command request
-/// bound (`storage.md` fixed constants), so only the handshake/header phase is bounded here;
-/// the client-level connect bound still covers establishing the connection.
+/// bound (`storage.md` fixed constants), so only the handshake/header phase and each chunk
+/// idle wait are bounded here; the client-level connect bound still covers establishing the
+/// connection.
 pub(crate) async fn open_sse(
     http: &reqwest::Client,
     url: &str,
@@ -334,7 +335,7 @@ async fn open_sse_with_timeout(
 ) -> Result<EventStream, ClientError> {
     let response =
         open_streaming_get(http, url, bearer, Some("text/event-stream"), timeout).await?;
-    Ok(stream::connect(response))
+    Ok(stream::connect(response, timeout))
 }
 
 #[cfg(test)]

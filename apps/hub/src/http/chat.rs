@@ -137,14 +137,8 @@ pub async fn create_message(
     let caller = super::control_credential(&state, &headers).await?;
     let key = idempotency_key(&headers)?;
     let space_id = ids::space_id(space_id)?;
-    let permit = super::acquire_ingress_permit(&state, &state.command_permits)?;
-    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
-    let request: CreateSpaceMessageRequest =
-        tokio::time::timeout(timeout, read_bounded_json(body, MAX_BODY_BYTES))
-            .await
-            .map_err(|_| ApiError::request_timeout())??;
-    let message =
-        create_space_message(&state, caller, key, space_id, request, Some(permit)).await?;
+    let request: CreateSpaceMessageRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+    let message = create_space_message(&state, caller, key, space_id, request).await?;
     Ok((StatusCode::CREATED, Json(message)).into_response())
 }
 
@@ -155,13 +149,8 @@ pub(crate) async fn create_space_message(
     key: String,
     space_id: SpaceId,
     request: CreateSpaceMessageRequest,
-    permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<SpaceMessage, ApiError> {
-    let permit = match permit {
-        Some(_) if state.is_shutting_down() => return Err(ApiError::service_unavailable()),
-        Some(permit) => permit,
-        None => super::acquire_ingress_permit(state, &state.command_permits)?,
-    };
+    let permit = super::acquire_ingress_permit(state, &state.command_permits)?;
     let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     let (key_gate, preflight) = tokio::time::timeout(timeout, async {
         let key_gate = state

@@ -43,7 +43,7 @@ export function WorkerRow({
         {worker.draining && <span className="worker-draining-tag">Draining</span>}
       </span>
       <span className="fleet-capacity tabular">
-        {worker.activeTasks}/{worker.inventory?.slots ?? "—"} slots{!isWorkerOnline(worker) && " · last reported"}
+        <span>{worker.activeTasks}/{worker.inventory?.slots ?? "—"} slots{!isWorkerOnline(worker) && " · last reported"}</span>
         <SlotBar worker={worker} assignments={assignments} />
       </span>
       {latest && <span className="fleet-water" title={`Worker metrics · ${worker.metrics.freshness}`}>

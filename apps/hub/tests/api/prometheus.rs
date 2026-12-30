@@ -1,11 +1,23 @@
-#![allow(unused_imports)]
-
 //! Read-only Prometheus `/metrics`: text format, bounded labels, no secrets, and global
 //! reader authorization.
 
 use std::collections::HashMap;
 
 use crate::common::*;
+
+const PROMETHEUS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+const TASK_STATUSES: [&str; 10] = [
+    "draft",
+    "held",
+    "queued",
+    "starting",
+    "running",
+    "idle",
+    "closing",
+    "finished",
+    "failed",
+    "cancelled",
+];
 
 async fn seed_metrics_fixture(hub: &Hub) {
     let sql = "\
@@ -107,6 +119,88 @@ fn check_exposition(body: &str) -> HashMap<String, Vec<String>> {
 }
 
 #[tokio::test]
+async fn empty_store_and_partial_multi_round_usage_render_zero_safe_metrics() {
+    let hub = start().await;
+    let client = reqwest::Client::new();
+
+    let empty = client
+        .get(format!("{}/metrics", hub.base))
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty.status().as_u16(), 200);
+    assert_eq!(
+        empty.headers()["content-type"].to_str().unwrap(),
+        PROMETHEUS_CONTENT_TYPE
+    );
+    let empty_body = empty.text().await.unwrap();
+    let labels = check_exposition(&empty_body);
+    assert_eq!(labels["myrlet_tasks"].len(), 10);
+    for status in TASK_STATUSES {
+        let expected = format!("myrlet_tasks{{status=\"{status}\"}} 0\n");
+        assert!(
+            empty_body.contains(&expected),
+            "missing {expected:?} in:\n{empty_body}"
+        );
+    }
+    for expected in [
+        "myrlet_workers_online 0\n",
+        "myrlet_tasks_finished_total 0\n",
+        "myrlet_tasks_failed_total 0\n",
+        "myrlet_rounds_total 0\n",
+        "myrlet_tokens_input_total 0\n",
+        "myrlet_tokens_output_total 0\n",
+        "myrlet_tokens_cache_read_total 0\n",
+        "myrlet_tokens_cache_write_total 0\n",
+    ] {
+        assert!(
+            empty_body.contains(expected),
+            "missing {expected:?} in:\n{empty_body}"
+        );
+    }
+
+    // One Task with two Rounds: cache_read is never reported (renders 0), while cache_write
+    // has an observed zero and output is reported in only one Round.
+    let sql = "\
+        INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, status, \
+            created_at_ms, updated_at_ms) VALUES \
+            ('0000000000000021','0000000000000021',1,'general','t','{}','finished',1,1); \
+        INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, has_usage, \
+            usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
+            usage_cache_write_tokens, usage_reasoning_tokens) VALUES \
+            ('0000000000000021',1,1,2,1,100,NULL,NULL,0,7), \
+            ('0000000000000021',2,3,4,1,50,25,NULL,NULL,NULL);";
+    hub.store().execute_test_sql(sql.to_string()).await.unwrap();
+
+    let response = client
+        .get(format!("{}/metrics", hub.base))
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let body = response.text().await.unwrap();
+    check_exposition(&body);
+    for status in TASK_STATUSES {
+        let count = usize::from(status == "finished");
+        let expected = format!("myrlet_tasks{{status=\"{status}\"}} {count}\n");
+        assert!(body.contains(&expected), "missing {expected:?} in:\n{body}");
+    }
+    for expected in [
+        "myrlet_tasks_finished_total 1\n",
+        "myrlet_tasks_failed_total 0\n",
+        "myrlet_rounds_total 2\n",
+        "myrlet_tokens_input_total 150\n",
+        "myrlet_tokens_output_total 25\n",
+        "myrlet_tokens_cache_read_total 0\n",
+        "myrlet_tokens_cache_write_total 0\n",
+    ] {
+        assert!(body.contains(expected), "missing {expected:?} in:\n{body}");
+    }
+}
+
+#[tokio::test]
 async fn metrics_exposes_only_bounded_labels_and_global_reader_auth() {
     let hub = start().await;
     let (worker_id, credential, _socket, _connection) = hub.enrolled().await;
@@ -120,10 +214,7 @@ async fn metrics_exposes_only_bounded_labels_and_global_reader_auth() {
         .unwrap();
     assert_eq!(response.status().as_u16(), 200);
     let content_type = response.headers()["content-type"].to_str().unwrap();
-    assert!(
-        content_type.starts_with("text/plain") && content_type.contains("version=0.0.4"),
-        "{content_type}"
-    );
+    assert_eq!(content_type, PROMETHEUS_CONTENT_TYPE);
     let body = response.text().await.unwrap();
 
     let labels = check_exposition(&body);
@@ -192,8 +283,35 @@ async fn metrics_exposes_only_bounded_labels_and_global_reader_auth() {
     let owner = hub.get_as("/metrics", &credential).await;
     assert_eq!(owner.0, 200, "{}", owner.1);
 
-    let post = hub
-        .request("POST", "/metrics", Some(ADMIN), None, None)
+    for tier in ["readonly", "owner"] {
+        let (status, issued) = hub
+            .post_admin(
+                "/v1/admin/credentials",
+                None,
+                Some(&json!({ "tier": tier }).to_string()),
+            )
+            .await;
+        assert_eq!(status, 201, "{issued}");
+        let reader = hub
+            .get_as("/metrics", issued["credential"].as_str().unwrap())
+            .await;
+        assert_eq!(reader.0, 200, "{tier}: {}", reader.1);
+    }
+
+    let head = reqwest::Client::new()
+        .head(format!("{}/metrics", hub.base))
+        .bearer_auth(ADMIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head.status().as_u16(), 200);
+
+    let post = reqwest::Client::new()
+        .post(format!("{}/metrics", hub.base))
+        .bearer_auth(ADMIN)
+        .send()
         .await;
-    assert_eq!(post.0, 405, "{}", post.1);
+    let post = post.unwrap();
+    assert_eq!(post.status().as_u16(), 405);
+    assert_eq!(post.headers()["allow"].to_str().unwrap(), "GET, HEAD");
 }

@@ -129,7 +129,7 @@ export interface TaskRecordFields {
   archivedAtMs: number | null;
   /** When the Task stored `finished`; `null` when it did not finish. */
   finishedAtMs: number | null;
-  task: TaskDefinition;
+  task: TaskDefinition & { role?: string | null };
   /** Claim fields committed by the one claim; all absent until a Worker claims it. */
   claimedWorkerId: WorkerId | null;
   slotId: SlotId | null;
@@ -175,6 +175,8 @@ export interface SnapshotTaskSummaryFields {
   handle?: string | null;
   /** Claim ordering priority; older Hubs may omit it. */
   priority?: TaskPriority;
+  /** Resolved submit-time Role name; absent or null when the Task had no Role. */
+  role?: string | null;
   title: string;
   createdAtMs: number;
   updatedAtMs: number;

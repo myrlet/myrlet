@@ -34,7 +34,7 @@ export function formatRoundTotals(rounds: RoundStats | null): string {
 
 /** Active execution time from measured Rounds; `—` when nothing was measured. */
 export function formatActiveTime(rounds: RoundStats | null): string {
-  if (rounds === null || rounds.activeMs <= 0) {
+  if (rounds === null || rounds.activeMs < 0 || (rounds.activeMs === 0 && !rounds.settled)) {
     return "—";
   }
   return formatDuration(0, rounds.activeMs);

@@ -88,13 +88,15 @@ sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
-Open `http://127.0.0.1:4140` and sign in. In **Admin access**, choose **Issue credential** with tier `admin`, or run `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local` in terminal 3. Paste the full `<credentialId>.<secret>` into the prompt in terminal 2. The CLI infers the ID, validates the credential and remembers the Hub origin. Without an explicit operator home, login creates `$XDG_CONFIG_HOME/myrlet` or `$HOME/.config/myrlet` with mode `0700`:
+Open `http://127.0.0.1:4140` and sign in. Under [Settings](operations.md#settings) → **Hub Configuration → Admin access**, choose **Issue credential** with tier `admin`, or run `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local` in terminal 3. Paste the full `<credentialId>.<secret>` into the prompt in terminal 2. The CLI infers the ID, validates the credential and remembers the Hub origin. Without an explicit operator home, login creates `$XDG_CONFIG_HOME/myrlet` or `$HOME/.config/myrlet` with mode `0700`:
 
 ```bash
 "$REPO/target/release/myrlet" login --hub-url "$MYRLET_HUB_URL"
 ```
 
-Each CLI device gets its own independently revocable credential the same way; the secret is always read from stdin, never a command argument. `myrlet login` writes `$MYRLET_HOME/credentials.json` (`0600`); if `sudo` cannot execute the repository path, copy the binaries to a root-readable directory and use that path instead. The Web UI is a Task and Schedule monitor plus operator console. Its **Settings** menu groups **This Browser** (theme, shortcuts, disconnect), **Spaces & Work** (Board & Memory, Space Chat, Spaces, Roles, Prompts, Schedules, and Manage workers), and **Hub Configuration** (Capabilities, Admin access, Worker Approval Policy, Webhooks & deliveries, plus the running Hub version and short revision when available and Remote MCP status). **Board & Memory** opens a full-workspace reader with Board, Memory, and Hub memory slots, an outline, revision history, and Markdown editing; **Inbox** is a compact inline feed with filters, inline decision answers, and shared read state; and **Space Chat** is a chronological handoff ledger with sender/recipient, tag, Hub delivery outcome, and recent-handoff views. Task submission, workflow authoring, standalone Schedule authoring, and direct live Harness control stay on `myrlet`; Space Chat can route explicit Admin mentions of `@task`, `@role`, or `@handle` through the ordinary Task `append` path to wake a live Task. The Hub keeps only a separate HttpOnly browser-session cookie; the credential is never stored by the browser.
+Each CLI device gets its own independently revocable credential the same way; the secret is always read from stdin, never a command argument. `myrlet login` writes `$MYRLET_HOME/credentials.json` (`0600`); if `sudo` cannot execute the repository path, copy the binaries to a root-readable directory and use that path instead.
+
+The Web UI uses a separate HttpOnly session cookie. It does not store the login credential.
 
 ## 4. Pair and start a Worker (terminals 2 and 4)
 
@@ -169,10 +171,18 @@ Submission authorizes execution. With no earlier prerequisites the Task becomes 
 
 A Harness can publish per-Round execution steps to `rounds/<number>/progress.json` and a Task-wide Markdown report to `result.md` in the Task directory. The Worker reconciles both to the Hub, and `myrlet show <task-id>`, `myrlet rounds <task-id>`, and `myrlet show <task-id> --round <number>` show the Rounds, Round results, and Task Result even if the Worker later disconnects. The exact file rules are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
 
+### Find your Task in the Web UI
+
+Open **Search** (`⌘K` or `Ctrl+K`), enter the Task ID, and press `Enter`. Check **Overview** for deliverables and **Activity** for the events in each Round.
+
+- Trace dependencies on the [Topology canvas](operations.md#topology-canvas) or check the selected Space’s wait times and capacity in [Metrics](operations.md#metrics-workbench).
+- Read the [Board](operations.md#board-and-memory) for current blockers. Follow handoffs in [Space Chat](operations.md#space-chat) and answer decision requests in the shared [Inbox](operations.md#inbox).
+
 ## Next steps
 
 - [Deployment](deployment.md) covers published images, containers, TLS, and multi-host installs.
 - [Hub and Worker management](hub-worker-management.md) covers approval, tiers, capabilities, Spaces, and scoped Prompts.
 - [Task workflow](tasks.md) covers dependencies, edits, Rounds, in-flight `append`, cancellation, follow-up Tasks, retries, bundles, and an owner-driven Review/Fix example.
 - [Owner Agent guide](agent-integration.md) shows how your coding Harness coordinates and evaluates cross-host work over `myrlet`.
+- [Prompt and Role architecture](prompt-and-role-architecture.md) covers Prompt layers, Role blueprints, reusable named SOPs, and a dependency-graph quickstart.
 - [Operations](operations.md) covers monitoring, drain, shutdown, and troubleshooting.

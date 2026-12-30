@@ -23,15 +23,16 @@ const ROLE_COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
 /// `create <target>`; each target accepts only its own flags.
 #[derive(Args)]
 pub(crate) struct CreateArgs {
-    /// task, message, space:<id>, capability:<name>, schedule, credential, webtoken, or password
+    /// task, message, space:<id>, capability:<name>, role:<name>, schedule, webhook:<id>, credential, webtoken, or password
     #[arg(value_parser = create_target)]
     target: Target,
     /// Draft Task title (required for task)
     #[arg(long, allow_hyphen_values = true, help_heading = "Task")]
     title: Option<String>,
+    /// Optional draft instructions; trigger releases the draft
     #[arg(long, allow_hyphen_values = true, help_heading = "Task")]
     prompt: Option<String>,
-    /// Space ID (default general; Role default space)
+    /// Draft Space (default general), Role default or webhook filter
     #[arg(long, value_name = "ID", value_parser = canonical_space, help_heading = "Task")]
     space: Option<SpaceId>,
     /// Claim priority: high, normal (default), or low (draft Task or Role default)
@@ -43,31 +44,32 @@ pub(crate) struct CreateArgs {
     /// Role: default tag (repeatable)
     #[arg(long = "tag")]
     tags: Vec<String>,
-    /// Role: required capability (repeatable)
+    /// Role: hard requirement; Workers must match all names (repeatable)
     #[arg(long = "capability", value_name = "NAME", value_parser = capability_name)]
     capabilities: Vec<String>,
-    /// Role: soft Worker preference
+    /// Role: prefer this Worker without excluding others
     #[arg(long, value_name = "WORKER_ID", value_parser = canonical_worker)]
     preferred_worker_id: Option<WorkerId>,
-    /// Role: soft Executor preference
+    /// Role: soft Executor preference (claude, codex, pi, acp, process); other kinds may claim
     #[arg(long, value_name = "KIND", value_parser = tokens(ROLE_EXECUTOR_KINDS, ExecutorKind::parse))]
     preferred_executor_kind: Option<ExecutorKind>,
     /// Role: soft named ACP Executor instance preference
     #[arg(long, value_name = "NAME", value_parser = executor_name)]
     preferred_executor_name: Option<String>,
-    /// Role: native model passed verbatim
+    /// Role: soft model preference passed verbatim to the Harness, not a claim constraint
     #[arg(long, value_name = "MODEL")]
     preferred_model: Option<String>,
-    /// Role: execution timeout in seconds
+    /// Role: whole execution limit in seconds, including idle time
     #[arg(long, value_name = "N")]
     timeout_seconds: Option<u64>,
-    /// Role: completion policy
+    /// Role: auto (default) closes on the next ordinary Round settlement and releases the Slot on Finish.
+    /// After interruption the Task stays idle and retains its Slot. With manual the Task stays idle for Chat or append (PRs, standing reviewers)
     #[arg(long, value_name = "POLICY", value_parser = tokens(ROLE_COMPLETION_POLICIES, CompletionPolicy::parse))]
     completion_policy: Option<CompletionPolicy>,
     /// Name of the Space or standalone Schedule (required)
     #[arg(long)]
     name: Option<String>,
-    /// Schedule definition JSON file (required for schedule)
+    /// TaskDefinition JSON for a Schedule (required) or full Role JSON instead of inline Role fields
     #[arg(long, value_name = "PATH", help_heading = "Schedule")]
     file: Option<String>,
     /// First trigger instant in UTC Unix milliseconds (required for schedule)
@@ -79,19 +81,19 @@ pub(crate) struct CreateArgs {
     /// Create the Schedule or webhook disabled
     #[arg(long, help_heading = "Schedule")]
     disabled: bool,
-    /// Inbox Markdown
+    /// Nonblank Inbox Markdown up to 64 KiB
     #[arg(long, allow_hyphen_values = true, help_heading = "Message")]
     message: Option<String>,
-    /// Originating Task the sending Worker claimed (required for message)
+    /// Claimed Task for an Inbox message (required) or webhook Task filter
     #[arg(long, value_parser = canonical_task, help_heading = "Message")]
     task_id: Option<protocol::TaskId>,
-    /// Explicit message intent: notice (default) or decision
+    /// notice (default) is passive. Only decision asks for an Owner answer in Web Pending Decisions; use --choice for options
     #[arg(long, help_heading = "Message", value_parser = tokens(
         &["notice", "decision"],
         |raw| matches!(raw, "notice" | "decision").then(|| raw.to_string()),
     ))]
     intent: Option<String>,
-    /// Suggested decision choice as ID=LABEL (repeatable; requires --intent decision)
+    /// Offer ID=LABEL with --intent decision (up to 16); omit for a free-text question
     #[arg(
         long = "choice",
         value_name = "ID=LABEL",
@@ -99,10 +101,10 @@ pub(crate) struct CreateArgs {
         help_heading = "Message"
     )]
     choices: Vec<String>,
-    /// Key for retrying a Task or message creation
+    /// Reuse when retrying creation of a draft, Schedule or message; generated if omitted
     #[arg(long)]
     idempotency_key: Option<String>,
-    /// Capability description (required for capability:<name>)
+    /// Required capability description or optional Role description
     #[arg(long)]
     description: Option<String>,
     /// Webhook destination URL (required for webhook:<id>)
@@ -129,10 +131,10 @@ pub(crate) struct CreateArgs {
     /// Run a synchronous connectivity test immediately after creating the webhook
     #[arg(long, help_heading = "Webhook")]
     test: bool,
-    /// Run as Hub-local Root (required for webtoken and password)
+    /// Run as Hub-local Root (optional for credential; required for webtoken and password)
     #[arg(long)]
     local: bool,
-    /// Credential tier: admin (default), owner, or readonly
+    /// admin (default) manages the Hub; owner coordinates Tasks; readonly observes globally
     #[arg(long, value_name = "TIER", value_parser = tokens(&["admin", "owner", "readonly"], ApiCredentialTier::parse))]
     tier: Option<ApiCredentialTier>,
     /// Optional credential display label (at most 64 UTF-8 bytes)

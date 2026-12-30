@@ -6,6 +6,8 @@ import { makeTaskRecord } from "../../test/fixtures";
 import {
   artifactExtension,
   artifactKind,
+  artifactPreview,
+  matchesMetadata,
   projectArtifact,
 } from "./artifacts";
 
@@ -34,8 +36,7 @@ describe("artifact classification", () => {
     expect(artifactKind("payload", null)).toBe("file");
   });
 
-  it("keeps markup and images out of rendered documents", () => {
-    /* HTML and SVG expose file metadata. */
+  it("distinguishes HTML from plain code and diffs", () => {
     expect(artifactKind("page.html")).toBe("html");
     expect(artifactKind("change.patch")).toBe("diff");
   });
@@ -54,4 +55,27 @@ describe("artifact classification", () => {
     expect(task.deliverable.artifacts.map(projectArtifact).map((item) => item.kind)).toEqual(["markdown", "file"]);
     expect(projectArtifact(task.deliverable.artifacts[0]).extension).toBe("md");
   });
+});
+
+it.each(["png", "jpg", "jpeg", "webp", "gif", "svg"])("previews %s with an allowlisted image type", extension => {
+  const file = projectArtifact({ id: "a", name: `report.${extension.toUpperCase()}`, mediaType: null, sizeBytes: 1, sha256: "" });
+  expect(artifactPreview(file)?.kind).toBe("image");
+});
+
+it("uses an HTML hint only where it does not upgrade a recognized passive preview", () => {
+  const file = { id: "a", mediaType: "text/html; charset=UTF-8", sizeBytes: 1, sha256: "" };
+  expect(artifactPreview(projectArtifact({ ...file, name: "demo" }))?.kind).toBe("html");
+  expect(artifactPreview(projectArtifact({ ...file, name: "demo.txt" }))?.kind).toBe("text");
+  expect(artifactPreview(projectArtifact({ ...file, name: "demo.svg" }))?.kind).toBe("image");
+  expect(artifactPreview(projectArtifact({ ...file, name: "demo.bmp", mediaType: "image/bmp" }))).toBeNull();
+});
+
+it("verifies the exact bytes including same-size mismatches for both actions", async () => {
+  const file = { id: "a", name: "text.txt", mediaType: null, sizeBytes: 3,
+    sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" };
+  const { signal } = new AbortController();
+  for (const action of ["preview", "download"] as const) {
+    expect(await matchesMetadata(new Blob(["abc"]), file, signal, action)).toBe(true);
+    expect(await matchesMetadata(new Blob(["abd"]), file, signal, action)).toBe(false);
+  }
 });

@@ -1,6 +1,6 @@
 //! Direct Artifact and Link registration.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use execution::stage_artifact;
 use protocol::{generate_artifact_id, generate_link_id, TaskId};
@@ -8,6 +8,23 @@ use protocol::{generate_artifact_id, generate_link_id, TaskId};
 use super::super::Env;
 use super::setup::{local_record, open_store, report_error, setup_locked};
 use crate::CliError;
+
+/// Removes the direct-mode staging copy on every exit path.
+struct StagedCleanup {
+    path: PathBuf,
+}
+
+impl StagedCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+}
+
+impl Drop for StagedCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
 
 /// Stage and upload one Artifact directly to the Hub.
 pub(crate) async fn attach(
@@ -21,8 +38,10 @@ pub(crate) async fn attach(
     let artifact_id = generate_artifact_id();
     let staged = stage_artifact(Path::new(path), &record.task_dir, &artifact_id)
         .map_err(|error| CliError::Runtime(error.to_string()))?;
-    let bytes = std::fs::read(&staged.staged_path)
-        .map_err(|error| CliError::Runtime(format!("could not read staged Artifact: {error}")))?;
+    let cleanup = StagedCleanup::new(staged.staged_path.clone());
+    let file = protocol::open_private_read(&cleanup.path)
+        .map_err(|error| CliError::Runtime(format!("could not open staged Artifact: {error}")))?;
+    let body = tokio::fs::File::from_std(file);
     let metadata = protocol::ArtifactRegistrationRequest {
         name: staged.name,
         media_type: staged.media_type,
@@ -32,10 +51,9 @@ pub(crate) async fn attach(
     };
     let receipt = endpoint
         .reporter()
-        .put_artifact(None, task_id, &artifact_id, &metadata, bytes.into())
+        .put_artifact(None, task_id, &artifact_id, &metadata, body.into())
         .await
         .map_err(report_error)?;
-    let _ = std::fs::remove_file(&staged.staged_path);
     Ok(receipt)
 }
 

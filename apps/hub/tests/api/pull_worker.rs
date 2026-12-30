@@ -1,6 +1,4 @@
-#![allow(unused_imports)]
-
-use crate::common::{self, *};
+use crate::common::*;
 use hub::McpConfig;
 use protocol::McpMode;
 

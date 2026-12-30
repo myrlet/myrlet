@@ -88,6 +88,16 @@ fn require_space_and_capabilities(
 }
 
 fn validate_schedule_template(definition: &TaskDefinition) -> Result<(), StoreError> {
+    if definition.role.is_some() {
+        return Err(StoreError::invalid(
+            "role applies only to Task submission, not Schedule capture",
+        ));
+    }
+    if definition.handle.is_some() {
+        return Err(StoreError::invalid(
+            "handle applies only to Task submission, not Schedule capture",
+        ));
+    }
     definition
         .validate_schedule()
         .map_err(|error| StoreError::invalid(error.to_string()))
@@ -162,13 +172,8 @@ pub fn create_schedule(
     let digest = digest_request(request)?;
     let scope = IdempotencyScope::new(OP_CREATE, caller.idempotency_caller(), idempotency_key);
     mutate(conn, caller, scope, &digest, now_ms, |tx| {
-        if request.definition.role.is_some() {
-            return Err(StoreError::invalid(
-                "role applies only to Task submission, not Schedule capture",
-            ));
-        }
-        require_space_and_capabilities(tx, &request.definition)?;
         validate_schedule_template(&request.definition)?;
+        require_space_and_capabilities(tx, &request.definition)?;
         validate_source_task(tx, &request.definition)?;
         place_new_task(tx, &request.definition, &TaskId::generate())?;
         let schedule = insert_schedule(tx, request, caller.owner(), now_ms)?;
@@ -233,11 +238,6 @@ pub fn update_schedule(
     mutate(conn, caller, scope, &digest, now_ms, |tx| {
         let current = load_schedule(tx, id)?;
         if let Some(definition) = &request.definition {
-            if definition.role.is_some() {
-                return Err(StoreError::invalid(
-                    "role applies only to Task submission, not Schedule capture",
-                ));
-            }
             validate_schedule_template(definition)?;
             require_space_and_capabilities(tx, definition)?;
             validate_source_task(tx, definition)?;

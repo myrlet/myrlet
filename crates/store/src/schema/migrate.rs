@@ -5,17 +5,27 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{params, Transaction};
 
 use super::catalog::column_exists;
-use super::PAGE_INDEXES;
+use super::{
+    AUTH_INDEXES, PAGE_INDEXES, PARTIAL_QUERY_INDEXES, REFERENCE_INDEXES, ROUND_STATS_INDEXES,
+    ROUND_USAGE_INDEXES,
+};
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(LEGACY_SEARCH_DROP)?;
     cutover_legacy_coordination_rows(tx)?;
     ensure_extension_columns(tx)?;
     tx.execute_batch(PAGE_INDEXES)?;
-    // Both old indexes are strict prefixes of the replacements.
+    tx.execute_batch(REFERENCE_INDEXES)?;
+    tx.execute_batch(ROUND_USAGE_INDEXES)?;
+    tx.execute_batch(ROUND_STATS_INDEXES)?;
+    tx.execute_batch(PARTIAL_QUERY_INDEXES)?;
+    tx.execute_batch(AUTH_INDEXES)?;
+    // Each legacy single-column index is a strict prefix of its replacement.
     tx.execute_batch(
         "DROP INDEX IF EXISTS idx_tasks_space;
-         DROP INDEX IF EXISTS idx_tasks_status_created;",
+         DROP INDEX IF EXISTS idx_tasks_status_created;
+         DROP INDEX IF EXISTS idx_tasks_parent;
+         DROP INDEX IF EXISTS idx_tasks_owner;",
     )
 }
 

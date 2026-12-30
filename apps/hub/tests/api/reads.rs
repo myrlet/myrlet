@@ -1,6 +1,4 @@
-#![allow(unused_imports)]
-
-use crate::common::{self, *};
+use crate::common::*;
 
 #[tokio::test]
 async fn task_tree_supports_the_documented_query_parameters() {
@@ -51,6 +49,157 @@ async fn task_tree_supports_the_documented_query_parameters() {
         .get_admin(&format!("/v1/tasks/{root_id}/tree?maxDept=1"))
         .await;
     assert_eq!(bad.0, 400, "{}", bad.1);
+}
+
+#[tokio::test]
+async fn task_tree_walks_five_levels_clips_bounds_and_filters_children() {
+    let hub = start().await;
+    let level1 = create_child(&hub, "l1", None).await;
+    let level2a = create_child(&hub, "l2a", Some(&level1)).await;
+    let level2b = create_child(&hub, "l2b", Some(&level1)).await;
+    let level3 = create_child(&hub, "l3", Some(&level2a)).await;
+    let level4 = create_child(&hub, "l4", Some(&level3)).await;
+    let level5 = create_child(&hub, "l5", Some(&level4)).await;
+    let other_root = create_child(&hub, "other-root", None).await;
+    let other_child = create_child(&hub, "other-child", Some(&other_root)).await;
+
+    // A sixth level is refused outright.
+    let too_deep = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("l6"),
+            Some(
+                &json!({
+                    "title": "l6",
+                    "prompt": "p",
+                    "parentTaskId": level5,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(too_deep.0, 400, "{}", too_deep.1);
+    assert_eq!(too_deep.1["error"], "InvalidInput");
+    assert_eq!(too_deep.1["message"], "task tree cannot exceed 5 levels");
+
+    // The default tree is every descendant, level by level, with no unrelated roots.
+    let descendants = hub.get_admin(&format!("/v1/tasks/{level1}/tree")).await;
+    assert_eq!(descendants.0, 200, "{}", descendants.1);
+    assert_eq!(descendants.1["rootTaskId"], level1);
+    assert_eq!(descendants.1["truncated"], false);
+    let mut second_level = vec![level2a.clone(), level2b.clone()];
+    second_level.sort();
+    let mut expected = vec![level1.clone()];
+    expected.extend(second_level.iter().cloned());
+    expected.extend([level3.clone(), level4.clone(), level5.clone()]);
+    assert_eq!(response_task_ids(&descendants.1), expected);
+    assert!(response_task_ids(&descendants.1)
+        .iter()
+        .all(|id| id != &other_root && id != &other_child));
+
+    // Ancestors run anchor-first to the root, bounded by maxDepth.
+    let ancestors = hub
+        .get_admin(&format!(
+            "/v1/tasks/{level5}/tree?direction=ancestors&maxDepth=5"
+        ))
+        .await;
+    assert_eq!(ancestors.0, 200, "{}", ancestors.1);
+    assert_eq!(ancestors.1["rootTaskId"], level1);
+    assert_eq!(ancestors.1["truncated"], false);
+    assert_eq!(
+        response_task_ids(&ancestors.1),
+        vec![
+            level5.clone(),
+            level4.clone(),
+            level3.clone(),
+            level2a.clone(),
+            level1.clone()
+        ]
+    );
+    let clipped_ancestors = hub
+        .get_admin(&format!(
+            "/v1/tasks/{level5}/tree?direction=ancestors&maxDepth=2"
+        ))
+        .await;
+    assert_eq!(clipped_ancestors.1["truncated"], true);
+    assert_eq!(
+        response_task_ids(&clipped_ancestors.1),
+        vec![level5.clone(), level4.clone(), level3.clone()]
+    );
+
+    let clipped_descendants = hub
+        .get_admin(&format!(
+            "/v1/tasks/{level2a}/tree?direction=descendants&maxDepth=2"
+        ))
+        .await;
+    assert_eq!(clipped_descendants.1["truncated"], true);
+    assert_eq!(
+        response_task_ids(&clipped_descendants.1),
+        vec![level2a.clone(), level3.clone(), level4.clone()]
+    );
+
+    let limited = hub
+        .get_admin(&format!("/v1/tasks/{level1}/tree?limit=2"))
+        .await;
+    assert_eq!(limited.1["truncated"], true);
+    let limited_ids = response_task_ids(&limited.1);
+    assert_eq!(limited_ids.len(), 2);
+    assert_eq!(limited_ids[0], level1);
+    assert!(limited_ids[1] == level2a || limited_ids[1] == level2b);
+
+    let leaf = hub.get_admin(&format!("/v1/tasks/{level5}/tree")).await;
+    assert_eq!(leaf.1["truncated"], false);
+    assert_eq!(response_task_ids(&leaf.1), vec![level5.clone()]);
+    assert_eq!(leaf.1["rootTaskId"], level1);
+
+    // The direct-parent list filter returns only immediate children of the anchor.
+    let children = hub
+        .get_admin(&format!("/v1/tasks?parentTaskId={level1}&limit=200"))
+        .await;
+    assert_eq!(children.0, 200, "{}", children.1);
+    assert_eq!(children.1["totalTasks"], 2);
+    let mut child_ids = response_task_ids(&children.1);
+    child_ids.sort();
+    assert_eq!(child_ids, second_level);
+    assert!(children.1["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|task| task["parentTaskId"] == level1));
+    let grandchildren = hub
+        .get_admin(&format!("/v1/tasks?parentTaskId={level2a}"))
+        .await;
+    assert_eq!(grandchildren.1["totalTasks"], 1);
+    assert_eq!(grandchildren.1["tasks"][0]["id"], level3);
+    let none = hub
+        .get_admin(&format!("/v1/tasks?parentTaskId={level5}"))
+        .await;
+    assert_eq!(none.0, 200, "{}", none.1);
+    assert_eq!(none.1["totalTasks"], 0);
+    assert_eq!(none.1["tasks"], json!([]));
+}
+
+/// Create one root or child Task and return its id.
+async fn create_child(hub: &Hub, key: &str, parent: Option<&str>) -> String {
+    let mut body = json!({ "title": key, "prompt": "p" });
+    if let Some(parent) = parent {
+        body["parentTaskId"] = json!(parent);
+    }
+    let created = hub
+        .post_admin("/v1/tasks", Some(key), Some(&body.to_string()))
+        .await;
+    assert_eq!(created.0, 201, "{key}: {}", created.1);
+    created.1["task"]["id"].as_str().unwrap().to_string()
+}
+
+/// The Task IDs of one list or tree response, in response order.
+fn response_task_ids(body: &Value) -> Vec<String> {
+    body["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["id"].as_str().unwrap().to_string())
+        .collect()
 }
 
 #[tokio::test]

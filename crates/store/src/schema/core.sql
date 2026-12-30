@@ -303,7 +303,6 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     PRIMARY KEY (op, caller, key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
 -- The claim and wakeup scans order queued Tasks by priority then FIFO arrival; this index
 -- supplies `(priority DESC, created_at_ms ASC, id ASC)` for one status without sorting.
 CREATE INDEX IF NOT EXISTS idx_tasks_queued_order
@@ -315,8 +314,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle
 -- The global Task List and Snapshot page read newest first with no filter; this index
 -- supplies their exact `(created_at_ms DESC, id DESC)` order without a temporary B-tree.
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at_ms, id);
--- Owner-scoped Task List filters.
-CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_worker_id);
 -- The periodic archival sweep touches only not-yet-archived terminal Tasks.
 CREATE INDEX IF NOT EXISTS idx_tasks_archive_sweep ON tasks(terminal_at_ms)
     WHERE archived_at_ms IS NULL AND terminal_at_ms IS NOT NULL;

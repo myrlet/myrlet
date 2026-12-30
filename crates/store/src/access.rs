@@ -152,11 +152,10 @@ impl Coordinator {
     /// Require Admin or an unrevoked `owner`-tier Worker. Task Owner assignment is not an
     /// authorization boundary; Task management authority comes from this tier alone.
     pub(crate) fn authenticate(&self, conn: &Connection) -> Result<(), StoreError> {
-        if self
-            .verified_worker(conn)?
-            .is_some_and(|(_, tier)| !tier.is_global())
-        {
-            return Err(StoreError::OwnerTierRequired);
+        if let Some((_, tier, approval)) = self.verified_worker(conn)? {
+            if approval != WorkerApprovalStatus::Approved || !tier.is_global() {
+                return Err(StoreError::OwnerTierRequired);
+            }
         }
         Ok(())
     }
@@ -166,12 +165,16 @@ impl Coordinator {
     pub(crate) fn verified_worker(
         &self,
         conn: &Connection,
-    ) -> Result<Option<(&WorkerId, PermissionTier)>, StoreError> {
+    ) -> Result<Option<(&WorkerId, PermissionTier, WorkerApprovalStatus)>, StoreError> {
         let Self::Worker(proof) = self else {
             return Ok(None);
         };
         let worker = proof.verify(conn)?;
-        Ok(Some((&proof.worker_id, worker.permission_tier)))
+        Ok(Some((
+            &proof.worker_id,
+            worker.permission_tier,
+            worker.approval,
+        )))
     }
 }
 

@@ -175,6 +175,7 @@
         "backup-and-recovery.md",
         "security.md",
         "agent-integration.md",
+        "prompt-and-role-architecture.md",
         "worker-harness-execution.md"
       ],
       "groups": [
@@ -195,6 +196,7 @@
           "title": "Agent Guides",
           "files": [
             "agent-integration.md",
+            "prompt-and-role-architecture.md",
             "worker-harness-execution.md"
           ]
         }
@@ -216,6 +218,7 @@
         "backup-and-recovery.md",
         "security.md",
         "agent-integration.md",
+        "prompt-and-role-architecture.md",
         "worker-harness-execution.md"
       ],
       "groups": [
@@ -236,6 +239,7 @@
           "title": "Agent 指南",
           "files": [
             "agent-integration.md",
+            "prompt-and-role-architecture.md",
             "worker-harness-execution.md"
           ]
         }

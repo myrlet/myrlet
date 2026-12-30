@@ -123,14 +123,23 @@ pub async fn task_rounds(
 ) -> Result<Response, ApiError> {
     let scope = read_scope(&state, &headers).await?;
     read_page(&state, async {
-        let (after, limit) = query::round_page(query)?;
+        let query::RoundPageQuery {
+            after,
+            limit,
+            since_ms,
+        } = query::round_page(query)?;
         let task_id = ids::task_id(task_id)?;
         let page = match scope {
-            None => Some(state.store.task_rounds(task_id, after, limit).await?),
+            None => Some(
+                state
+                    .store
+                    .task_rounds_since(task_id, after, limit, since_ms)
+                    .await?,
+            ),
             Some(worker_id) => {
                 state
                     .store
-                    .worker_task_rounds(worker_id, task_id, after, limit)
+                    .worker_task_rounds_since(worker_id, task_id, after, limit, since_ms)
                     .await?
             }
         };

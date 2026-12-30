@@ -4,14 +4,16 @@
 use crate::support;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use execution::{LocalRound, LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
 use protocol::{
     ensure_private_dir, write_private_file_atomic, DeliverableOutcome, ExecutorKind, LocalCommand,
-    LocalReply, MyrletHome, SlotId, TaskId,
+    LocalReply, MyrletHome, SlotId, TaskId, MAX_ARTIFACTS_PER_TASK, MAX_ARTIFACT_TOTAL_BYTES,
+    MAX_LINKS_PER_TASK, MAX_LINK_TITLE_CHARS,
 };
-use support::DeliverableMode;
+use support::{DelayedArtifactReply, DeliverableMode};
 use tokio::sync::watch;
 
 fn task_dir(home: &MyrletHome, task_id: &str) -> PathBuf {
@@ -124,10 +126,14 @@ fn artifact_remove(task_id: &str, artifact_id: &str) -> LocalCommand {
 }
 
 fn link_add(task_id: &str) -> LocalCommand {
+    link_command(task_id, "https://example.com/report", Some("Report"))
+}
+
+fn link_command(task_id: &str, url: &str, title: Option<&str>) -> LocalCommand {
     LocalCommand::Link {
         task_id: TaskId::new(task_id).unwrap(),
-        url: "https://example.com/report".into(),
-        title: Some("Report".into()),
+        url: url.into(),
+        title: title.map(str::to_owned),
     }
 }
 
@@ -135,6 +141,26 @@ fn link_remove(task_id: &str, link_id: &str) -> LocalCommand {
     LocalCommand::Unlink {
         task_id: TaskId::new(task_id).unwrap(),
         link_id: link_id.into(),
+    }
+}
+
+fn confirmed_artifact_with_size(dir: &Path, artifact_id: &str, size_bytes: u64) -> PendingArtifact {
+    let mut artifact = confirmed_artifact(dir, artifact_id);
+    artifact.size_bytes = size_bytes;
+    artifact
+}
+
+fn assert_local_rejection(reply: &LocalReply, expected: &str) {
+    assert!(!reply.local_receipt, "{reply:?}");
+    assert_eq!(reply.hub_confirmed, None, "{reply:?}");
+    assert_eq!(reply.deliverable_outcome, None, "{reply:?}");
+    assert!(reply.outcome.contains(expected), "{reply:?}");
+}
+
+fn staging_dir_is_empty_or_missing(task_dir: &Path) -> bool {
+    match std::fs::read_dir(task_dir.join("artifacts")) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -575,6 +601,153 @@ async fn a_stale_deliverable_write_forces_a_reconnect_and_confirms() {
     support::stop_worker(worker, shutdown).await;
 }
 
+/// Hold connection A's Artifact PUT until a replacement connection B is current, then return
+/// the configured 409 classification. The response must never drop B, and the classification
+/// must either retain the intent for B (coded `StaleWrite`) or discard it permanently
+/// (domain conflict or malformed 409) without a false confirmation.
+async fn delayed_artifact_409(
+    task_id: &str,
+    reply: DelayedArtifactReply,
+    expected_outcome: DeliverableOutcome,
+    expected_attempts: usize,
+) {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut hub = support::start_with_delayed_artifact_reply(gate.clone(), reply).await;
+    let (_directory, home) = support::temp_home();
+    seed_task(&home, task_id, Vec::new(), Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let socket = home.worker_control_socket();
+    hub.complete_handshake().await;
+    let source = source_file(&home, "delayed.txt", b"delayed artifact bytes");
+
+    let add = artifact_add(task_id, &source);
+    let command_socket = socket.clone();
+    let attach = tokio::task::spawn_blocking(move || command(&command_socket, &add));
+
+    // The first PUT has passed the stub's connection check and is now held. Rotate the token
+    // and reconnect before releasing it, so B is current when A's response arrives.
+    assert!(
+        support::eventually(|| hub.artifact_attempts() == 1, Duration::from_secs(5)).await,
+        "the Artifact PUT was not held at the stub Hub"
+    );
+    hub.rotate_connection("conn_b");
+    hub.disconnect_worker();
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    // A short heartbeat interval plus a post-welcome heartbeat proves the Worker processed
+    // `hub.welcome` and installed session B before the held 409 is released. Without that
+    // ordering the delayed response can race ahead of the welcome and be classified against
+    // the superseded or absent session.
+    hub.send_welcome(100, 20_000);
+    while hub.next_frame().await["kind"] != "worker.heartbeat" {}
+    assert_eq!(hub.connection_count(), 2, "A was replaced by B");
+
+    gate.notify_one();
+    let reply = attach.await.expect("attach command joined");
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert_eq!(
+        reply.deliverable_outcome,
+        Some(expected_outcome),
+        "{reply:?}"
+    );
+    let artifact_id = reply.artifact_id.expect("artifact id");
+
+    let expected_connections = match expected_outcome {
+        DeliverableOutcome::Pending => {
+            assert!(
+                support::eventually(
+                    || stored(&home, task_id)
+                        .deliverable_artifacts
+                        .iter()
+                        .any(|artifact| {
+                            artifact.artifact_id == artifact_id && artifact.confirmed
+                        }),
+                    Duration::from_secs(10)
+                )
+                .await,
+                "the retained intent was not retried and confirmed under B"
+            );
+            vec![Some("conn_stub".to_owned()), Some("conn_b".to_owned())]
+        }
+        DeliverableOutcome::Rejected => {
+            assert!(
+                stored(&home, task_id).deliverable_artifacts.is_empty(),
+                "a permanent conflict discards the local intent"
+            );
+            vec![Some("conn_stub".to_owned())]
+        }
+        DeliverableOutcome::Confirmed => unreachable!("a 409 cannot confirm"),
+    };
+    assert_eq!(
+        hub.artifact_connections(),
+        expected_connections,
+        "the stale response keeps the intent for B and retries exactly once; a permanent 409 must not retry"
+    );
+
+    // More than two poll intervals: the stale case is settled after its B confirmation, and
+    // the permanent cases have no intent left to retry. Neither may drop B.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(
+        hub.connection_count(),
+        2,
+        "the delayed response must not disconnect the replacement session B"
+    );
+    assert_eq!(
+        hub.artifact_attempts(),
+        expected_attempts,
+        "exact Artifact PUT count"
+    );
+    assert_eq!(
+        hub.artifact_connections(),
+        expected_connections,
+        "no Artifact PUT may appear on a superseded or wrong session after settle"
+    );
+    let staged = home
+        .worker_tasks_dir()
+        .join(task_id)
+        .join("artifacts")
+        .join(&artifact_id);
+    assert!(
+        !staged.exists(),
+        "the settled intent releases its staged copy"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delayed_stale_409_after_b_wins_retains_the_intent_for_b() {
+    delayed_artifact_409(
+        "3M6R8T2V4W9X7Y5Z",
+        DelayedArtifactReply::StaleWrite,
+        DeliverableOutcome::Pending,
+        2,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delayed_domain_conflict_409_after_b_wins_discards_without_retrying() {
+    delayed_artifact_409(
+        "4N7S9T3W5X8Y6Z2A",
+        DelayedArtifactReply::Conflict,
+        DeliverableOutcome::Rejected,
+        1,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delayed_malformed_409_after_b_wins_discards_without_retrying() {
+    delayed_artifact_409(
+        "5P8T2V4W6Y9Z3A7B",
+        DelayedArtifactReply::Malformed,
+        DeliverableOutcome::Rejected,
+        1,
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn commands_capture_the_open_round_and_keep_it_across_retry_and_restart() {
     let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
@@ -642,4 +815,465 @@ async fn commands_capture_the_open_round_and_keep_it_across_retry_and_restart() 
         .find(|link| link.link_id == link_id)
         .expect("reloaded link intent");
     assert_eq!(link.source_round_number, Some(1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deliverable_commands_reject_unregistered_tasks_without_hub_writes() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
+    let (_directory, home) = support::temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+    let socket = home.worker_control_socket();
+    let unknown = "1111111111111111";
+    let source = source_file(&home, "unknown.txt", b"not registered");
+
+    for request in [
+        artifact_add(unknown, &source),
+        link_add(unknown),
+        artifact_remove(unknown, "art_missing"),
+        link_remove(unknown, "lnk_missing"),
+    ] {
+        let reply = command(&socket, &request);
+        assert_local_rejection(&reply, "no locally recorded Task");
+    }
+    assert_eq!(hub.artifact_attempts(), 0);
+    assert_eq!(hub.link_attempts(), 0);
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn artifact_staging_rejects_invalid_sources_and_enforces_task_bounds() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
+    let (_directory, home) = support::temp_home();
+    let stage_id = "2222222222222222";
+    let count_id = "3333333333333333";
+    let total_id = "4444444444444444";
+    let stage_dir = task_dir(&home, stage_id);
+    seed_task(&home, stage_id, Vec::new(), Vec::new());
+
+    let count_dir = task_dir(&home, count_id);
+    let full_artifacts = (0..MAX_ARTIFACTS_PER_TASK)
+        .map(|index| confirmed_artifact(&count_dir, &format!("art_full_{index}")))
+        .collect();
+    seed_task(&home, count_id, full_artifacts, Vec::new());
+
+    let total_dir = task_dir(&home, total_id);
+    seed_task(
+        &home,
+        total_id,
+        vec![confirmed_artifact_with_size(
+            &total_dir,
+            "art_total",
+            MAX_ARTIFACT_TOTAL_BYTES,
+        )],
+        Vec::new(),
+    );
+
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+    let socket = home.worker_control_socket();
+    let source = source_file(&home, "valid.txt", b"valid artifact");
+    let missing = home.worker_dir().join("missing.bin");
+    let symlink = home.worker_dir().join("symlink.bin");
+    std::os::unix::fs::symlink(&source, &symlink).expect("symlink source");
+
+    for (path, expected) in [
+        (PathBuf::from("relative.txt"), "must be absolute"),
+        (missing, "readable regular file"),
+        (home.worker_dir(), "readable regular file"),
+        (symlink, "readable regular file"),
+        (home.worker_dir().join(".."), "valid display basename"),
+    ] {
+        let reply = command(&socket, &artifact_add(stage_id, &path));
+        assert_local_rejection(&reply, expected);
+    }
+    assert!(stored(&home, stage_id).deliverable_artifacts.is_empty());
+    assert!(staging_dir_is_empty_or_missing(&stage_dir));
+
+    let full = command(&socket, &artifact_add(count_id, &source));
+    assert_local_rejection(&full, "maximum Artifacts");
+    assert_eq!(
+        stored(&home, count_id).deliverable_artifacts.len(),
+        MAX_ARTIFACTS_PER_TASK
+    );
+
+    let over_total = command(&socket, &artifact_add(total_id, &source));
+    assert_local_rejection(&over_total, "aggregate size bound");
+    assert_eq!(stored(&home, total_id).deliverable_artifacts.len(), 1);
+    assert!(staging_dir_is_empty_or_missing(&total_dir));
+    assert_eq!(hub.artifact_attempts(), 0);
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_staging_rejects_invalid_metadata_and_enforces_the_task_bound() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
+    let (_directory, home) = support::temp_home();
+    let open_id = "5555555555555555";
+    let full_id = "6666666666666666";
+    seed_task(&home, open_id, Vec::new(), Vec::new());
+    let links = (0..MAX_LINKS_PER_TASK)
+        .map(|index| registered_link(&format!("lnk_full_{index}")))
+        .collect();
+    seed_task(&home, full_id, Vec::new(), links);
+
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+    let socket = home.worker_control_socket();
+
+    let invalid_url = command(
+        &socket,
+        &link_command(open_id, "file:///etc/passwd", Some("Bad")),
+    );
+    assert_local_rejection(&invalid_url, "absolute HTTP(S) URL");
+
+    let long_title = "x".repeat(MAX_LINK_TITLE_CHARS + 1);
+    let invalid_title = command(
+        &socket,
+        &link_command(open_id, "https://example.com/ok", Some(&long_title)),
+    );
+    assert_local_rejection(&invalid_title, "Link title is not valid");
+    assert!(stored(&home, open_id).deliverable_links.is_empty());
+
+    let full = command(&socket, &link_add(full_id));
+    assert_local_rejection(&full, "maximum Links");
+    assert_eq!(
+        stored(&home, full_id).deliverable_links.len(),
+        MAX_LINKS_PER_TASK
+    );
+    assert_eq!(hub.link_attempts(), 0);
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn artifact_receipt_mismatches_never_confirm_or_release_the_staged_copy() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::MismatchTask).await;
+    let (_directory, home) = support::temp_home();
+    let task_id = "7777777777777777";
+    let directory = task_dir(&home, task_id);
+    seed_task(&home, task_id, Vec::new(), Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+    let socket = home.worker_control_socket();
+    let bytes = b"receipt verified bytes";
+    let source = source_file(&home, "receipt.txt", bytes);
+
+    let added = command(&socket, &artifact_add(task_id, &source));
+    assert!(added.local_receipt, "{added:?}");
+    assert_eq!(added.hub_confirmed, Some(false), "{added:?}");
+    assert_eq!(
+        added.deliverable_outcome,
+        Some(DeliverableOutcome::Pending),
+        "{added:?}"
+    );
+    let artifact_id = added.artifact_id.expect("artifact id");
+    let staged = directory
+        .join("artifacts")
+        .join(format!(".staging-{artifact_id}"));
+    let pending = || {
+        stored(&home, task_id)
+            .deliverable_artifacts
+            .iter()
+            .any(|artifact| {
+                artifact.artifact_id == artifact_id
+                    && !artifact.confirmed
+                    && !artifact.remove_pending
+            })
+    };
+    assert!(pending());
+    assert!(staged.exists());
+    assert!(hub.artifact_attempts() >= 1);
+
+    let attempts = hub.artifact_attempts();
+    hub.set_deliverable_mode(DeliverableMode::MismatchId);
+    assert!(
+        support::eventually(
+            || hub.artifact_attempts() >= attempts + 2,
+            Duration::from_secs(5),
+        )
+        .await,
+        "the Worker retried after the mismatched Artifact ID"
+    );
+    assert!(pending(), "a mismatched Artifact ID must not confirm");
+    assert!(staged.exists());
+
+    let attempts = hub.artifact_attempts();
+    hub.set_deliverable_mode(DeliverableMode::Unconfirmed);
+    assert!(
+        support::eventually(
+            || hub.artifact_attempts() >= attempts + 2,
+            Duration::from_secs(5),
+        )
+        .await,
+        "the Worker retried after the unconfirmed receipt"
+    );
+    assert!(pending(), "an unconfirmed receipt must not confirm");
+    assert!(staged.exists());
+
+    hub.set_deliverable_mode(DeliverableMode::Success);
+    assert!(
+        support::eventually(
+            || {
+                stored(&home, task_id)
+                    .deliverable_artifacts
+                    .iter()
+                    .any(|artifact| artifact.artifact_id == artifact_id && artifact.confirmed)
+                    && !staged.exists()
+            },
+            Duration::from_secs(5),
+        )
+        .await,
+        "a matching confirmed receipt releases the staged copy"
+    );
+
+    let uploads = hub.artifact_uploads();
+    assert!(!uploads.is_empty());
+    for upload in uploads {
+        assert_eq!(upload.task_id, task_id);
+        assert_eq!(upload.artifact_id, artifact_id);
+        assert_eq!(upload.metadata.name, "receipt.txt");
+        assert_eq!(upload.metadata.size_bytes, bytes.len() as u64);
+        assert_eq!(upload.metadata.sha256, protocol::sha256_hex(bytes));
+        assert_eq!(upload.bytes, bytes);
+    }
+    assert_eq!(hub.committed_artifacts().len(), 1);
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_receipt_mismatches_never_register_and_retry_until_matching() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::MismatchTask).await;
+    let (_directory, home) = support::temp_home();
+    let task_id = "AAAA3333BBBB4444";
+    seed_task(&home, task_id, Vec::new(), Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+    let socket = home.worker_control_socket();
+
+    let linked = command(&socket, &link_add(task_id));
+    assert_eq!(linked.hub_confirmed, Some(false), "{linked:?}");
+    assert_eq!(
+        linked.deliverable_outcome,
+        Some(DeliverableOutcome::Pending),
+        "{linked:?}"
+    );
+    let link_id = linked.link_id.expect("link id");
+    let pending = || {
+        stored(&home, task_id)
+            .deliverable_links
+            .iter()
+            .any(|link| link.link_id == link_id && !link.registered && !link.remove_pending)
+    };
+    assert!(pending(), "a mismatched Task ID must not register the Link");
+    assert!(hub.link_attempts() >= 1);
+
+    let attempts = hub.link_attempts();
+    hub.set_deliverable_mode(DeliverableMode::MismatchId);
+    assert!(
+        support::eventually(
+            || hub.link_attempts() >= attempts + 2,
+            Duration::from_secs(5),
+        )
+        .await,
+        "the Worker retried after the mismatched Link ID"
+    );
+    assert!(pending(), "a mismatched Link ID must not register the Link");
+
+    hub.set_deliverable_mode(DeliverableMode::Success);
+    assert!(
+        support::eventually(
+            || {
+                stored(&home, task_id)
+                    .deliverable_links
+                    .iter()
+                    .any(|link| link.link_id == link_id && link.registered)
+            },
+            Duration::from_secs(5),
+        )
+        .await,
+        "a matching Link receipt registers the Link"
+    );
+    assert!(!pending());
+    assert!(hub.link_attempts() >= attempts + 3);
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pending_removals_retry_after_5xx_and_dropped_responses_then_clean_up() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Transient).await;
+    let (_directory, home) = support::temp_home();
+    let task_id = "AAAA4444BBBB5555";
+    let dir = task_dir(&home, task_id);
+    seed_task(
+        &home,
+        task_id,
+        vec![confirmed_artifact(&dir, "art_remove_retry")],
+        vec![registered_link("lnk_remove_retry")],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+    let socket = home.worker_control_socket();
+
+    let artifact_removed = command(&socket, &artifact_remove(task_id, "art_remove_retry"));
+    assert_eq!(
+        artifact_removed.hub_confirmed,
+        Some(false),
+        "{artifact_removed:?}"
+    );
+    assert_eq!(
+        artifact_removed.deliverable_outcome,
+        Some(DeliverableOutcome::Pending),
+        "{artifact_removed:?}"
+    );
+    let link_removed = command(&socket, &link_remove(task_id, "lnk_remove_retry"));
+    assert_eq!(link_removed.hub_confirmed, Some(false), "{link_removed:?}");
+    assert_eq!(
+        link_removed.deliverable_outcome,
+        Some(DeliverableOutcome::Pending),
+        "{link_removed:?}"
+    );
+    let removals_pending =
+        || {
+            let record = stored(&home, task_id);
+            record.deliverable_artifacts.iter().any(|artifact| {
+                artifact.artifact_id == "art_remove_retry" && artifact.remove_pending
+            }) && record
+                .deliverable_links
+                .iter()
+                .any(|link| link.link_id == "lnk_remove_retry" && link.remove_pending)
+        };
+    assert!(
+        removals_pending(),
+        "a 5xx keeps both removal intents pending"
+    );
+    assert!(hub.artifact_delete_attempts() >= 1);
+    assert!(hub.link_delete_attempts() >= 1);
+
+    hub.set_deliverable_mode(DeliverableMode::Drop);
+    let artifact_attempts = hub.artifact_delete_attempts();
+    let link_attempts = hub.link_delete_attempts();
+    assert!(
+        support::eventually(
+            || {
+                hub.artifact_delete_attempts() >= artifact_attempts + 2
+                    && hub.link_delete_attempts() >= link_attempts + 2
+            },
+            Duration::from_secs(5),
+        )
+        .await,
+        "the Worker retried both removals after network drops"
+    );
+    assert!(
+        removals_pending(),
+        "a transport drop keeps both removal intents pending"
+    );
+
+    hub.set_deliverable_mode(DeliverableMode::Success);
+    assert!(
+        support::eventually(
+            || {
+                let record = stored(&home, task_id);
+                record.deliverable_artifacts.is_empty() && record.deliverable_links.is_empty()
+            },
+            Duration::from_secs(5),
+        )
+        .await,
+        "both confirmed removals release their local pending state"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pending_deliverables_retry_after_5xx_and_network_drops_then_clean_up() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Transient).await;
+    let (_directory, home) = support::temp_home();
+    let artifact_task = "8888888888888888";
+    let link_task = "9999999999999999";
+    let artifact_dir = task_dir(&home, artifact_task);
+    seed_task(&home, artifact_task, Vec::new(), Vec::new());
+    seed_task(&home, link_task, Vec::new(), Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+    let socket = home.worker_control_socket();
+    let bytes = b"retry exact bytes";
+    let source = source_file(&home, "retry.txt", bytes);
+
+    let added = command(&socket, &artifact_add(artifact_task, &source));
+    assert_eq!(added.deliverable_outcome, Some(DeliverableOutcome::Pending));
+    assert_eq!(added.hub_confirmed, Some(false), "{added:?}");
+    let artifact_id = added.artifact_id.expect("artifact id");
+    let staged = artifact_dir
+        .join("artifacts")
+        .join(format!(".staging-{artifact_id}"));
+    let linked = command(&socket, &link_add(link_task));
+    assert_eq!(
+        linked.deliverable_outcome,
+        Some(DeliverableOutcome::Pending)
+    );
+    assert_eq!(linked.hub_confirmed, Some(false), "{linked:?}");
+    let link_id = linked.link_id.expect("link id");
+
+    assert!(staged.exists(), "a 5xx retains the staged copy");
+    assert!(stored(&home, artifact_task)
+        .deliverable_artifacts
+        .iter()
+        .any(|artifact| artifact.artifact_id == artifact_id && !artifact.confirmed));
+    assert!(stored(&home, link_task)
+        .deliverable_links
+        .iter()
+        .any(|link| link.link_id == link_id && !link.registered));
+    assert!(hub.artifact_attempts() >= 1);
+    assert!(hub.link_attempts() >= 1);
+
+    hub.set_deliverable_mode(DeliverableMode::Drop);
+    assert!(
+        support::eventually(
+            || hub.artifact_attempts() >= 3 && hub.link_attempts() >= 3,
+            Duration::from_secs(5),
+        )
+        .await,
+        "the Worker retried both Deliverable writes after network drops"
+    );
+    assert!(staged.exists(), "a transport drop retains the staged copy");
+    assert!(stored(&home, artifact_task)
+        .deliverable_artifacts
+        .iter()
+        .any(|artifact| artifact.artifact_id == artifact_id && !artifact.confirmed));
+    assert!(stored(&home, link_task)
+        .deliverable_links
+        .iter()
+        .any(|link| link.link_id == link_id && !link.registered));
+
+    hub.set_deliverable_mode(DeliverableMode::Success);
+    assert!(
+        support::eventually(
+            || {
+                let artifact_confirmed = stored(&home, artifact_task)
+                    .deliverable_artifacts
+                    .iter()
+                    .any(|artifact| artifact.artifact_id == artifact_id && artifact.confirmed);
+                let link_registered = stored(&home, link_task)
+                    .deliverable_links
+                    .iter()
+                    .any(|link| link.link_id == link_id && link.registered);
+                artifact_confirmed && link_registered && !staged.exists()
+            },
+            Duration::from_secs(5),
+        )
+        .await,
+        "both Deliverable writes confirm and release local pending state"
+    );
+
+    let uploads = hub.artifact_uploads();
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(uploads[0].task_id, artifact_task);
+    assert_eq!(uploads[0].artifact_id, artifact_id);
+    assert_eq!(uploads[0].metadata.name, "retry.txt");
+    assert_eq!(uploads[0].metadata.size_bytes, bytes.len() as u64);
+    assert_eq!(uploads[0].metadata.sha256, protocol::sha256_hex(bytes));
+    assert_eq!(uploads[0].bytes, bytes);
+    assert_eq!(hub.committed_artifacts(), uploads);
+    assert!(hub.artifact_attempts() >= 4);
+    assert!(hub.link_attempts() >= 4);
+
+    support::stop_worker(worker, shutdown).await;
 }

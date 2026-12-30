@@ -348,6 +348,8 @@ fn catalog_matches_modes_and_watch_bounds_and_negotiation_is_stable() {
         .find(|v| v["name"] == "myrlet_watch_attention")
         .unwrap();
     let schema = &watch["inputSchema"]["properties"]["timeout_seconds"];
+    let continuation = &watch["inputSchema"]["properties"]["continuation"];
+    assert_eq!(continuation["type"], "string");
     let args = |v| {
         parse_arguments::<WatchAttentionArgs>(v)
             .unwrap()
@@ -364,6 +366,27 @@ fn catalog_matches_modes_and_watch_bounds_and_negotiation_is_stable() {
             bounds.contains(&n)
         );
     }
+    assert_eq!(args(json!({})).unwrap().2, None);
+    assert_eq!(
+        args(json!({"continuation":"watch1:opaque"}))
+            .unwrap()
+            .2
+            .as_deref(),
+        Some("watch1:opaque")
+    );
+    assert!(parse_arguments::<WatchAttentionArgs>(json!({"continuation": 1})).is_err());
+    let decision = protocol::WatchDecision::timeout(Vec::new())
+        .with_continuation(Some("watch1:opaque".to_owned()));
+    assert_eq!(
+        serde_json::to_value(&decision).unwrap()["continuation"],
+        "watch1:opaque"
+    );
+    assert!(
+        serde_json::to_value(protocol::WatchDecision::timeout(Vec::new()))
+            .unwrap()
+            .get("continuation")
+            .is_none()
+    );
     let latest = initialize_result(
         "test",
         "instructions",

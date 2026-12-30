@@ -2,7 +2,15 @@
 
 import { expect, it } from "vitest";
 import { makeSnapshot, makeTaskRecord } from "../test/fixtures";
-import { indexTasks } from "./taskIndex";
+import { countStatuses, indexTasks } from "./taskIndex";
+
+it("does not let an unrecognized wire status add a NaN bucket to workspace totals", () => {
+  const known = makeSnapshot("a", { status: "failed" });
+  const unknown = makeSnapshot("b", { status: "paused" as never });
+  const counts = countStatuses([unknown, known]);
+  expect(counts.failed).toBe(1);
+  expect(counts).not.toHaveProperty("paused");
+});
 
 it("keeps missing and self parents at the root and resolves children arriving before a parent", () => {
   const child = makeTaskRecord("c", { task: { parentTaskId: "a" } });

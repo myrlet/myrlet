@@ -10,16 +10,35 @@ use super::auth::bearer_ok;
 use super::frames::hub_frame;
 use super::server::HubState;
 
+struct ActiveConnection(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl ActiveConnection {
+    fn enter(counter: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for ActiveConnection {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub(super) async fn ws_handler(
     upgrade: WebSocketUpgrade,
     State(state): State<HubState>,
     headers: HeaderMap,
 ) -> Response {
+    state
+        .ws_connections
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let _ = state.authorized.send(bearer_ok(&headers));
     upgrade.on_upgrade(move |socket| pump(socket, state))
 }
 
 pub(super) async fn pump(socket: WebSocket, state: HubState) {
+    let _active = ActiveConnection::enter(std::sync::Arc::clone(&state.ws_active));
     let (mut sink, mut source) = socket.split();
     let mut outbound = state.outbound.lock().await;
     let mut disconnect = state.disconnect.subscribe();

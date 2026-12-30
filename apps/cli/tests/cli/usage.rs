@@ -42,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "pause",
     "close",
     "watch",
+    "brief",
     "stats",
     "context",
     "progress",
@@ -130,6 +131,18 @@ async fn json_flag_anywhere_and_usage_errors() {
         "myrlet done <task-id>",
     ] {
         assert!(help.contains(example), "HELP omits {example:?}: {help}");
+    }
+    assert_eq!(help.matches("Onboarding:").count(), 1, "{help}");
+    assert!(
+        help.lines()
+            .last()
+            .is_some_and(|line| line.starts_with("Onboarding:") && line.contains("prompt:hub")),
+        "{help}"
+    );
+    for args in [&["--json", "--help"][..], &["--help", "--json"]] {
+        let (code, help, _) = run(args, None, None).await;
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(!help.contains("Onboarding:"), "{args:?}: {help}");
     }
 }
 

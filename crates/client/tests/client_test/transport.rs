@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 #[tokio::test]
 async fn health_and_snapshot_match_the_contract() {
@@ -124,7 +125,12 @@ async fn authenticated_reads_refuse_redirects_and_bound_unstructured_errors() {
         .route("/target", get(|| async { Json(snapshot()) }))
         .route(
             "/v1/stats",
-            get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "x".repeat(64 * 1024)) }),
+            get(|| async {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("private-marker{}", "x".repeat(64 * 1024)),
+                )
+            }),
         );
     let client = admin_client(app).await;
     assert!(matches!(
@@ -134,6 +140,113 @@ async fn authenticated_reads_refuse_redirects_and_bound_unstructured_errors() {
     let error = client.stats().await.unwrap_err();
     assert!(error.is_retryable());
     assert!(error.to_string().len() < 200);
+    assert!(!format!("{error:?} {error}").contains("private-marker"));
+}
+
+#[tokio::test]
+async fn public_probe_rejects_paths_that_could_replace_the_configured_origin() {
+    let client = Client::new("http://127.0.0.1:1", "bearer-marker").unwrap();
+    for path in ["@evil.invalid/probe", "relative-probe"] {
+        let error = client
+            .public_probe(path, Duration::from_millis(50))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ClientError::InvalidArgument(_)),
+            "{path}: {error:?}"
+        );
+        assert!(!format!("{error:?} {error}").contains(path));
+        assert!(!format!("{error:?} {error}").contains("bearer-marker"));
+    }
+}
+
+#[tokio::test]
+async fn public_probe_total_timeout_is_unauthenticated_and_redacts_request_details() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (request_tx, request_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        loop {
+            let mut buffer = [0_u8; 512];
+            let read = stream.read(&mut buffer).await.unwrap();
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..read]);
+            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let _ = request_tx.send(String::from_utf8_lossy(&request).into_owned());
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\npartial")
+            .await
+            .unwrap();
+        stream.flush().await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    let client = Client::new(format!("http://{address}"), "private-bearer").unwrap();
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        client.public_probe(
+            "/private-path?token=private-query",
+            Duration::from_millis(200),
+        ),
+    )
+    .await
+    .expect("the probe timeout must bound the response body")
+    .unwrap_err();
+    let request = request_rx.await.unwrap();
+    server.abort();
+
+    assert!(matches!(error, ClientError::Transport(_)), "{error:?}");
+    assert!(
+        !request.to_ascii_lowercase().contains("authorization"),
+        "{request}"
+    );
+    assert!(!request.contains("private-bearer"), "{request}");
+    let rendered = format!("{error:?} {error}");
+    for secret in [
+        "private-bearer",
+        "private-query",
+        "private-path",
+        &address.to_string(),
+    ] {
+        assert!(!rendered.contains(secret), "{rendered}");
+    }
+}
+
+#[tokio::test]
+async fn public_probe_bounds_success_bodies_and_discards_error_bodies() {
+    let app = Router::new()
+        .route(
+            "/oversized",
+            get(|| async { format!("private-marker{}", "x".repeat(64 * 1024)) }),
+        )
+        .route(
+            "/unavailable",
+            get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "private-error-marker") }),
+        );
+    let client = Client::new(spawn(app).await, "private-bearer").unwrap();
+
+    let error = client
+        .public_probe("/oversized", Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ClientError::Decode(_)), "{error:?}");
+    assert!(!error.is_retryable());
+    assert!(!format!("{error:?} {error}").contains("private-marker"));
+
+    let probe = client
+        .public_probe("/unavailable", Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert_eq!(probe.status, 503);
+    assert!(probe.body.is_empty());
 }
 
 #[tokio::test]
@@ -200,4 +313,82 @@ async fn transport_ignores_environment_proxies_for_hub_credentials() {
         0,
         "the environment proxy must never receive the credential"
     );
+}
+
+#[tokio::test]
+async fn authenticated_redirects_never_forward_the_bearer_to_another_origin() {
+    let stolen = Arc::new(AtomicUsize::new(0));
+    let stolen_count = Arc::clone(&stolen);
+    let target = Router::new().route(
+        "/steal",
+        get(move |headers: HeaderMap| {
+            let stolen_count = Arc::clone(&stolen_count);
+            async move {
+                if headers.contains_key("authorization") {
+                    stolen_count.fetch_add(1, Ordering::SeqCst);
+                }
+                Json(snapshot())
+            }
+        }),
+    );
+    let target_url = spawn(target).await;
+
+    let seen_authorization = Arc::new(Mutex::new(None::<String>));
+    let recorded = Arc::clone(&seen_authorization);
+    let location = format!("{target_url}/steal");
+    let origin = Router::new().route(
+        "/v1/stats",
+        get(move |headers: HeaderMap| {
+            let recorded = Arc::clone(&recorded);
+            let location = location.clone();
+            async move {
+                *recorded.lock().unwrap() = headers
+                    .get("authorization")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                axum::response::Redirect::temporary(&location)
+            }
+        }),
+    );
+    let client = Client::new(spawn(origin).await, "private-bearer").unwrap();
+    let error = client
+        .stats()
+        .await
+        .expect_err("an authenticated redirect must be refused");
+
+    assert!(
+        matches!(error, ClientError::Http { status: 307, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        seen_authorization.lock().unwrap().as_deref(),
+        Some("Bearer private-bearer")
+    );
+    assert_eq!(
+        stolen.load(Ordering::SeqCst),
+        0,
+        "the redirect target must never receive the bearer credential"
+    );
+    let rendered = format!("{error:?} {error}");
+    assert!(!rendered.contains("private-bearer"), "{rendered}");
+    assert!(!rendered.contains("http://"), "{rendered}");
+    assert!(!rendered.contains(&target_url), "{rendered}");
+}
+
+#[tokio::test]
+async fn authenticated_transport_errors_omit_the_bearer_and_target_url() {
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = closed.local_addr().unwrap();
+    drop(closed);
+    let client = Client::new(format!("http://{address}"), "private-bearer").unwrap();
+    let error = client
+        .snapshot()
+        .await
+        .expect_err("the closed port must fail the authenticated request");
+    assert!(matches!(error, ClientError::Transport(_)), "{error:?}");
+    assert!(error.is_retryable());
+    let rendered = format!("{error:?} {error}");
+    assert!(!rendered.contains("private-bearer"), "{rendered}");
+    assert!(!rendered.contains(&address.to_string()), "{rendered}");
+    assert!(!rendered.contains("http://"), "{rendered}");
 }

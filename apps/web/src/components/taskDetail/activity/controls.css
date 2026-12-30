@@ -24,13 +24,14 @@
 .activity-error-pill {
   display: inline-flex;
   align-items: center;
-  height: 24px;
+  min-height: var(--control-compact);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--status-cancelled-bg);
   color: var(--status-cancelled-fg);
   font: 500 var(--type-meta)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: var(--transition-colors);
 }
@@ -39,20 +40,20 @@
   color: var(--bg-surface);
 }
 .activity-filter-select {
-  height: 26px;
+  height: var(--control-compact);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font: 500 var(--type-meta)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  outline: none;
   transition: var(--transition-colors);
 }
 .activity-filter-select:hover,
 .activity-filter-select:focus-visible {
-  border-color: var(--border-default);
+  border-color: var(--text-muted);
   color: var(--text-primary);
 }
 .activity-controls-unified[data-flow] { position: static; }
@@ -90,6 +91,9 @@
 }
 @container reader (max-width: 410px) {
   .log-controls { gap: var(--space-1); }
+  .activity-filter-select, .activity-error-pill { padding-inline: var(--space-1); }
+  .log-controls .activity-toolbar-utilities { display: contents; }
+  .log-controls-left { margin-inline-end: auto; }
 }
 
 .activity-search {
@@ -99,7 +103,7 @@
   min-width: 140px;
   height: var(--control-compact);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   background: var(--bg-well);
   color: var(--text-muted);
@@ -130,8 +134,8 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: var(--control-compact);
+  height: var(--control-compact);
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -141,6 +145,13 @@
 }
 
 .activity-search-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+@media (max-width: 640px), (any-pointer: coarse) {
+  .activity-filter-select, .activity-error-pill, .activity-search, .activity-search-close,
+  .activity-trace-bar { min-height: var(--workbench-control-min); }
+  .activity-search-close { min-width: var(--workbench-control-min); }
+  .activity-search-input { align-self: stretch; }
+}
 
 .task-activity-tab-pane { display: flex; flex-direction: column; gap: var(--space-2); }
 

@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 use crate::common::{self, *};
 
 #[tokio::test]
@@ -14,6 +12,52 @@ async fn stream_only_invalidates_live_writes_and_snapshot_recovers_prior_state()
     let first = stream.next(DELIVERY_BOUND).await.unwrap().unwrap();
     assert_eq!(first["payload"]["taskId"], live);
     assert!(first.get("seq").is_none());
+}
+
+/// A live SSE subscriber that falls a full broadcast backlog behind disconnects at the HTTP
+/// boundary instead of receiving replayed history. A resumable reader must use a cursor to
+/// recover missed events from the larger replay ring.
+#[tokio::test]
+async fn a_lagging_live_stream_disconnects_without_replaying_history() {
+    use tower::ServiceExt;
+
+    let hub = start().await;
+    let request = axum::http::Request::builder()
+        .method("GET")
+        .uri("/v1/events")
+        .header("authorization", format!("Bearer {ADMIN}"))
+        .header("accept", "text/event-stream")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = hub::build_router(hub.state().clone())
+        .oneshot(request)
+        .await
+        .expect("the SSE route responds");
+    assert_eq!(response.status().as_u16(), 200);
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        content_type.starts_with("text/event-stream"),
+        "unexpected content type: {content_type}"
+    );
+
+    // The handler subscribed before returning the response, but the test deliberately does
+    // not poll the body while the bounded broadcast backlog overflows.
+    let body = response.into_body();
+    for index in 0..=hub::LIVE_CAPACITY {
+        hub.state().publish_event(Some(json_event(index)));
+    }
+    let bytes = axum::body::to_bytes(body, 64 * 1024)
+        .await
+        .expect("the lagging stream ends cleanly");
+    assert!(
+        bytes.is_empty(),
+        "a lagging live stream must disconnect without replaying {} bytes of history",
+        bytes.len()
+    );
 }
 
 /// Presence is a live Hub fact: connecting, losing the socket, and reconnecting each publish
@@ -75,13 +119,20 @@ async fn demoting_an_owner_terminates_its_global_stream() {
 #[tokio::test]
 async fn revoking_a_worker_terminates_its_global_stream() {
     let hub = start().await;
-    let (worker_id, _credential, mut stream) = owner_stream(&hub).await;
+    let (worker_id, credential, mut stream) = owner_stream(&hub).await;
 
     let path = format!("/v1/workers/{worker_id}/revoke");
     assert_eq!(hub.post_admin(&path, None, None).await.0, 204);
     let marker = publish_task(&hub, "after-revocation").await;
 
     assert_revoked_before(&mut stream, &marker).await;
+    let refused = tokio::time::timeout(
+        Duration::from_secs(2),
+        hub.get_as("/v1/events", &credential),
+    )
+    .await
+    .expect("a revoked Worker stream must be rejected instead of opening");
+    assert_eq!(refused.0, 401, "{}", refused.1);
 }
 
 #[tokio::test]
@@ -103,6 +154,7 @@ async fn an_owner_opened_after_an_earlier_demotion_runs_until_it_is_demoted() {
     let hub = start().await;
     // A Worker that already had (and lost) owner authority can never open a global stream.
     let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
     hub.set_tier(&worker_id, "owner").await;
     hub.set_tier(&worker_id, "worker").await;
     let denied = hub.get_as("/v1/events", &credential).await;
@@ -132,6 +184,7 @@ async fn another_workers_owner_stream_is_unaffected() {
     let hub = start().await;
     // A separate Worker that will be demoted, so neither Owner's own identity changes.
     let (demoted, demoted_credential) = hub.pair().await;
+    hub.approve(&demoted).await;
     hub.set_tier(&demoted, "owner").await;
     let mut demoted_stream = open_events(&hub, &demoted_credential).await;
     let (_owner, _owner_credential, mut owner_stream) = owner_stream(&hub).await;
@@ -301,6 +354,7 @@ async fn publish_task(hub: &common::Hub, key: &str) -> String {
 ///
 async fn owner_stream(hub: &common::Hub) -> (String, String, SseStream) {
     let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
     hub.set_tier(&worker_id, "owner").await;
     let mut stream = open_events(hub, &credential).await;
     let task_id = publish_task(hub, "stream-open").await;
@@ -532,14 +586,25 @@ async fn event_resume_query_is_validated() {
         assert_eq!(body["error"], "InvalidInput", "{query}: {body}");
         assert_eq!(body["param"], param, "{query}: {body}");
     }
-    let response = reqwest::Client::new()
-        .get(format!("{}/v1/events?after_event=1", hub.base))
-        .bearer_auth(ADMIN)
-        .header("last-event-id", "1")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status().as_u16(), 400);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["param"], "Last-Event-ID");
+    for path in ["/v1/events", "/v1/events?after_event=1"] {
+        let response = reqwest::Client::new()
+            .get(format!("{}{path}", hub.base))
+            .bearer_auth(ADMIN)
+            .header("last-event-id", "1")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 400, "{path}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["error"], "InvalidInput", "{path}: {body}");
+        assert_eq!(body["param"], "Last-Event-ID", "{path}: {body}");
+        assert!(
+            body["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("after_event")),
+            "{path}: {body}"
+        );
+    }
 }
+
+mod replay;

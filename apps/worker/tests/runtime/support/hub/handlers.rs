@@ -16,7 +16,7 @@ use protocol::{
 };
 
 use super::auth::{bearer_ok, connection_of, connection_ok, stale_write, unauthorized};
-use super::server::{ActivityCommit, HubState, Report};
+use super::server::{ActiveCount, ActivityCommit, HubState, Report};
 use crate::support::MAX_BODY_BYTES;
 
 pub(super) async fn progress(
@@ -88,6 +88,17 @@ pub(super) async fn lifecycle(
         return stale_write();
     }
     let finish = matches!(body.event, LifecycleEvent::Finish);
+    let duplicate = {
+        let mut heads = state.lifecycle_heads.lock().unwrap();
+        let duplicate = heads.get(&task_id) == Some(&body);
+        if !duplicate {
+            heads.insert(task_id.clone(), body.clone());
+        }
+        duplicate
+    };
+    let lose_reply = state
+        .lose_first_lifecycle_reply
+        .swap(false, Ordering::SeqCst);
     let _ = state.reports.send(Report::Lifecycle {
         task_id: task_id.clone(),
         connection_id: connection_of(&headers),
@@ -95,7 +106,7 @@ pub(super) async fn lifecycle(
         observed_at_ms: body.observed_at_ms,
         event: body.event.clone(),
     });
-    if state.lifecycle_fails || (state.finish_fails && finish) {
+    if lose_reply || state.lifecycle_fails || (state.finish_fails && finish) {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": "Unavailable", "message": "finish blocked for test" })),
@@ -104,7 +115,7 @@ pub(super) async fn lifecycle(
     let receipt = LifecycleReceipt {
         task_id: TaskId::new(task_id).unwrap(),
         seq: body.seq,
-        duplicate: false,
+        duplicate,
     };
     (
         StatusCode::OK,
@@ -283,6 +294,12 @@ pub(super) async fn task_read(
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
+    }
+    state.task_read_attempts.fetch_add(1, Ordering::SeqCst);
+    let _active = ActiveCount::enter(&state.task_read_active, &state.task_read_peak);
+    if let Some(hold) = &state.task_read_hold {
+        let mut released = hold.subscribe();
+        let _ = released.wait_for(|released| *released).await;
     }
     let archived_at_ms = state.archived_at_ms.lock().unwrap().get(&task_id).copied();
     let mut task = state.committed.lock().await.clone().unwrap_or_else(|| {

@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 use crate::common::{self, *};
 
 #[tokio::test]
@@ -96,6 +94,141 @@ async fn credential_rotation_preserves_the_tier_and_repairing_resets_it() {
         hub.get_admin(&format!("/v1/workers/{worker_id}")).await.1["worker"]["permissionTier"],
         "worker"
     );
+}
+
+#[tokio::test]
+async fn re_pairing_resets_approval_tier_inventory_and_explicit_space_grants() {
+    let hub = start().await;
+    let (worker_id, credential, _socket, _connection) = hub.enrolled().await;
+    hub.set_tier(&worker_id, "owner").await;
+    assert_eq!(
+        hub.post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"ops","name":"Operations"}"#),
+        )
+        .await
+        .0,
+        201
+    );
+    let grant_path = format!("/v1/spaces/ops/grants/{worker_id}");
+    let granted = hub
+        .request(
+            "PUT",
+            &grant_path,
+            Some(common::ADMIN),
+            None,
+            Some(r#"{"level":"collaborate"}"#),
+        )
+        .await;
+    assert_eq!(granted.0, 200, "{}", granted.1);
+    assert_eq!(hub.get_as("/v1/spaces/ops", &credential).await.0, 200);
+
+    let revoked = hub
+        .post_admin(&format!("/v1/workers/{worker_id}/revoke"), None, None)
+        .await;
+    assert_eq!(revoked.0, 204, "{}", revoked.1);
+
+    // The fresh pairing keeps the identity but drops the old trust decision, inventory,
+    // elevated tier, and explicit Space grant.
+    let (repaired, new_credential) = hub.pair_as(Some(&worker_id)).await;
+    assert_eq!(repaired, worker_id);
+    assert_ne!(new_credential, credential);
+    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["worker"]["approval"], "pending");
+    assert_eq!(detail.1["worker"]["permissionTier"], "worker");
+    assert_eq!(detail.1["worker"]["revoked"], false);
+    assert!(detail.1["worker"]["inventory"].is_null());
+    assert_eq!(
+        hub.get_admin("/v1/spaces/ops/grants").await.1["grants"],
+        json!([])
+    );
+    assert_eq!(hub.get_as("/v1/spaces/ops", &new_credential).await.0, 404);
+    let pending_spaces = hub.get_as("/v1/spaces", &new_credential).await;
+    assert_eq!(pending_spaces.0, 200, "{}", pending_spaces.1);
+    assert_eq!(pending_spaces.1["spaces"], json!([]));
+    assert_eq!(hub.get_as("/v1/spaces", &credential).await.0, 401);
+
+    // Approval restores only the implicit general access; the cleared explicit grant stays gone.
+    hub.approve(&worker_id).await;
+    let approved_spaces = hub.get_as("/v1/spaces", &new_credential).await;
+    assert_eq!(approved_spaces.0, 200, "{}", approved_spaces.1);
+    let ids: Vec<&str> = approved_spaces.1["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|space| space["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["general"]);
+}
+
+#[tokio::test]
+async fn rotated_revoked_and_repaired_worker_tokens_are_rejected_on_task_reads() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "worker-token-read")
+        .await;
+    assert_eq!(
+        hub.get_as(&format!("/v1/tasks/{task_id}"), &credential)
+            .await
+            .0,
+        200
+    );
+
+    // Rotation kills the old Worker token at the Task-read boundary immediately.
+    let rotated = hub
+        .post_admin(&format!("/v1/workers/{worker_id}/rotate"), None, None)
+        .await;
+    assert_eq!(rotated.0, 200, "{}", rotated.1);
+    let rotated_credential = rotated.1["credential"].as_str().unwrap().to_string();
+    for path in [
+        format!("/v1/tasks/{task_id}"),
+        format!("/v1/tasks/{task_id}/tree"),
+        "/v1/tasks".to_string(),
+    ] {
+        let (status, body) = hub.get_as(&path, &credential).await;
+        assert_eq!(status, 401, "rotated GET {path}: {body}");
+        assert_eq!(body["error"], "Unauthorized", "{path}: {body}");
+    }
+    let (status, body) = hub
+        .get_as(&format!("/v1/tasks/{task_id}"), &rotated_credential)
+        .await;
+    assert_eq!(status, 200, "rotated credential read: {body}");
+
+    // Revocation kills the rotated token on reads, including the Task it claimed.
+    assert_eq!(
+        hub.post_admin(&format!("/v1/workers/{worker_id}/revoke"), None, None)
+            .await
+            .0,
+        204
+    );
+    for path in [
+        format!("/v1/tasks/{task_id}"),
+        format!("/v1/tasks/{task_id}/activity"),
+        "/v1/tasks".to_string(),
+    ] {
+        let (status, body) = hub.get_as(&path, &rotated_credential).await;
+        assert_eq!(status, 401, "revoked GET {path}: {body}");
+        assert_eq!(body["error"], "Unauthorized", "{path}: {body}");
+    }
+
+    // Re-pairing starts a fresh credential; neither prior credential revives, and the
+    // pending replacement cannot read the old claimed Task until approval.
+    let (repaired, new_credential) = hub.pair_as(Some(&worker_id)).await;
+    assert_eq!(repaired, worker_id);
+    for stale in [&credential, &rotated_credential] {
+        assert_eq!(
+            hub.get_as(&format!("/v1/tasks/{task_id}"), stale).await.0,
+            401
+        );
+    }
+    let pending_read = hub
+        .get_as(&format!("/v1/tasks/{task_id}"), &new_credential)
+        .await;
+    assert_eq!(pending_read.0, 404, "{}", pending_read.1);
+    assert_eq!(hub.get_as("/v1/spaces", &new_credential).await.0, 200);
 }
 
 #[tokio::test]
@@ -217,6 +350,87 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
         )
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
+}
+
+#[tokio::test]
+async fn a_pending_owner_cannot_use_global_authority_and_keeps_granted_reads() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.set_tier(&worker_id, "owner").await;
+
+    let general_task = queued_task(&hub, "pending-owner-general", "General").await;
+    let hidden = hub
+        .get_as(&format!("/v1/tasks/{general_task}"), &credential)
+        .await;
+    assert_eq!(hidden.0, 404, "{}", hidden.1);
+
+    let space = json!({ "id": "pending-owner-space", "name": "Granted" }).to_string();
+    assert_eq!(
+        hub.post_admin("/v1/spaces", None, Some(&space)).await.0,
+        201
+    );
+    let restricted = json!({
+        "title": "Granted Task",
+        "prompt": "p",
+        "spaceId": "pending-owner-space",
+    })
+    .to_string();
+    let created = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("pending-owner-granted-task"),
+            Some(&restricted),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let restricted_task = created.1["task"]["id"].as_str().unwrap();
+    let grant = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/pending-owner-space/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(r#"{"level":"read"}"#),
+        )
+        .await;
+    assert_eq!(grant.0, 200, "{}", grant.1);
+
+    let granted = hub
+        .get_as(&format!("/v1/tasks/{restricted_task}"), &credential)
+        .await;
+    assert_eq!(granted.0, 200, "{}", granted.1);
+    assert_eq!(granted.1["task"]["id"], restricted_task);
+
+    let fleet = hub.get_as("/v1/workers", &credential).await;
+    assert_eq!(fleet.0, 403, "{}", fleet.1);
+    let task_body = json!({ "title": "Denied", "prompt": "p" }).to_string();
+    let write = hub
+        .request(
+            "POST",
+            "/v1/tasks",
+            Some(&credential),
+            Some("pending-owner-write"),
+            Some(&task_body),
+        )
+        .await;
+    assert_eq!(write.0, 403, "{}", write.1);
+
+    hub.approve(&worker_id).await;
+    let general = hub
+        .get_as(&format!("/v1/tasks/{general_task}"), &credential)
+        .await;
+    assert_eq!(general.0, 200, "{}", general.1);
+    assert_eq!(hub.get_as("/v1/workers", &credential).await.0, 200);
+    let approved_write = hub
+        .request(
+            "POST",
+            "/v1/tasks",
+            Some(&credential),
+            Some("approved-owner-write"),
+            Some(&task_body),
+        )
+        .await;
+    assert_eq!(approved_write.0, 201, "{}", approved_write.1);
 }
 
 #[tokio::test]
@@ -659,4 +873,56 @@ async fn auto_approve_enrollment_code_approves_only_that_pairing() {
     assert_eq!(status, 200, "{paired}");
     let detail = hub.get_admin("/v1/workers/1111111111110000").await;
     assert_eq!(detail.1["worker"]["approval"], "pending");
+}
+
+#[tokio::test]
+async fn pairing_code_redemption_is_single_use_and_expired_codes_are_rejected() {
+    let hub = start().await;
+    let (status, issued) = hub
+        .post_admin(
+            "/v1/enrollment-codes",
+            None,
+            Some(r#"{"ttlSeconds":600,"suggestedWorkerId":"0000000000000000"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{issued}");
+    let pair_body = json!({"enrollmentCode": issued["enrollmentCode"]}).to_string();
+    let (status, paired) = hub
+        .request("POST", "/v1/worker/pair", None, None, Some(&pair_body))
+        .await;
+    assert_eq!(status, 200, "{paired}");
+    assert_eq!(paired["workerId"], "0000000000000000");
+    let credential = paired["credential"].as_str().unwrap();
+
+    let replay = hub
+        .request("POST", "/v1/worker/pair", None, None, Some(&pair_body))
+        .await;
+    assert_eq!(replay.0, 401, "{}", replay.1);
+    assert_eq!(replay.1["error"], "Unauthorized");
+    assert_eq!(
+        hub.get_as("/v1/spaces", credential).await.0,
+        200,
+        "the winning credential remains active"
+    );
+
+    // Create an already-expired code directly at the Store boundary so the HTTP contract
+    // is deterministic without sleeping for the one-second minimum TTL.
+    let expired_worker = WorkerId::new("2222222222220000").unwrap();
+    let expired = hub
+        .store()
+        .create_enrollment_code(
+            Some(1),
+            Some(expired_worker),
+            false,
+            protocol::now_ms() - 2_000,
+        )
+        .await
+        .unwrap();
+    let expired_body = json!({"enrollmentCode": expired.enrollment_code}).to_string();
+    let denied = hub
+        .request("POST", "/v1/worker/pair", None, None, Some(&expired_body))
+        .await;
+    assert_eq!(denied.0, 401, "{}", denied.1);
+    assert_eq!(denied.1["error"], "Unauthorized");
+    assert_eq!(hub.get_admin("/v1/workers/2222222222220000").await.0, 404);
 }

@@ -1,7 +1,6 @@
 //! In-process axum stub Hub used by the CLI integration tests.
-#![allow(unused_imports)]
-
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
@@ -92,6 +91,10 @@ pub(crate) struct Hub {
     pub(crate) task_links: Arc<Mutex<Option<Vec<Value>>>>,
     /// Usage injected into each Round returned by `GET /v1/tasks/:id/rounds` when set.
     pub(crate) round_usage: Arc<Mutex<Option<Value>>>,
+    /// Explicit Round rows returned by `GET /v1/tasks/:id/rounds` when set.
+    pub(crate) round_items: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Override page size for `GET /v1/tasks/:id/rounds` when `round_items` is set.
+    pub(crate) round_page_size: Arc<Mutex<Option<usize>>>,
     /// Upcoming retryable `503` replies for `GET /v1/inbox` cursor (later-page) reads.
     pub(crate) inbox_page_failures: Arc<Mutex<usize>>,
 
@@ -101,6 +104,8 @@ pub(crate) struct Hub {
     pub(crate) fleet_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Upcoming retryable `503` replies for `GET /v1/tasks` cursor (later-page) reads.
     pub(crate) fleet_page_failures: Arc<Mutex<usize>>,
+    /// When set, later `GET /v1/tasks` pages probe this directory for an export temp file.
+    pub(crate) export_write_probe: Arc<Mutex<Option<ExportWriteProbe>>>,
     /// Scripted SSE frames returned by `GET /v1/events`; absent serves the default pair.
     pub(crate) event_frames: Arc<Mutex<Option<Vec<Value>>>>,
     /// Optional delay before the stub answers `GET /v1/events`.
@@ -154,6 +159,13 @@ pub(crate) struct Hub {
     pub(crate) scripted_retryable_errors: Arc<Mutex<HashMap<String, usize>>>,
     /// One-shot structured HTTP errors keyed by `METHOD /path`.
     scripted_http_errors: Arc<Mutex<HashMap<String, ScriptedHttpError>>>,
+}
+
+/// Records whether a later export page is requested after a temp file write began.
+#[derive(Clone)]
+pub(crate) struct ExportWriteProbe {
+    pub(crate) directory: PathBuf,
+    pub(crate) observed: Arc<Mutex<bool>>,
 }
 
 /// Tracks concurrent full Task reads in the stub and the peak observed.
@@ -433,6 +445,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let cancel_reply = Arc::clone(&hub.cancel_reply);
     let task_statuses = Arc::clone(&hub.task_statuses);
     let fleet_tasks = Arc::clone(&hub.fleet_tasks);
+    let task_read_fleet_tasks = Arc::clone(&hub.fleet_tasks);
     let task_settled = Arc::clone(&hub.task_settled);
     let task_terminal_at_ms = Arc::clone(&hub.task_terminal_at_ms);
     let task_archived_at_ms = Arc::clone(&hub.task_archived_at_ms);
@@ -450,10 +463,13 @@ pub(crate) fn router(hub: Hub) -> Router {
     let inbox_summary = Arc::clone(&hub.inbox_summary);
     let task_links = Arc::clone(&hub.task_links);
     let round_usage = Arc::clone(&hub.round_usage);
+    let round_items = Arc::clone(&hub.round_items);
+    let round_page_size = Arc::clone(&hub.round_page_size);
     let inbox_page_failures = Arc::clone(&hub.inbox_page_failures);
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
     let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
     let fleet_page_failures = Arc::clone(&hub.fleet_page_failures);
+    let export_write_probe = Arc::clone(&hub.export_write_probe);
     let stats_generated_at_ms = Arc::clone(&hub.stats_generated_at_ms);
     let stats_delay = Arc::clone(&hub.stats_delay);
     let stats_failures = Arc::clone(&hub.stats_failures);
@@ -657,7 +673,10 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/documents/:id",
-            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>|
+                 async move {
                 let markdown = if id == "hub:memory" {
                     "# Hub memory\n"
                 } else {
@@ -666,11 +685,16 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let space_id = id
                     .strip_prefix("space:")
                     .and_then(|rest| rest.strip_suffix(":board").or_else(|| rest.strip_suffix(":memory")));
-                Json(json!({
-                    "id": id, "spaceId": space_id, "markdown": markdown,
-                    "revision": 2, "updatedBy": {"kind": "admin"}, "updatedAtMs": 20
-                }))
-            })
+                    let mut value = json!({
+                        "id": id, "spaceId": space_id, "markdown": markdown,
+                        "revision": 2, "updatedBy": {"kind": "admin"}, "updatedAtMs": 20
+                    });
+                    if query.get("metadataOnly").is_some_and(|value| value == "true") {
+                        value.as_object_mut().unwrap().remove("markdown");
+                    }
+                    Json(value)
+                },
+            )
             .put(
                 |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
@@ -958,10 +982,50 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/tasks/:id/rounds",
             get({
                 let round_usage = Arc::clone(&round_usage);
+                let round_items = Arc::clone(&round_items);
+                let round_page_size = Arc::clone(&round_page_size);
                 move |axum::extract::Path(id): axum::extract::Path<String>,
                       axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
                     let round_usage = Arc::clone(&round_usage);
+                    let round_items = Arc::clone(&round_items);
+                    let round_page_size = Arc::clone(&round_page_size);
                     async move {
+                        if let Some(items) = round_items.lock().unwrap().clone() {
+                            let after = query
+                                .get("after")
+                                .and_then(|value| value.parse::<u64>().ok())
+                                .unwrap_or(0);
+                            let since = query
+                                .get("sinceMs")
+                                .and_then(|value| value.parse::<i64>().ok());
+                            let rounds: Vec<Value> = items
+                                .into_iter()
+                                .filter(|round| {
+                                    round["number"].as_u64().unwrap_or(0) > after
+                                        && since.is_none_or(|since| {
+                                            round["startedAtMs"].as_i64().unwrap_or_default() >= since
+                                        })
+                                })
+                                .collect();
+                            let size = round_page_size
+                                .lock()
+                                .unwrap()
+                                .or_else(|| {
+                                    query
+                                        .get("limit")
+                                        .and_then(|value| value.parse::<usize>().ok())
+                                })
+                                .unwrap_or(rounds.len().max(1));
+                            let end = size.max(1).min(rounds.len());
+                            let page = rounds[..end].to_vec();
+                            let next_after = (end < rounds.len())
+                                .then(|| page.last().map(|round| round["number"].clone()))
+                                .flatten();
+                            return Json(json!({
+                                "rounds": page,
+                                "nextAfter": next_after,
+                            }));
+                        }
                         let mut page = round_page();
                         page["rounds"][0]["taskId"] = json!(id);
                         page["rounds"][1]["taskId"] = json!(id);
@@ -1158,7 +1222,28 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let fleet_page_size = Arc::clone(&fleet_page_size);
                     let fleet_page_delay = Arc::clone(&fleet_page_delay);
                     let fleet_page_failures = Arc::clone(&fleet_page_failures);
+                    let export_write_probe = Arc::clone(&export_write_probe);
                     async move {
+                        if query.contains_key("cursor") {
+                            if let Some(probe) = export_write_probe.lock().unwrap().clone() {
+                                let observed = std::fs::read_dir(&probe.directory)
+                                    .map(|entries| {
+                                        entries.filter_map(Result::ok).any(|entry| {
+                                            entry
+                                                .file_name()
+                                                .to_string_lossy()
+                                                .starts_with(".myrlet-export-")
+                                                && entry
+                                                    .metadata()
+                                                    .is_ok_and(|metadata| metadata.len() > 0)
+                                        })
+                                    })
+                                    .unwrap_or(false);
+                                if observed {
+                                    *probe.observed.lock().unwrap() = true;
+                                }
+                            }
+                        }
                         if query.contains_key("cursor")
                             && later_page_gate(&fleet_page_failures, &fleet_page_delay).await
                         {
@@ -1166,6 +1251,13 @@ pub(crate) fn router(hub: Hub) -> Router {
                         }
                         let Some(all) = fleet_tasks.lock().unwrap().clone() else {
                             return Json(task_list()).into_response();
+                        };
+                        let all: Vec<Value> = match query.get("spaceId") {
+                            Some(space_id) => all
+                                .into_iter()
+                                .filter(|task| task["spaceId"].as_str() == Some(space_id.as_str()))
+                                .collect(),
+                            None => all,
                         };
                         let (tasks, next_cursor) = page_items(
                             &all,
@@ -1240,6 +1332,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let task_links = Arc::clone(&task_links);
                 let task_terminal_at_ms = Arc::clone(&task_terminal_at_ms);
                 let task_archived_at_ms = Arc::clone(&task_archived_at_ms);
+                let fleet_tasks = Arc::clone(&task_read_fleet_tasks);
                 async move {
                     let _in_flight =
                         ReadInFlight::enter(task_reads_in_flight, task_reads_max_in_flight);
@@ -1279,6 +1372,19 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let mut read = task_read(&status, claim());
                     read["task"]["id"] = json!(id);
                     read["task"]["rootTaskId"] = json!(id);
+                    if let Some(summary) = fleet_tasks
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .and_then(|tasks| {
+                            tasks
+                                .iter()
+                                .find(|task| task["id"].as_str() == Some(id.as_str()))
+                        })
+                    {
+                        read["task"]["task"]["spaceId"] = summary["spaceId"].clone();
+                        read["task"]["updatedAtMs"] = summary["updatedAtMs"].clone();
+                    }
                     // An idle Task in this stub always has a usable live control channel.
                     read["task"]["controlAvailable"] = json!(status == "idle");
                     if let Some(request_id) = rejected_request_ids.lock().unwrap().get(&id) {

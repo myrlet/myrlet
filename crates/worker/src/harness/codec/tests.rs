@@ -1,8 +1,13 @@
+use std::path::Path;
+
 use serde_json::json;
 
 use super::*;
 use crate::harness::state::Native;
+use crate::harness::HarnessKind;
 use protocol::Usage;
+
+mod edge_cases;
 
 #[test]
 fn replay_requires_an_open_session_and_resumes_after_seen_rpc_ids() {
@@ -32,6 +37,28 @@ fn replay_requires_an_open_session_and_resumes_after_seen_rpc_ids() {
             .as_i64()
             .unwrap();
         assert!(next > 12 && next < 1 << 53);
+    }
+}
+
+#[test]
+fn recovery_checkpoints_round_trip_each_harness_and_capabilities() {
+    for kind in [
+        HarnessKind::Pi,
+        HarnessKind::Claude,
+        HarnessKind::Codex,
+        HarnessKind::Acp,
+    ] {
+        let codec = (kind.harness().codec)();
+        let checkpoint = RecoveryCheckpoint::capture(8192, Some((true, false)), &codec);
+        assert_eq!(checkpoint.offset(), 8192);
+        assert_eq!(checkpoint.kind(), kind);
+        assert_eq!(checkpoint.capabilities(), Some((true, false)));
+
+        let encoded = serde_json::to_vec(&checkpoint).expect("serialize checkpoint");
+        let restored: RecoveryCheckpoint =
+            serde_json::from_slice(&encoded).expect("deserialize checkpoint");
+        assert_eq!(restored, checkpoint);
+        assert_eq!(restored.kind(), kind);
     }
 }
 
@@ -104,17 +131,21 @@ fn rpc_envelope_classifies_requests_notifications_responses_and_noise() {
             method: "session/update"
         }
     ));
-    match rpc(&json!({"id": 7, "error": {"message": "boom"}})) {
+    let error = json!({"id": 7, "error": {"message": "boom"}});
+    match rpc(&error) {
         Rpc::Response { id, result } => {
             assert_eq!(id, 7);
-            assert_eq!(result, Err("boom".to_owned()));
+            assert_eq!(result, Err("boom"));
         }
         _ => panic!("an error record is a failed response"),
     }
-    match rpc(&json!({"id": 8, "result": {"ok": true}})) {
+    let response = json!({"id": 8, "result": {"ok": true}});
+    match rpc(&response) {
         Rpc::Response { id, result } => {
             assert_eq!(id, 8);
-            assert_eq!(result, Ok(json!({"ok": true})));
+            let result = result.expect("successful response");
+            assert_eq!(result, &response["result"]);
+            assert!(std::ptr::eq(result, &response["result"]));
         }
         _ => panic!("a result record is a response"),
     }

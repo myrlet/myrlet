@@ -4,40 +4,48 @@ use std::time::Duration;
 
 use super::*;
 
-#[tokio::test]
-async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_failure() {
-    let hub = Hub::default();
-    let first = "ABCDEFGHJKMNPQRS";
-    let second = "ABCDEFGHJKMNPQRT";
-    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
-    set_chat_messages(&hub, Vec::new());
-    set_inbox_messages(&hub, Vec::new());
-    set_status(&hub, first, "failed");
-    set_terminal_at_ms(&hub, first, 70);
-    set_status(&hub, second, "failed");
-    set_terminal_at_ms(&hub, second, 80);
-    set_event_frames(
-        &hub,
-        vec![
-            json!({
-                "kind": "inbox.changed",
-                "createdAtMs": 60,
-                "payload": {},
-                "eventSeq": 6,
-                "epochId": "epoch-fast",
-            }),
-            failed_settlement_frame(first, 70, 7, "epoch-fast"),
-            failed_settlement_frame(second, 80, 8, "epoch-fast"),
-        ],
-    );
-    let url = start(hub.clone()).await;
+const FIRST_FAILURE: &str = "ABCDEFGHJKMNPQRS";
+const SECOND_FAILURE: &str = "ABCDEFGHJKMNPQRT";
 
-    let decision = resume_decision(&url, "5", "attention", "5").await;
+const ONE_FAILURE: &[(&str, i64, u64)] = &[(FIRST_FAILURE, 70, 7)];
+const TWO_FAILURES: &[(&str, i64, u64)] = &[(FIRST_FAILURE, 70, 7), (SECOND_FAILURE, 80, 8)];
+
+fn inbox_then_failures(hub: &Hub, epoch: &str, failures: &[(&str, i64, u64)]) {
+    set_inbox_messages(hub, Vec::new());
+    let mut frames = vec![json!({
+        "kind": "inbox.changed",
+        "createdAtMs": 60,
+        "payload": {},
+        "eventSeq": 6,
+        "epochId": epoch,
+    })];
+    for &(id, at_ms, seq) in failures {
+        set_status(hub, id, "failed");
+        set_terminal_at_ms(hub, id, at_ms);
+        frames.push(failed_settlement_frame(id, at_ms, seq, epoch));
+    }
+    set_event_frames(hub, frames);
+}
+
+async fn next_failure(url: &str, cursor: &str, timeout: &str, expected: &str) -> Value {
+    let decision = resume_decision(url, cursor, "attention", timeout).await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": first, "status": "failed"}])
+        json!([{"id": expected, "status": "failed"}])
     );
+    decision
+}
+
+#[tokio::test]
+async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_failure() {
+    let hub = Hub::default();
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, Vec::new());
+    inbox_then_failures(&hub, "epoch-fast", TWO_FAILURES);
+    let url = start(hub.clone()).await;
+
+    let decision = next_failure(&url, "5", "5", FIRST_FAILURE).await;
     assert_eq!(
         decision["eventSeq"], 7,
         "the fast Chat scan completes and releases the held cursor past A"
@@ -45,12 +53,7 @@ async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_
     assert_eq!(decision["epochId"], "epoch-fast");
 
     let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
-    let decision = resume_decision(&url, cursor.as_str(), "attention", "5").await;
-    assert_eq!(decision["outcome"], "attention");
-    assert_eq!(
-        decision["terminal"],
-        json!([{"id": second, "status": "failed"}])
-    );
+    let decision = next_failure(&url, cursor.as_str(), "5", SECOND_FAILURE).await;
     assert_eq!(
         decision["eventSeq"], 8,
         "the next wait resumes from the first decision's actual cursor and reaches B"
@@ -60,8 +63,6 @@ async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_
 #[tokio::test]
 async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_on_next_wait() {
     let hub = Hub::default();
-    let first = "ABCDEFGHJKMNPQRS";
-    let second = "ABCDEFGHJKMNPQRT";
     let peer_new = "msg_00000000000000000000000000000c01";
     let peer_old = "msg_00000000000000000000000000000c02";
     set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
@@ -73,33 +74,10 @@ async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_
             chat_message(peer_old, "myrlet", 55, &["dev"]),
         ],
     );
-    set_inbox_messages(&hub, Vec::new());
-    set_status(&hub, first, "failed");
-    set_terminal_at_ms(&hub, first, 70);
-    set_status(&hub, second, "failed");
-    set_terminal_at_ms(&hub, second, 80);
-    set_event_frames(
-        &hub,
-        vec![
-            json!({
-                "kind": "inbox.changed",
-                "createdAtMs": 60,
-                "payload": {},
-                "eventSeq": 6,
-                "epochId": "epoch-pages",
-            }),
-            failed_settlement_frame(first, 70, 7, "epoch-pages"),
-            failed_settlement_frame(second, 80, 8, "epoch-pages"),
-        ],
-    );
+    inbox_then_failures(&hub, "epoch-pages", TWO_FAILURES);
     let url = start(hub.clone()).await;
 
-    let decision = resume_decision(&url, "5", "attention", "5").await;
-    assert_eq!(decision["outcome"], "attention");
-    assert_eq!(
-        decision["terminal"],
-        json!([{"id": first, "status": "failed"}])
-    );
+    let decision = next_failure(&url, "5", "5", FIRST_FAILURE).await;
     assert_eq!(
         decision["eventSeq"], 7,
         "both fast Chat pages finish before finalizing A"
@@ -110,20 +88,13 @@ async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_
     );
 
     let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
-    let decision = resume_decision(&url, cursor.as_str(), "attention", "5").await;
-    assert_eq!(decision["outcome"], "attention");
-    assert_eq!(
-        decision["terminal"],
-        json!([{"id": second, "status": "failed"}])
-    );
+    let decision = next_failure(&url, cursor.as_str(), "5", SECOND_FAILURE).await;
     assert_eq!(decision["eventSeq"], 8);
 }
 
 #[tokio::test]
 async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_mention_reaches_b() {
     let hub = Hub::default();
-    let first = "ABCDEFGHJKMNPQRS";
-    let second = "ABCDEFGHJKMNPQRT";
     let paginated = "alpha";
     let mentioned = "myrlet";
     let peer_new = "msg_00000000000000000000000000000f01";
@@ -145,33 +116,10 @@ async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_me
             chat_message(mention, mentioned, 60, &["owner"]),
         ],
     );
-    set_inbox_messages(&hub, Vec::new());
-    set_status(&hub, first, "failed");
-    set_terminal_at_ms(&hub, first, 70);
-    set_status(&hub, second, "failed");
-    set_terminal_at_ms(&hub, second, 80);
-    set_event_frames(
-        &hub,
-        vec![
-            json!({
-                "kind": "inbox.changed",
-                "createdAtMs": 60,
-                "payload": {},
-                "eventSeq": 6,
-                "epochId": "epoch-two-spaces",
-            }),
-            failed_settlement_frame(first, 70, 7, "epoch-two-spaces"),
-            failed_settlement_frame(second, 80, 8, "epoch-two-spaces"),
-        ],
-    );
+    inbox_then_failures(&hub, "epoch-two-spaces", TWO_FAILURES);
     let url = start(hub.clone()).await;
 
-    let decision = resume_decision(&url, "5", "attention", "5").await;
-    assert_eq!(decision["outcome"], "attention");
-    assert_eq!(
-        decision["terminal"],
-        json!([{"id": first, "status": "failed"}])
-    );
+    let decision = next_failure(&url, "5", "5", FIRST_FAILURE).await;
     assert_eq!(decision["chatMentions"].as_array().unwrap().len(), 1);
     assert_eq!(decision["chatMentions"][0]["id"], mention);
     assert_eq!(decision["chatMentions"][0]["spaceId"], mentioned);
@@ -194,12 +142,7 @@ async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_me
     );
 
     let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
-    let decision = resume_decision(&url, cursor.as_str(), "attention", "5").await;
-    assert_eq!(decision["outcome"], "attention");
-    assert_eq!(
-        decision["terminal"],
-        json!([{"id": second, "status": "failed"}])
-    );
+    let decision = next_failure(&url, cursor.as_str(), "5", SECOND_FAILURE).await;
     assert_eq!(
         decision["eventSeq"], 8,
         "the next wait resumes from the first decision's actual cursor and reaches B"
@@ -209,7 +152,6 @@ async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_me
 #[tokio::test]
 async fn attention_resume_stalled_chat_page_keeps_held_cursor_and_confirmed_mentions() {
     let hub = Hub::default();
-    let failed = "ABCDEFGHJKMNPQRS";
     let mention = "msg_00000000000000000000000000000d01";
     let peer = "msg_00000000000000000000000000000d02";
     set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
@@ -222,30 +164,10 @@ async fn attention_resume_stalled_chat_page_keeps_held_cursor_and_confirmed_ment
             chat_message(peer, "myrlet", 55, &["dev"]),
         ],
     );
-    set_inbox_messages(&hub, Vec::new());
-    set_status(&hub, failed, "failed");
-    set_terminal_at_ms(&hub, failed, 70);
-    set_event_frames(
-        &hub,
-        vec![
-            json!({
-                "kind": "inbox.changed",
-                "createdAtMs": 60,
-                "payload": {},
-                "eventSeq": 6,
-                "epochId": "epoch-stall-page",
-            }),
-            failed_settlement_frame(failed, 70, 7, "epoch-stall-page"),
-        ],
-    );
+    inbox_then_failures(&hub, "epoch-stall-page", ONE_FAILURE);
     let url = start(hub.clone()).await;
 
-    let decision = resume_decision(&url, "5", "attention", "4").await;
-    assert_eq!(decision["outcome"], "attention");
-    assert_eq!(
-        decision["terminal"],
-        json!([{"id": failed, "status": "failed"}])
-    );
+    let decision = next_failure(&url, "5", "4", FIRST_FAILURE).await;
     assert_eq!(
         decision["chatMentions"][0]["id"], mention,
         "a mention buffered on the completed first page survives a stalled second page"
@@ -259,34 +181,13 @@ async fn attention_resume_stalled_chat_page_keeps_held_cursor_and_confirmed_ment
 #[tokio::test]
 async fn attention_resume_confirmed_match_is_not_lost_to_deadline_with_delayed_stats() {
     let hub = Hub::default();
-    let failed = "ABCDEFGHJKMNPQRS";
     set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
     set_chat_messages(&hub, Vec::new());
-    set_inbox_messages(&hub, Vec::new());
-    set_status(&hub, failed, "failed");
-    set_terminal_at_ms(&hub, failed, 70);
     set_stats_delay(&hub, Duration::from_millis(200));
-    set_event_frames(
-        &hub,
-        vec![
-            json!({
-                "kind": "inbox.changed",
-                "createdAtMs": 60,
-                "payload": {},
-                "eventSeq": 6,
-                "epochId": "epoch-deadline",
-            }),
-            failed_settlement_frame(failed, 70, 7, "epoch-deadline"),
-        ],
-    );
+    inbox_then_failures(&hub, "epoch-deadline", ONE_FAILURE);
     let url = start(hub.clone()).await;
 
-    let decision = resume_decision(&url, "5", "attention", "1").await;
-    assert_eq!(decision["outcome"], "attention");
-    assert_eq!(
-        decision["terminal"],
-        json!([{"id": failed, "status": "failed"}])
-    );
+    let decision = next_failure(&url, "5", "1", FIRST_FAILURE).await;
     assert_eq!(
         decision["eventSeq"], 7,
         "the fast post-arm poll completes and releases the held cursor"
@@ -296,7 +197,6 @@ async fn attention_resume_confirmed_match_is_not_lost_to_deadline_with_delayed_s
 #[tokio::test]
 async fn attention_resume_confirmed_match_wins_deadline_with_slow_chat_and_delayed_stats() {
     let hub = Hub::default();
-    let failed = "ABCDEFGHJKMNPQRS";
     let mention = "msg_00000000000000000000000000000e01";
     let peer = "msg_00000000000000000000000000000e02";
     set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
@@ -309,31 +209,11 @@ async fn attention_resume_confirmed_match_wins_deadline_with_slow_chat_and_delay
             chat_message(peer, "myrlet", 55, &["dev"]),
         ],
     );
-    set_inbox_messages(&hub, Vec::new());
-    set_status(&hub, failed, "failed");
-    set_terminal_at_ms(&hub, failed, 70);
     set_stats_delay(&hub, Duration::from_millis(200));
-    set_event_frames(
-        &hub,
-        vec![
-            json!({
-                "kind": "inbox.changed",
-                "createdAtMs": 60,
-                "payload": {},
-                "eventSeq": 6,
-                "epochId": "epoch-deadline-slow",
-            }),
-            failed_settlement_frame(failed, 70, 7, "epoch-deadline-slow"),
-        ],
-    );
+    inbox_then_failures(&hub, "epoch-deadline-slow", ONE_FAILURE);
     let url = start(hub.clone()).await;
 
-    let decision = resume_decision(&url, "5", "attention", "1").await;
-    assert_eq!(decision["outcome"], "attention");
-    assert_eq!(
-        decision["terminal"],
-        json!([{"id": failed, "status": "failed"}])
-    );
+    let decision = next_failure(&url, "5", "1", FIRST_FAILURE).await;
     assert_eq!(
         decision["chatMentions"][0]["id"], mention,
         "confirmed mentions from the completed first page are retained at the deadline"
@@ -436,6 +316,89 @@ async fn attention_resume_bounds_a_paginated_inbox_burst_and_keeps_signal_order(
         inbox_reads(&hub) <= 9,
         "the burst must reuse one paginated scan instead of rereading for every change: {}",
         inbox_reads(&hub)
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_pauses_at_the_inbox_page_budget_without_losing_older_matches() {
+    let hub = Hub::default();
+    let mention = "msg_0000000000000000000000000000b101";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, Vec::new());
+    let mut messages: Vec<Value> = (0..10)
+        .map(|index| {
+            let mut message = inbox_message(
+                &format!("msg_{:032x}", 1000 + index),
+                110 - index,
+                "peer chatter",
+            );
+            message["readAtMs"] = json!(111);
+            message
+        })
+        .collect();
+    messages.push(inbox_message(mention, 60, "attention"));
+    set_inbox_messages(&hub, messages);
+    *hub.inbox_page_size.lock().unwrap() = Some(1);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 50,
+            "payload": {},
+            "eventSeq": 6,
+            "epochId": "epoch-inbox-budget",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let decision = resume_decision(&url, "5", "attention", "5").await;
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["messages"][0]["id"], mention);
+    assert_eq!(decision["eventSeq"], 6);
+    assert!(
+        inbox_reads(&hub) >= 11,
+        "the bounded scan must pause and continue through the last page"
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_pauses_at_the_chat_page_budget_without_retaining_peer_chatter() {
+    let hub = Hub::default();
+    let mention = "msg_0000000000000000000000000000b201";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_page_size(&hub, 1);
+    let mut messages: Vec<Value> = (0..10)
+        .map(|index| {
+            chat_message(
+                &format!("msg_{:032x}", 2000 + index),
+                "myrlet",
+                110 - index,
+                &["dev"],
+            )
+        })
+        .collect();
+    messages.push(chat_message(mention, "myrlet", 60, &["owner"]));
+    set_chat_messages(&hub, messages);
+    set_inbox_messages(&hub, Vec::new());
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 50,
+            "payload": {},
+            "eventSeq": 6,
+            "epochId": "epoch-chat-budget",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let decision = resume_decision(&url, "5", "attention", "5").await;
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["chatMentions"][0]["id"], mention);
+    assert_eq!(decision["eventSeq"], 6);
+    assert!(
+        chat_reads(&hub, "myrlet") >= 11,
+        "the bounded scan must pause and continue through the last page"
     );
 }
 

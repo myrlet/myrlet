@@ -1,5 +1,6 @@
 //! Sequence assignment, logical-item correlation, and completion finalization.
 
+use super::checkpoint::MAX_CORRELATION_ENTRIES;
 use super::payload::{mark_incomplete, merge_missing_payload};
 use super::{ActivityBatch, ActivityTailer, ItemIdentity, OpenItem};
 use crate::activity::{ActivityEvent, ActivityStatus};
@@ -37,10 +38,11 @@ impl ActivityTailer {
         let mut open = Vec::with_capacity(self.open.len());
         for (key, item) in std::mem::take(&mut self.open) {
             if item.item.source_id.is_some() && self.seq_by_key.contains_key(&key) {
-                self.terminal.insert(key);
+                self.record_terminal(key);
             }
             open.push(item.item);
         }
+        self.open_order.clear();
         open.sort_by_key(|item| item.seq);
         for mut item in open {
             mark_incomplete(&mut item);
@@ -135,26 +137,62 @@ impl ActivityTailer {
             // A keyless running item cannot be paired later; finalize it under a synthetic key
             // so an interrupted one-shot still becomes incomplete.
             if status == Some(ActivityStatus::Running) {
-                self.open.insert(
-                    format!("@seq:{}", item.seq),
-                    OpenItem { item: item.clone() },
-                );
+                self.record_open(format!("@seq:{}", item.seq), item.clone());
             }
             return;
         };
         match status {
             Some(ActivityStatus::Running) => {
-                self.open.insert(key, OpenItem { item: item.clone() });
+                self.record_open(key, item.clone());
             }
             Some(ActivityStatus::Completed) | Some(ActivityStatus::Incomplete) => {
-                self.open.remove(&key);
+                self.close_open(&key);
                 // Only native-ID correlations are stable across restarts. Positional fallback
                 // keys (such as Pi messages without a native id) can legitimately repeat.
                 if item.source_id.is_some() && self.seq_by_key.contains_key(&key) {
-                    self.terminal.insert(key);
+                    self.record_terminal(key);
                 }
             }
             None => {}
+        }
+    }
+
+    fn record_open(&mut self, key: String, item: ActivityItem) {
+        if let Some(open) = self.open.get_mut(&key) {
+            open.item = item;
+            return;
+        }
+        self.open_order.insert(item.seq, key.clone());
+        self.open.insert(key, OpenItem { item });
+        while self.open.len() > MAX_CORRELATION_ENTRIES {
+            let Some((_, evicted)) = self.open_order.pop_first() else {
+                break;
+            };
+            self.open.remove(&evicted);
+            self.seq_by_key.remove(&evicted);
+            self.omitted_pending_correlations = self.omitted_pending_correlations.saturating_add(1);
+        }
+    }
+
+    fn close_open(&mut self, key: &str) {
+        if let Some(open) = self.open.remove(key) {
+            self.open_order.remove(&open.item.seq);
+        }
+    }
+
+    fn record_terminal(&mut self, key: String) {
+        if !self.terminal.insert(key.clone()) {
+            return;
+        }
+        self.terminal_order.push_back(key);
+        while self.terminal_order.len() > MAX_CORRELATION_ENTRIES {
+            let Some(evicted) = self.terminal_order.pop_front() else {
+                break;
+            };
+            self.terminal.remove(&evicted);
+            self.seq_by_key.remove(&evicted);
+            self.omitted_terminal_correlations =
+                self.omitted_terminal_correlations.saturating_add(1);
         }
     }
 

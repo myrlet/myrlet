@@ -3,7 +3,9 @@
 
 mod storage;
 
-pub(crate) use storage::{cleanup_partials, load_metadata, open_verified, prune_archives};
+#[cfg(any(test, feature = "test-support"))]
+pub use storage::explain_prune_archives;
+pub(crate) use storage::{cleanup_startup, load_metadata, open_verified, prune_archives};
 
 use crate::{events::invalidation, StoreError};
 use protocol::{
@@ -263,13 +265,17 @@ pub(crate) fn install(prepared: PreparedArchive) -> Result<(PreparedArchive, boo
     let needs_insert = match prepared.existing {
         Some((stored_length, pruned_at_ms)) => {
             if pruned_at_ms.is_none()
-                && !storage::private_file_has_len(
-                    &storage::final_path(&prepared.root, &prepared.id),
-                    stored_length,
-                )
+                && storage::existing_archive_len(
+                    &prepared.root,
+                    &prepared.id,
+                    prepared.raw_length,
+                    &prepared.raw_sha256,
+                ) != Some(stored_length)
             {
-                // Only a confirmed matching row reaches this repair path, so replacing the
-                // missing or damaged canonical file cannot overwrite another publication.
+                // Verify the compressed stream and decompressed content before treating a
+                // same-length canonical file as healthy. Only a confirmed matching row
+                // reaches this repair path, so replacing it cannot overwrite another
+                // publication.
                 storage::install_archive(&prepared.root, &prepared.id, path, true)?;
             }
             false

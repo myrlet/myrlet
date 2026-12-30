@@ -88,13 +88,15 @@ sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
-登录 `http://127.0.0.1:4140`，在 **Admin access** 中选择 **Issue credential** 并使用 `admin` 层级，或在终端 3 运行 `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local`。在终端 2 的交互提示中粘贴完整的 `<credentialId>.<secret>`。CLI 会推断 ID、验证凭据并记住 Hub 来源。未显式指定操作者目录时，login 会以 `0700` 创建 `$XDG_CONFIG_HOME/myrlet` 或 `$HOME/.config/myrlet`：
+登录 `http://127.0.0.1:4140`，在 [Settings](operations.md#settings-设置) → **Hub Configuration → Admin access** 中选择 **Issue credential** 并使用 `admin` 层级，或在终端 3 运行 `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local`。在终端 2 的交互提示中粘贴完整的 `<credentialId>.<secret>`。CLI 会推断 ID、验证凭据并记住 Hub 来源。未显式指定操作者目录时，login 会以 `0700` 创建 `$XDG_CONFIG_HOME/myrlet` 或 `$HOME/.config/myrlet`：
 
 ```bash
 "$REPO/target/release/myrlet" login --hub-url "$MYRLET_HUB_URL"
 ```
 
-每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。Web UI 是任务与 Schedule 监控器加操作者控制台。**Settings** 菜单分为 **This Browser**（主题、快捷键、断开连接）、**Spaces & Work**（Board & Memory、Space Chat、Spaces、Roles、Prompts、Schedules 和 Manage workers）以及 **Hub Configuration**（Capabilities、Admin access、Worker Approval Policy、Webhooks & deliveries，以及可用时显示的运行中 Hub 版本和短 revision 与 Remote MCP 状态）。**Board & Memory** 在完整工作区阅读器中打开，提供 Board、Memory 和 Hub memory 槽位、大纲、修订历史与 Markdown 编辑；**Inbox** 是带筛选、内联决定回答和共享已读状态的紧凑信息流；**Space Chat** 是按时间排列的交接台账，显示发送方/接收方、标签、Hub 投递结果以及最近交接视图。Task 提交、工作流编排、独立 Schedule 编排以及直接实时 Harness 控制仍在 `myrlet` 中完成；Space Chat 可以把 Admin 对 `@task`、`@role` 或 `@handle` 的显式提及经由普通 Task `append` 路径路由，以唤醒活动任务。Hub 只保留独立的 HttpOnly 浏览器会话 cookie；凭据绝不由浏览器存储。
+每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。
+
+Web 界面使用独立的 HttpOnly 会话 Cookie，不保存登录凭据。
 
 ## 4. 配对并启动 Worker（终端 2 和 4）
 
@@ -169,10 +171,18 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 
 Harness 可以把每轮的执行步骤发布到任务目录中的 `rounds/<number>/progress.json`，把 Task 级 Markdown 报告发布到 `result.md`。Worker 会把两者同步到 Hub，即使 Worker 之后断开连接，`myrlet show <task-id>`、`myrlet rounds <task-id>` 和 `myrlet show <task-id> --round <number>` 也会显示各 Round、Round Result 和 Task Result。具体文件规则由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)定义。
 
+### 在 Web 界面中查找任务
+
+打开 **Search**（`⌘K` 或 `Ctrl+K`），输入任务 ID，按 `Enter`。在 **Overview** 查看交付物，或在 **Activity** 按轮次查看活动记录。
+
+- 在 [Topology 画布](operations.md#topology-画布)上追踪依赖，或选择一个 Space，在 [Metrics](operations.md#metrics-工作台) 查看等待时间和可用容量。
+- 在 [Board 看板](operations.md#board-看板)查看当前阻塞项，在 [Space Chat](operations.md#space-chat-空间聊天) 跟进交接，在共享 [Inbox 收件箱](operations.md#inbox-收件箱)答复决策请求。
+
 ## 后续步骤
 
 - [部署](deployment.md)介绍已发布镜像、容器、TLS 和多主机安装。
 - [Hub 与 Worker 管理](hub-worker-management.md)介绍批准、权限层级、capability、Space 和作用域 Prompt。
 - [任务工作流](tasks.md)介绍依赖、编辑、Round、飞行中的 `append`、取消、后续任务、重试、bundle，以及由 Owner 驱动的 Review/Fix 示例。
 - [Owner Agent 指南](agent-integration.md)展示你的编码 Harness 如何通过 `myrlet` 协调和评估跨主机工作。
+- [Prompt 与 Role 架构](prompt-and-role-architecture.md)介绍 Prompt 分层、Role 蓝图、可复用命名 SOP 与依赖图快速上手。
 - [运维](operations.md)介绍监控、drain、关闭和故障排查。

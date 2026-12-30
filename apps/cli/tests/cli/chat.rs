@@ -4,6 +4,19 @@ use crate::support::*;
 
 const TASK_ID: &str = "R1DX502S605EFK24";
 const MESSAGE_ID: &str = "msg_0123456789abcdef0123456789abcdef";
+const MESSAGE_KEYS: &[&str] = &[
+    "createdAtMs",
+    "deliveries",
+    "id",
+    "inInbox",
+    "markdown",
+    "mentions",
+    "senderKind",
+    "senderWorkerId",
+    "spaceId",
+    "taskId",
+    "visibility",
+];
 
 #[tokio::test]
 async fn chat_post_and_list_send_the_expected_requests() {
@@ -33,6 +46,35 @@ async fn chat_post_and_list_send_the_expected_requests() {
     .await;
     assert_eq!(err, "");
     let created: Value = serde_json::from_str(&out).unwrap();
+    assert_json_keys(
+        &created,
+        &[
+            "createdAtMs",
+            "decision",
+            "deliveries",
+            "id",
+            "inInbox",
+            "markdown",
+            "mentions",
+            "senderKind",
+            "senderWorkerId",
+            "spaceId",
+            "taskId",
+            "visibility",
+        ],
+        "chat post",
+    );
+    assert_json_keys(&created["decision"], &["choices"], "chat post decision");
+    assert_json_keys(
+        &created["decision"]["choices"][0],
+        &["id", "label"],
+        "chat post decision choice",
+    );
+    assert_json_keys(
+        &created["deliveries"][0],
+        &["outcome", "target"],
+        "chat post delivery",
+    );
     assert_eq!(created["id"], MESSAGE_ID);
     assert_eq!(created["spaceId"], "general");
     assert_eq!(created["taskId"], TASK_ID);
@@ -58,6 +100,9 @@ async fn chat_post_and_list_send_the_expected_requests() {
     .await;
     assert_eq!(err, "");
     let page: Value = serde_json::from_str(&out).unwrap();
+    assert_json_keys(&page, &["messages", "nextCursor"], "chat list");
+    assert_eq!(page["nextCursor"], Value::Null);
+    assert_json_keys(&page["messages"][0], MESSAGE_KEYS, "chat list message");
     assert_eq!(page["messages"][0]["id"], MESSAGE_ID);
     assert_eq!(page["messages"][0]["mentions"], json!(["owner"]));
     assert_eq!(page["messages"][0]["deliveries"][0]["outcome"], "inbox");

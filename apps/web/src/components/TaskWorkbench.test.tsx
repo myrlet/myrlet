@@ -328,7 +328,7 @@ describe("Floating workbench", () => {
         }),
       }),
     );
-    expect(dialog.querySelector(".overview-plan-running, .bench-pace")).toBeNull();
+    expect(dialog.querySelector('.trail-mark svg[data-status="running"], .bench-pace')).toBeNull();
     expect(await screen.findByText("Final message")).toBeTruthy();
     if (status === "cancelled") expect(screen.getByText("Stopped by owner")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^(retry|dispatch|release|cancel)$/i })).toBeNull();
@@ -354,6 +354,7 @@ it("opens the live plan from Activity and removes stale step text when the worke
   fireEvent.click(screen.getByText("Open"));
   const label = "Open Round 3 plan · Check release";
   expect((await screen.findByRole("button", { name: label })).textContent).toContain("2/4 steps");
+  expect(document.querySelector('.trail-mark svg[data-status="running"]')).toBeTruthy();
   view.rerender(show({ ...task, workerOnline: false }));
   expect(screen.queryByText("Check release")).toBeNull();
   view.rerender(show(task));

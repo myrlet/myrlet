@@ -1,7 +1,7 @@
 import type { RoundSummary, SnapshotTaskSummary, SpaceMessage, WorkerRecord } from "../api/types";
 import { holdsClaim, isTaskTerminal } from "./taskState";
 import { ratioPercent } from "./workerMetrics";
-import { isWorkerSchedulable } from "./workerPresence";
+import { isWorkerOnline } from "./workerPresence";
 import type { ClassifiedLink } from "./triage";
 
 export type Sample = { rounds?: readonly RoundSummary[]; last?: { time: number; label: string } };
@@ -26,21 +26,23 @@ export function reviewerTags(tags?: readonly string[]) {
   return tags?.some(tag => /^(?:review(?:er)?|role:(?:[a-z0-9]+-)*review(?:er)?(?:-|$))/i.test(tag)) ?? false;
 }
 export function slotMix(workers: readonly WorkerRecord[], tasks: readonly SnapshotTaskSummary[]) {
-  let running = 0, idle = 0, occupied = 0, slots = 0;
+  let running = 0, idle = 0, occupied = 0, slots = 0, draining = 0;
   for (const w of workers) {
-    if (!isWorkerSchedulable(w) || !w.inventory) continue;
+    if (!isWorkerOnline(w) || w.approval !== "approved" || !w.inventory) continue;
     const assigned = tasks.filter(t => t.claimedWorkerId === w.workerId && holdsClaim(t));
     const count = Math.min(w.activeTasks, w.inventory.slots);
     occupied += count;
     slots += w.inventory.slots;
+    if (w.draining) draining += w.inventory.slots - count;
     if (assigned.length <= count) {
       running += assigned.filter(t => t.status === "running").length;
       idle += assigned.filter(t => t.status === "idle").length;
     }
   }
-  const other = occupied - running - idle, free = slots - occupied;
+  const other = occupied - running - idle, free = slots - occupied - draining;
   return { running, idle, free, other, slots, occupied,
-    label: `${running} Running · ${idle} Idle · ${free} Free${other ? ` · ${other} other occupied` : ""}` };
+    label: `${running} Running · ${idle} Idle · ${free} Free` +
+      (other ? ` · ${other} other occupied` : "") + (draining ? ` · ${draining} draining` : "") };
 }
 export function resourceLevels(worker: WorkerRecord) {
   const sample = worker.metrics?.latest;

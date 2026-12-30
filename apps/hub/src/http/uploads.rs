@@ -2,7 +2,7 @@
 use super::{
     fenced_write, ids,
     reports::{authorized_write, Authorized},
-    run_download_with_limit,
+    run_upload,
 };
 use crate::{
     error::ApiError,
@@ -157,107 +157,98 @@ async fn receive(
     {
         return Err(upload.over_limit());
     }
-    let (response, _permit) =
-        run_download_with_limit(state.clone(), protocol::UPLOAD_TIMEOUT, async move {
-            let _reservation = reservation;
-            let artifact_root = state.config.home.hub_artifacts_dir();
-            let archive_upload = matches!(upload, Upload::Archive(_));
-            let staging_root = if archive_upload {
-                state.config.home.hub_archives_dir()
-            } else {
-                artifact_root.clone()
-            };
-            protocol::ensure_private_dir(staging_root.parent().ok_or_else(ApiError::internal)?)
-                .map_err(|_| ApiError::internal())?;
-            protocol::ensure_private_dir(&staging_root).map_err(|_| ApiError::internal())?;
-            let mut builder = tempfile::Builder::new();
-            builder.prefix(".myrlet-upload-").rand_bytes(24);
-            if archive_upload {
-                builder.suffix(".part");
-            }
-            let (file, path) = builder
-                .tempfile_in(&staging_root)
-                .map_err(|_| ApiError::internal())?
-                .into_parts();
-            let mut staged = tokio::fs::File::from_std(file);
-            let mut stream = body.into_data_stream();
-            tokio::time::timeout(protocol::UPLOAD_TIMEOUT, async {
-                let mut received = 0u64;
-                while let Some(chunk) =
-                    tokio::time::timeout(std::time::Duration::from_secs(30), stream.next())
-                        .await
-                        .map_err(|_| ApiError::request_timeout())?
-                {
-                    let chunk = chunk.map_err(|_| ApiError::bad_request("incomplete upload"))?;
-                    received += chunk.len() as u64;
-                    if received > limit {
-                        return Err(upload.over_limit());
-                    }
-                    staged
-                        .write_all(&chunk)
-                        .await
-                        .map_err(|_| ApiError::internal())?;
-                }
-                staged.flush().await.map_err(|_| ApiError::internal())?;
-                staged.sync_all().await.map_err(|_| ApiError::internal())
-            })
-            .await
-            .map_err(|_| ApiError::request_timeout())??;
-            drop(staged);
-            let store = state.store.clone();
-            let claimant = worker.clone();
-            let presented = auth.presented.clone();
-            let (response, event) = match upload {
-                Upload::Archive(meta) => {
-                    let verified = tokio::task::spawn_blocking(move || {
-                        VerifiedArchive::verify_staged(path, meta)
-                    })
+    let (response, _permit) = run_upload(state.clone(), async move {
+        let _reservation = reservation;
+        let artifact_root = state.config.home.hub_artifacts_dir();
+        let archive_upload = matches!(upload, Upload::Archive(_));
+        let staging_root = if archive_upload {
+            state.config.home.hub_archives_dir()
+        } else {
+            artifact_root.clone()
+        };
+        protocol::ensure_private_dir(staging_root.parent().ok_or_else(ApiError::internal)?)
+            .map_err(|_| ApiError::internal())?;
+        protocol::ensure_private_dir(&staging_root).map_err(|_| ApiError::internal())?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".myrlet-upload-").rand_bytes(24);
+        if archive_upload {
+            builder.suffix(".part");
+        }
+        let (file, path) = builder
+            .tempfile_in(&staging_root)
+            .map_err(|_| ApiError::internal())?
+            .into_parts();
+        let mut staged = tokio::fs::File::from_std(file);
+        let mut stream = body.into_data_stream();
+        tokio::time::timeout(protocol::UPLOAD_TIMEOUT, async {
+            let mut received = 0u64;
+            while let Some(chunk) =
+                tokio::time::timeout(std::time::Duration::from_secs(30), stream.next())
                     .await
-                    .map_err(|_| ApiError::internal())??;
-                    fenced_write(&state, &worker, presented.as_deref(), || {
-                        let store = store.clone();
-                        let claimant = claimant.clone();
-                        let proof = proof.clone();
-                        async move {
-                            store.verify_worker_credential(proof).await?;
-                            let (receipt, event) = store
-                                .publish_archive(claimant, task, verified, now_ms())
-                                .await?;
-                            Ok((Json(receipt).into_response(), event))
-                        }
-                    })
-                    .await?
+                    .map_err(|_| ApiError::request_timeout())?
+            {
+                let chunk = chunk.map_err(|_| ApiError::bad_request("incomplete upload"))?;
+                received += chunk.len() as u64;
+                if received > limit {
+                    return Err(upload.over_limit());
                 }
-                Upload::Artifact(id, meta) => {
-                    let verified =
-                        tokio::task::spawn_blocking(move || VerifiedArtifact::verify(path, meta))
-                            .await
-                            .map_err(|_| ApiError::internal())??;
-                    fenced_write(&state, &worker, presented.as_deref(), || {
-                        let store = store.clone();
-                        let claimant = claimant.clone();
-                        let proof = proof.clone();
-                        async move {
-                            store.verify_worker_credential(proof).await?;
-                            let (receipt, event) = store
-                                .publish_artifact(
-                                    artifact_root,
-                                    claimant,
-                                    task,
-                                    id,
-                                    verified,
-                                    now_ms(),
-                                )
-                                .await?;
-                            Ok((Json(receipt).into_response(), event))
-                        }
-                    })
-                    .await?
-                }
-            };
-            state.publish_event(event);
-            Ok(response)
+                staged
+                    .write_all(&chunk)
+                    .await
+                    .map_err(|_| ApiError::internal())?;
+            }
+            staged.flush().await.map_err(|_| ApiError::internal())?;
+            staged.sync_all().await.map_err(|_| ApiError::internal())
         })
-        .await?;
+        .await
+        .map_err(|_| ApiError::request_timeout())??;
+        drop(staged);
+        let store = state.store.clone();
+        let claimant = worker.clone();
+        let presented = auth.presented.clone();
+        let (response, event) = match upload {
+            Upload::Archive(meta) => {
+                let verified =
+                    tokio::task::spawn_blocking(move || VerifiedArchive::verify_staged(path, meta))
+                        .await
+                        .map_err(|_| ApiError::internal())??;
+                fenced_write(&state, &worker, presented.as_deref(), || {
+                    let store = store.clone();
+                    let claimant = claimant.clone();
+                    let proof = proof.clone();
+                    async move {
+                        store.verify_worker_credential(proof).await?;
+                        let (receipt, event) = store
+                            .publish_archive(claimant, task, verified, now_ms())
+                            .await?;
+                        Ok((Json(receipt).into_response(), event))
+                    }
+                })
+                .await?
+            }
+            Upload::Artifact(id, meta) => {
+                let verified =
+                    tokio::task::spawn_blocking(move || VerifiedArtifact::verify(path, meta))
+                        .await
+                        .map_err(|_| ApiError::internal())??;
+                fenced_write(&state, &worker, presented.as_deref(), || {
+                    let store = store.clone();
+                    let claimant = claimant.clone();
+                    let proof = proof.clone();
+                    async move {
+                        store.verify_worker_credential(proof).await?;
+                        let (receipt, event) = store
+                            .publish_artifact(artifact_root, claimant, task, id, verified, now_ms())
+                            .await?;
+                        Ok((Json(receipt).into_response(), event))
+                    }
+                })
+                .await?
+            }
+        };
+        state.publish_event(event);
+        Ok(response)
+    })
+    .await?;
     Ok(response)
 }

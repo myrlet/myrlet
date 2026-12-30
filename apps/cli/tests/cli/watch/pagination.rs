@@ -7,38 +7,14 @@ use super::*;
 #[tokio::test]
 async fn inbox_watch_preserves_confirmed_messages_and_cursor_when_deadline_hits_pagination() {
     let hub = Hub::default();
-    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
-    let messages: Vec<Value> = ids
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
-        .collect();
-    set_inbox_messages(&hub, messages);
+    let ids = seed_inbox(&hub, 6);
     *hub.inbox_page_size.lock().unwrap() = Some(2);
     *hub.inbox_page_delay.lock().unwrap() = Some(Duration::from_secs(5));
     let url = start(hub.clone()).await;
     let old_cursor = format!("100:{}", ids[0]);
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "inbox",
-        "--after",
-        old_cursor.as_str(),
-        "--timeout",
-        "1",
-    ];
-    let (out, err) = ok(&args, &url).await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = watch_after(&url, "inbox", &old_cursor, "1").await;
     assert_eq!(decision["outcome"], "inbox");
-    let returned: Vec<&str> = decision["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|message| message["id"].as_str().unwrap())
-        .collect();
+    let returned = message_ids(&decision);
     assert_eq!(returned, vec![ids[5].as_str(), ids[4].as_str()]);
     assert_eq!(
         decision["inboxCursor"], old_cursor,
@@ -48,26 +24,9 @@ async fn inbox_watch_preserves_confirmed_messages_and_cursor_when_deadline_hits_
     // Replaying with the retained cursor recovers every newer message; duplicates of the
     // already-confirmed prefix are acceptable, gaps are not.
     *hub.inbox_page_delay.lock().unwrap() = None;
-    let replay_args = [
-        "--json",
-        "watch",
-        "--until",
-        "inbox",
-        "--after",
-        old_cursor.as_str(),
-        "--timeout",
-        "4",
-    ];
-    let (out, err) = ok(&replay_args, &url).await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = watch_after(&url, "inbox", &old_cursor, "4").await;
     assert_eq!(decision["outcome"], "inbox");
-    let returned: Vec<&str> = decision["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|message| message["id"].as_str().unwrap())
-        .collect();
+    let returned = message_ids(&decision);
     assert_eq!(
         returned,
         ids[1..]
@@ -83,40 +42,16 @@ async fn inbox_watch_preserves_confirmed_messages_and_cursor_when_deadline_hits_
 #[tokio::test]
 async fn any_watch_preserves_confirmed_inbox_messages_when_deadline_hits_pagination() {
     let hub = Hub::default();
-    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
-    let messages: Vec<Value> = ids
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
-        .collect();
-    set_inbox_messages(&hub, messages);
+    let ids = seed_inbox(&hub, 6);
     *hub.inbox_page_size.lock().unwrap() = Some(2);
     *hub.inbox_page_delay.lock().unwrap() = Some(Duration::from_secs(5));
     set_fleet_tasks(&hub, Vec::new());
     *hub.stats_generated_at_ms.lock().unwrap() = Some(500);
     let url = start(hub.clone()).await;
     let old_cursor = format!("100:{}", ids[0]);
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "any",
-        "--after",
-        old_cursor.as_str(),
-        "--timeout",
-        "1",
-    ];
-    let (out, err) = ok(&args, &url).await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = watch_after(&url, "any", &old_cursor, "1").await;
     assert_eq!(decision["outcome"], "any");
-    let returned: Vec<&str> = decision["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|message| message["id"].as_str().unwrap())
-        .collect();
+    let returned = message_ids(&decision);
     assert_eq!(returned, vec![ids[5].as_str(), ids[4].as_str()]);
     assert_eq!(
         decision["inboxCursor"], old_cursor,
@@ -124,26 +59,9 @@ async fn any_watch_preserves_confirmed_inbox_messages_when_deadline_hits_paginat
     );
 
     *hub.inbox_page_delay.lock().unwrap() = None;
-    let replay_args = [
-        "--json",
-        "watch",
-        "--until",
-        "any",
-        "--after",
-        old_cursor.as_str(),
-        "--timeout",
-        "4",
-    ];
-    let (out, err) = ok(&replay_args, &url).await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = watch_after(&url, "any", &old_cursor, "4").await;
     assert_eq!(decision["outcome"], "any");
-    let returned: Vec<&str> = decision["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|message| message["id"].as_str().unwrap())
-        .collect();
+    let returned = message_ids(&decision);
     assert_eq!(
         returned,
         ids[1..]
@@ -252,38 +170,14 @@ async fn any_watch_wakes_on_a_new_fleet_round_settlement() {
 #[tokio::test]
 async fn inbox_watch_retries_a_failed_later_page_without_skipping_messages() {
     let hub = Hub::default();
-    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
-    let messages: Vec<Value> = ids
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
-        .collect();
-    set_inbox_messages(&hub, messages);
+    let ids = seed_inbox(&hub, 6);
     *hub.inbox_page_size.lock().unwrap() = Some(2);
     *hub.inbox_page_failures.lock().unwrap() = 1;
     let url = start(hub.clone()).await;
     let old_cursor = format!("100:{}", ids[0]);
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "inbox",
-        "--after",
-        old_cursor.as_str(),
-        "--timeout",
-        "4",
-    ];
-    let (out, err) = ok(&args, &url).await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = watch_after(&url, "inbox", &old_cursor, "4").await;
     assert_eq!(decision["outcome"], "inbox");
-    let returned: Vec<&str> = decision["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|message| message["id"].as_str().unwrap())
-        .collect();
+    let returned = message_ids(&decision);
     assert_eq!(
         returned,
         ids[1..]
@@ -377,39 +271,15 @@ async fn any_watch_polls_inbox_while_the_fleet_watermark_is_slow() {
 #[tokio::test]
 async fn any_watch_keeps_inbox_pagination_while_stats_retries_back_off() {
     let hub = Hub::default();
-    let ids: Vec<String> = (1..=12).map(|n| format!("msg_{n:032x}")).collect();
-    let messages: Vec<Value> = ids
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
-        .collect();
-    set_inbox_messages(&hub, messages);
+    let ids = seed_inbox(&hub, 12);
     set_fleet_tasks(&hub, Vec::new());
     *hub.inbox_page_size.lock().unwrap() = Some(1);
     *hub.stats_failures.lock().unwrap() = 100;
     let url = start(hub.clone()).await;
     let old_cursor = format!("100:{}", ids[0]);
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "any",
-        "--after",
-        old_cursor.as_str(),
-        "--timeout",
-        "4",
-    ];
-    let (out, err) = ok(&args, &url).await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = watch_after(&url, "any", &old_cursor, "4").await;
     assert_eq!(decision["outcome"], "any");
-    let returned: Vec<&str> = decision["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|message| message["id"].as_str().unwrap())
-        .collect();
+    let returned = message_ids(&decision);
     assert_eq!(
         returned,
         ids[1..]

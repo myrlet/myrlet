@@ -113,6 +113,134 @@ fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
 }
 
 #[test]
+fn prune_deletes_trash_outside_the_write_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_a, dir_a) = store(&temp);
+    let task_b = TaskId::new("9A6VXQSWS9MCZ1JH").unwrap();
+    let dir_b = dir_a.parent().unwrap().join(task_b.as_str());
+    ensure_private_dir(&dir_b).unwrap();
+    store
+        .register_if_absent(LocalTaskRecord::new(
+            task_b.clone(),
+            SlotId::new("slot-2"),
+            ExecutorKind::Process,
+            dir_b,
+        ))
+        .unwrap();
+    let store = Arc::new(store);
+
+    let (blocked_tx, blocked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let pruner = {
+        let store = Arc::clone(&store);
+        let task_a = task_a.clone();
+        std::thread::spawn(move || {
+            store.prune_with(&task_a, move |trash| {
+                blocked_tx.send(()).unwrap();
+                let _ = release_rx.recv_timeout(Duration::from_secs(10));
+                super::filesystem::remove_trash_dir(trash)
+            })
+        })
+    };
+    blocked_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("prune reached recursive trash deletion");
+    let trash = dir_a
+        .parent()
+        .unwrap()
+        .join(super::filesystem::TRASH_DIR)
+        .join(task_a.as_str());
+    assert!(
+        !dir_a.exists(),
+        "the canonical directory is already renamed"
+    );
+    assert!(
+        trash.is_dir(),
+        "the renamed directory waits in private trash"
+    );
+    assert!(
+        store.get(&task_a).is_none(),
+        "the index entry is already removed"
+    );
+
+    assert!(
+        store
+            .update(&task_a, |record| {
+                record.submit_error = Some("late update".to_owned());
+            })
+            .unwrap()
+            .is_none(),
+        "an update after the rename observes the removed record"
+    );
+    assert!(
+        !dir_a.exists(),
+        "the late update cannot recreate the canonical directory"
+    );
+
+    let updated = store
+        .update(&task_b, |record| {
+            record.submit_error = Some("updated while Task A is deleting".to_owned());
+        })
+        .unwrap()
+        .expect("Task B remains registered");
+    assert_eq!(
+        updated.submit_error.as_deref(),
+        Some("updated while Task A is deleting"),
+        "Task B persists while Task A's recursive delete is blocked"
+    );
+
+    release_tx.send(()).unwrap();
+    assert!(pruner.join().unwrap().unwrap());
+    assert!(
+        !trash.exists(),
+        "the trash directory is removed after release"
+    );
+}
+
+#[test]
+fn open_removes_leftover_trash_after_an_interrupted_prune() {
+    let temp = tempfile::tempdir().unwrap();
+    ensure_private_dir(&temp.path().join("worker")).unwrap();
+    let tasks = temp.path().join("worker/tasks");
+    ensure_private_dir(&tasks).unwrap();
+    let trash = tasks.join(super::filesystem::TRASH_DIR);
+    let leftover = trash.join("4QWFZ2T2MR7907R3");
+    ensure_private_dir(&trash).unwrap();
+    ensure_private_dir(&leftover).unwrap();
+    std::fs::write(leftover.join("events.jsonl"), b"stale").unwrap();
+
+    let store = TaskStore::open(tasks).unwrap();
+    assert!(store.is_empty());
+    assert!(
+        !leftover.exists(),
+        "startup removes a directory left in the trash"
+    );
+    assert!(trash.is_dir(), "the private trash directory is recreated");
+}
+
+#[test]
+fn open_refuses_a_symlinked_leftover_trash_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    ensure_private_dir(&temp.path().join("worker")).unwrap();
+    let tasks = temp.path().join("worker/tasks");
+    ensure_private_dir(&tasks).unwrap();
+    let trash = tasks.join(super::filesystem::TRASH_DIR);
+    ensure_private_dir(&trash).unwrap();
+    let external = temp.path().join("external");
+    ensure_private_dir(&external).unwrap();
+    let marker = external.join("keep");
+    std::fs::write(&marker, b"keep").unwrap();
+    std::os::unix::fs::symlink(&external, trash.join("4QWFZ2T2MR7907R3")).unwrap();
+
+    let error = TaskStore::open(tasks).expect_err("a symlinked trash entry must fail closed");
+    assert!(
+        matches!(error, StoreError::UnsafeTaskDir { .. }),
+        "{error:?}"
+    );
+    assert!(marker.exists(), "the symlink target is never traversed");
+}
+
+#[test]
 fn non_option_fields_are_required_while_option_fields_stay_optional() {
     let value = serde_json::to_value(record("TEMN0K82QFM8W604")).unwrap();
     for field in [
@@ -529,6 +657,48 @@ fn record_layout_stays_version_three_with_optional_executor_name() {
 }
 
 #[test]
+fn recovery_checkpoint_is_optional_for_legacy_records_and_persists_on_the_round() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let codec = (crate::HarnessKind::Pi.harness().codec)();
+    let checkpoint = crate::RecoveryCheckpoint::capture(321, Some((true, false)), &codec);
+
+    store
+        .update(&task_id, |record| {
+            record.rounds.push(LocalRound {
+                start_offset: Some(200),
+                end_offset: Some(321),
+                ..LocalRound::new(1, 100)
+            });
+            record.recovery_checkpoint = Some(checkpoint.clone());
+        })
+        .unwrap();
+    drop(store);
+
+    let path = dir.join("task.json");
+    let mut persisted: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(persisted["recoveryCheckpoint"]["offset"], 321);
+    assert_eq!(persisted["rounds"][0]["endOffset"], 321);
+
+    // A version-3 record written before checkpoints existed still loads and falls
+    // back to the byte-zero recovery scan.
+    persisted
+        .as_object_mut()
+        .unwrap()
+        .remove("recoveryCheckpoint");
+    assert_eq!(persisted["version"], 3);
+    let legacy: LocalTaskRecord =
+        serde_json::from_value(persisted).expect("legacy version-3 record");
+    assert_eq!(legacy.recovery_checkpoint, None);
+
+    let reopened = TaskStore::open(dir.parent().unwrap().to_owned()).unwrap();
+    let loaded = reopened.get(&task_id).unwrap();
+    assert_eq!(loaded.recovery_checkpoint, Some(checkpoint));
+    assert_eq!(loaded.rounds[0].end_offset, Some(321));
+}
+
+#[test]
 fn legacy_task_definition_kind_is_ignored_when_loading_local_record() {
     let temp = tempfile::tempdir().unwrap();
     let (store, task_id, dir) = store(&temp);
@@ -552,4 +722,110 @@ fn legacy_task_definition_kind_is_ignored_when_loading_local_record() {
     let reopened = TaskStore::open(dir.parent().unwrap().to_owned()).unwrap();
     let loaded = reopened.get(&task_id).unwrap();
     assert_eq!(loaded.task_definition.unwrap().title, "Legacy");
+}
+
+#[cfg(unix)]
+#[test]
+fn open_rejects_a_symlinked_task_json_without_reading_its_sibling() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _task_id, dir) = store(&temp);
+    let record_path = dir.join("task.json");
+    let sibling = dir.join("sibling.json");
+    let bytes = std::fs::read(&record_path).unwrap();
+    protocol::write_private_file_atomic(&sibling, &bytes).unwrap();
+    std::fs::remove_file(&record_path).unwrap();
+    symlink(&sibling, &record_path).unwrap();
+    drop(store);
+
+    let error = TaskStore::open(dir.parent().unwrap().to_path_buf())
+        .expect_err("a symlinked task.json must fail closed");
+    assert!(matches!(error, StoreError::Io { .. }), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn open_rejects_a_fifo_task_json_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _task_id, dir) = store(&temp);
+    let record_path = dir.join("task.json");
+    std::fs::remove_file(&record_path).unwrap();
+    let path_c = CString::new(record_path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `path_c` is a valid NUL-terminated path in a live temporary directory.
+    assert_eq!(unsafe { libc::mkfifo(path_c.as_ptr(), 0o600) }, 0);
+    let tasks_dir = dir.parent().unwrap().to_path_buf();
+    drop(store);
+
+    let (sender, receiver) = mpsc::channel();
+    let opener = std::thread::spawn(move || {
+        let _ = sender.send(TaskStore::open(tasks_dir).is_err());
+    });
+    assert!(
+        receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("TaskStore::open blocked on a FIFO task.json"),
+        "a FIFO task.json must fail closed"
+    );
+    opener.join().unwrap();
+}
+
+#[test]
+fn open_rejects_an_oversized_task_json() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _task_id, dir) = store(&temp);
+    let record_path = dir.join("task.json");
+    std::fs::remove_file(&record_path).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&record_path)
+        .unwrap();
+    file.set_len(super::filesystem::MAX_TASK_RECORD_BYTES as u64 + 1)
+        .unwrap();
+    drop(file);
+    drop(store);
+
+    let error = TaskStore::open(dir.parent().unwrap().to_path_buf())
+        .expect_err("an oversized task.json must fail closed");
+    let StoreError::Io { source, .. } = error else {
+        panic!("unexpected error: {error}");
+    };
+    assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
+    assert!(source.to_string().contains("exceeds"), "{source}");
+}
+
+#[test]
+fn write_rejects_an_oversized_task_record_without_replacing_the_previous_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let record_path = dir.join("task.json");
+    let before = std::fs::read(&record_path).unwrap();
+
+    let error = store
+        .update(&task_id, |record| {
+            record.submit_error = Some("x".repeat(super::filesystem::MAX_TASK_RECORD_BYTES));
+        })
+        .expect_err("an over-cap record must not replace task.json");
+    let StoreError::Io { source, .. } = error else {
+        panic!("unexpected error: {error}");
+    };
+    assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
+    assert!(source.to_string().contains("exceeds"), "{source}");
+    assert_eq!(
+        std::fs::read(&record_path).unwrap(),
+        before,
+        "the previous task.json remains intact"
+    );
+    assert_eq!(
+        store.get(&task_id).unwrap().submit_error,
+        None,
+        "the in-memory record remains unchanged"
+    );
 }

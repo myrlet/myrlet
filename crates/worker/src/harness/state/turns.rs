@@ -35,6 +35,18 @@ impl Machine {
         self.arm(Timer::Reconcile(self.next_op), super::RECONCILE_BOUND);
     }
 
+    /// Restore an idle Append whose request checkpoint survived a crash but whose Round
+    /// did not. Native evidence may still open that Round with the exact request ID; without
+    /// evidence, the ordinary reconciliation bound closes the uncertain execution.
+    pub fn resume_idle_request(&mut self, request_id: String) {
+        self.pending_idle_request = Some(request_id);
+        self.turn_active = true;
+        self.turn_ready = !self.profile.turn_id_required;
+        self.interrupted_idle = false;
+        self.optimistic_prompt = Some(self.next_op);
+        self.arm(Timer::Reconcile(self.next_op), super::RECONCILE_BOUND);
+    }
+
     fn track_prompt(&mut self, op: super::Op, purpose: Purpose) {
         self.optimistic_prompt = Some(op);
         if matches!(purpose, Purpose::IdleAppend { .. }) {

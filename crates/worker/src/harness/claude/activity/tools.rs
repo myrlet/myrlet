@@ -121,16 +121,12 @@ impl ClaudeParser {
             pending.timestamp_ms = timestamp;
         }
         let parent = parent.map(str::to_owned).or_else(|| pending.parent.clone());
+        let name = pending.data.name.clone();
         let data = pending.data.clone();
         let timestamp_ms = pending.timestamp_ms;
-        let mut event = tool_call_event(Some(format!("tool:{id}")), data.clone());
+        let mut event = tool_call_event(Some(format!("tool:{id}")), data);
         event.timestamp_ms = timestamp_ms;
-        tag(
-            &mut event,
-            "tool_progress",
-            Some(&data.name),
-            Some(id.into()),
-        );
+        tag(&mut event, "tool_progress", Some(&name), Some(id.into()));
         attach_parent(&mut event, parent.as_deref());
         out.push(event);
     }

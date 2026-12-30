@@ -21,7 +21,8 @@ export function useWorkerPanelDismiss(panel: RefObject<HTMLElement | null>, onCl
       document.removeEventListener("keydown", escape, true);
       // Restore before removal, otherwise the outer dialog can reclaim focus.
       if (!(source instanceof HTMLElement) || !source.isConnected) return;
-      if (root?.contains(document.activeElement)) source.focus({ preventScroll: true });
+      // The tool can scroll its opener out of the independently scrolling detail pane.
+      if (root?.contains(document.activeElement)) source.focus();
       // Pairing hides its opener until the commit finishes. Do not steal focus
       // from another control if the user switched tools instead of closing.
       queueMicrotask(() => {

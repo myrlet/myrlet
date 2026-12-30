@@ -1,0 +1,110 @@
+@layer components {
+.grouped-tasks {
+  --list-inset: max(var(--dock-edge), (100% - 1440px) / 2);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding-block-start: var(--dock-clear);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--type-fact);
+  font-variant-numeric: tabular-nums;
+}
+.grouped-toolbar {
+  display: flex;
+  flex: none;
+  min-height: calc(var(--workbench-control-min) + var(--space-4) + 1px);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--list-inset);
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.grouped-toolbar .button { margin-inline-start: auto; }
+.grouped-toolbar .button[aria-pressed=true] { color: var(--accent); background: var(--bg-selected); }
+.grouped-tasks .worker-slots-view { padding-block: 0; }
+.grouped-body {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block-start: var(--control-compact);
+}
+.grouped-grid {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 13%) minmax(0, 13%) 60px 88px 124px;
+  gap: var(--space-3);
+  align-items: center;
+  padding-inline: var(--list-inset);
+  text-align: start;
+}
+[data-group=role] .grouped-grid { grid-template-columns: 96px minmax(0, 1fr) minmax(0, 16%) 60px 88px 124px; }
+[data-group=status] .grouped-grid { grid-template-columns: 16px minmax(0, 1fr) minmax(0, 13%) minmax(0, 13%) 60px 88px 124px; }
+.grouped-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--control-compact);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+  font-weight: 500;
+}
+.grouped-heading, .grouped-worker, .grouped-identity { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.grouped-heading {
+  height: var(--control-default);
+  margin: 0;
+  padding-inline: var(--list-inset);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: var(--type-fact);
+  font-weight: 600;
+}
+.grouped-count { color: var(--text-muted); font: 500 var(--type-meta) var(--font-mono); }
+.grouped-task-row {
+  width: 100%;
+  height: var(--workbench-row-min);
+  border: 0;
+  border-block-end: 1px solid var(--border-subtle);
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  outline-offset: var(--focus-ring-inset);
+  transition: var(--transition-colors);
+}
+@media (hover: hover) and (pointer: fine) {
+  .grouped-task-row:hover { background: var(--bg-hover); }
+}
+.grouped-task-row[data-selected] { background: var(--bg-selected); }
+.grouped-title { transition: transform var(--duration-fast) var(--ease-out); transform-origin: left center; }
+.grouped-task-row:active .grouped-title { transform: scale(.97); }
+.grouped-title { font-size: var(--type-body); font-weight: 500; color: var(--text-primary); }
+.grouped-tag {
+  flex: none;
+  max-width: 30%;
+  padding: var(--space-half) var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  font-size: var(--type-meta);
+}
+.grouped-rounds, .grouped-active, .grouped-grid > :last-child { text-align: end; }
+.grouped-task-row :is(.grouped-rounds, .grouped-slot, .grouped-active, time) {
+  font: var(--type-fact) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+/* Keep the Task, status and measured time as the last three columns on phones. */
+@media (max-width: 1024px) {
+  .grouped-grid, [data-group] .grouped-grid { grid-template-columns: 88px minmax(0, 1fr) minmax(0, 16%) 80px 90px; gap: var(--space-2); }
+  [data-group=status] .grouped-grid { grid-template-columns: 16px minmax(0, 1fr) minmax(0, 16%) 80px 90px; }
+  .grouped-grid :is(.grouped-role, .grouped-rounds) { display: none; }
+}
+@media (max-width: 640px) {
+  .grouped-grid, [data-group] .grouped-grid { grid-template-columns: 84px minmax(0, 1fr) 72px; }
+  [data-group=status] .grouped-grid { grid-template-columns: 16px minmax(0, 1fr) 72px; }
+  .grouped-grid :is(.grouped-worker, .grouped-slot, .grouped-tag),
+  .grouped-grid > :last-child, .grouped-toolbar .button .control-content > span { display: none; }
+  .grouped-toolbar .projection-switch-btn { padding-inline: var(--space-2); }
+  .grouped-task-row .grouped-active { font-size: var(--type-meta); }
+}
+}

@@ -83,7 +83,10 @@
 .fleet-row .fleet-backends { justify-content: flex-start; flex-wrap: wrap; }
 .fleet-row strong { font-size: var(--type-body); color: var(--text-primary); }
 .fleet-row .fleet-capacity { font-size: var(--type-meta); }
-.fleet-row:hover, .fleet-filters button:hover { background: var(--bg-hover); }
+.fleet-capacity > :first-child { flex: none; max-width: 100%; }
+@media (hover: hover) and (pointer: fine) {
+  .fleet-row:hover, .fleet-filters button:hover { background: var(--bg-hover); }
+}
 .fleet-row[aria-selected="true"] {
   background: var(--bg-surface);
   border-color: var(--border-default);
@@ -151,15 +154,16 @@
 .worker-active-task-list .worker-claim { grid-template-columns: 3ch minmax(0, 1fr) auto; }
 .worker-slot-identity, .claim-fact, .claim-counts, .claim-counts > span { display: inline-flex; align-items: center; gap: var(--space-1); }
 .worker-access button.hub-pill {
-  min-height: var(--control-compact);
+  min-height: var(--workbench-control-min);
+  min-width: var(--workbench-control-min);
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .slot-harness-glyph,
 .slot-model-glyph {
-  min-width: var(--control-compact);
-  min-height: var(--control-compact);
+  min-width: var(--workbench-control-min);
+  min-height: var(--workbench-control-min);
   position: relative;
   z-index: var(--z-local);
   display: inline-grid;
@@ -171,13 +175,10 @@
   color: inherit;
   cursor: pointer;
 }
-.slot-harness-glyph:is(:hover, :focus-visible), .slot-model-glyph:is(:hover, :focus-visible) { background: var(--bg-hover); }
-.slot-harness-glyph:focus-visible, .slot-model-glyph:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: 1px; }
+.slot-harness-glyph:focus-visible, .slot-model-glyph:focus-visible { background: var(--bg-hover); outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: 1px; }
 .worker-slot-identity { justify-content: center; }
 .claim-counts { gap: var(--space-2); font-size: var(--type-meta); color: var(--text-secondary); flex-wrap: wrap; }
-.claim-counts i { width: 6px; height: 6px; border-radius: 50%; }
 .worker-slot-label { color: var(--text-secondary); font-size: var(--type-fact); font-weight: 500; overflow-wrap: anywhere; }
-.worker-slot-row:has(.execution-link:hover) { background: var(--bg-hover); }
 .execution-link {
   padding: 0;
   border: 0;
@@ -196,6 +197,7 @@
   .fleet-lower { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 768px) {
+  .worker-detail-actions { gap: var(--space-1); }
   .fleet-rail { padding: var(--space-2) var(--space-3); border-right: 0; border-bottom: 1px solid var(--border-default); max-height: 35dvh; }
   .fleet-rail h2 { font-size: var(--text-base); }
   .fleet-filters { margin: var(--space-1) 0; }
@@ -203,7 +205,7 @@
   .fleet-row { flex: 0 0 50%; min-width: 0; gap: var(--space-1); padding: var(--space-2); scroll-snap-align: start; }
   .fleet-row:only-child { flex-basis: 100%; }
   .fleet-list:has(.fleet-row:nth-child(3)) .fleet-row { flex-basis: max(50%, 156px); }
-  .fleet-list .fleet-row:focus-visible { outline-offset: -2px; }
+  .fleet-list .fleet-row:focus-visible { outline-offset: var(--focus-ring-inset); }
   .fleet-row > span:first-child { flex-wrap: wrap; justify-content: flex-start; }
   .fleet-row > span:first-child strong { max-width: calc(100% - var(--space-6)); }
   .fleet-row > span:first-child .status-badge { margin-inline-start: auto; }
@@ -218,10 +220,18 @@
   .fleet-main { padding: var(--space-4); }
   .fleet-name h2 { font-size: 17px; }
 }
+@media (max-width: 640px), (any-pointer: coarse) {
+  .worker-tool .json-fold { width: var(--workbench-control-min); height: var(--workbench-control-min); }
+  .fleet-main .execution-link { min-height: var(--workbench-control-min); }
+}
 .fleet-row:focus:not(:focus-visible) { outline: none; }
 .fleet-enrollment {margin-top:var(--space-1);line-height:1.5;font-size:11px;}
 .fleet-main :is(.worker-active-task-list, .worker-slot-row, .worker-backend-list, .worker-backend-row) {background:none;border:0;box-shadow:none;}
-.fleet-main :is(.worker-slot-row,.worker-backend-row):hover {background:var(--bg-hover);}
+@media (hover: hover) and (pointer: fine) {
+  .slot-harness-glyph:hover, .slot-model-glyph:hover,
+  .worker-slot-row:has(.execution-link:hover),
+  .fleet-main :is(.worker-slot-row, .worker-backend-row):hover { background: var(--bg-hover); }
+}
 
 .fleet-main .worker-claim + .worker-claim {border-top: 1px solid var(--border-subtle);}
 .fleet-main .worker-backend-row {padding-inline:var(--space-1);}

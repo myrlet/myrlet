@@ -1,8 +1,8 @@
 @layer components {
 .settings-dialog { max-width: min(980px, calc(100vw - var(--space-6))); height: min(680px, 88dvh); }
 .settings-dialog.settings-workbench { max-width: min(1120px, calc(100vw - var(--space-6))); }
-.settings-workbench-layout { display: grid; grid-template-columns: 188px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
-.settings-workbench-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.settings-workbench-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
+.settings-workbench-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; font-variant-numeric: tabular-nums; }
 .settings-workbench-nav {
   display: flex;
   flex-direction: column;
@@ -25,7 +25,7 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 32px;
+  min-height: var(--workbench-control-min);
   padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-md);
@@ -36,23 +36,29 @@
   cursor: pointer;
   transition: var(--transition-control);
 }
-.settings-workbench-nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .settings-workbench-nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .settings-list button:hover { background: var(--bg-well); }
+}
 .settings-workbench-nav-item[aria-current="page"] { background: var(--bg-selected); color: var(--accent); font-weight: 600; }
 .settings-workbench-nav-item svg { flex: none; opacity: 0.85; }
 @media (max-width: 768px) {
   .settings-workbench-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-workbench-nav {
-    flex-direction: row;
-    gap: var(--space-2);
-    padding: var(--space-2);
+    padding: var(--space-2) var(--space-3);
     border-inline-end: 0;
     border-block-end: 1px solid var(--border-subtle);
-    overflow-x: auto;
-    scroll-padding-inline: var(--space-2);
   }
-  .settings-workbench-group { flex-direction: row; align-items: center; gap: var(--space-1); }
-  .settings-workbench-group-label { display: none; }
-  .settings-workbench-nav-item { width: auto; white-space: nowrap; }
+  .settings-workbench-nav label {
+    display: flex; align-items: center; gap: var(--space-3);
+    font-size: var(--type-fact); color: var(--text-secondary);
+  }
+  .settings-workbench-nav select {
+    flex: 1; min-width: 0; min-height: var(--workbench-control-min);
+    background: var(--bg-surface); color: var(--text-primary);
+    border: 1px solid var(--border-default); border-radius: var(--radius-md);
+    font: 500 var(--type-body) var(--font-sans); padding-inline: var(--space-2);
+  }
 }
 .settings-workbench-pane .dialog-header {
   display: grid;
@@ -61,18 +67,21 @@
   gap: var(--space-1) var(--space-2);
   padding-block: var(--space-3);
 }
+.settings-workbench-pane .dialog-header > button:last-of-type { grid-column: 3; }
 .settings-workbench-pane .dialog-description { grid-column: 1 / -1; }
 .settings-workbench-pane .alert { overflow-wrap: anywhere; }
 .settings-rail {
   display: flex;
   flex-direction: column;
   overflow: auto;
+  scroll-padding-block: var(--space-2);
   border-inline-end: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--bg-canvas) 50%, var(--bg-surface));
 }
 .settings-list { display: grid; gap: var(--space-1); padding: var(--space-2); }
 .settings-list button {
   width: 100%;
+  min-height: var(--workbench-control-min);
   padding: var(--space-2);
   text-align: start;
   overflow-wrap: anywhere;
@@ -82,8 +91,7 @@
   color: var(--text-primary);
   cursor: pointer;
 }
-.settings-list button:hover { background: var(--bg-well); }
-.settings-list button[aria-pressed="true"] { background: var(--bg-selected); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.settings-list button[aria-pressed="true"] { background: var(--bg-selected); border-color: var(--accent); }
 .settings-list .hub-pill, .property-list .hub-pill { white-space: normal; }
 .settings-detail {
   display: flex;
@@ -164,6 +172,7 @@
 .settings-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--bg-surface); }
 
 .settings-row + .settings-row { border-top: 1px solid var(--border-subtle); }
+.settings-row:focus-visible { outline-offset: var(--focus-ring-inset); }
 
 .settings-row-body { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
 
@@ -173,10 +182,12 @@
 
 .settings-row-created { overflow-wrap: anywhere; color: var(--text-secondary); font-size: var(--type-meta); }
 .settings-row-confirm { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.settings-row-confirm button { scroll-margin-block: var(--space-1); }
 
 .settings-confirm {
   padding: var(--space-3);
   align-items: center;
+  justify-content: flex-end;
   overflow-wrap: anywhere;
   border-top: 1px solid var(--border-subtle);
 }
@@ -190,6 +201,7 @@
   .settings-row:not([data-capability]) .settings-row-body, .settings-row-confirm { flex-basis: 100%; }
   .settings-row[data-capability] { align-items: flex-start; }
   .settings-row[data-capability] .settings-row-body { flex-basis: 0; }
+  .settings-confirm p { flex-basis: 100%; }
   .space-rename-form { flex-wrap: wrap; }
   .space-rename-form .input { flex-basis: 100%; }
   .settings-list-head { flex-wrap: wrap; }
@@ -200,7 +212,7 @@
 .webhook-test { display: flex; align-items: center; gap: var(--space-2); margin-block: var(--space-2); }
 .webhook-test input { flex: 1; min-width: 0; }
 .webhook-body article { padding-block: var(--space-2); border-top: 1px solid var(--border-subtle); }
-.webhook-body article div, .webhook-body time { color: var(--text-secondary); font-size: var(--type-fact); font-variant-numeric: tabular-nums; }
+.webhook-body article div, .webhook-body time { color: var(--text-secondary); font-size: var(--type-fact); }
 .webhook-body time { float: right; margin-inline-start: var(--space-2); }
 .webhook-body [role="alert"], .webhook-outcome[data-failed] { color: var(--status-cancelled-fg); }
 }

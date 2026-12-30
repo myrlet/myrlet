@@ -7,6 +7,18 @@ import { RolesModal } from "./RolesModal";
 
 afterEach(cleanup);
 
+it("keeps Space attribution and only lists Prompt keys that differ from their Role", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const role = { name: "review", promptKey: "review", spaceId: "ops", description: "", routing: {},
+    execution: {}, tags: [], createdAtMs: 1, updatedAtMs: 1 };
+  vi.spyOn(client, "listRoles").mockResolvedValue({ roles: [role, { ...role, name: "audit", promptKey: "security" }] });
+  render(<RolesModal clientRef={{ current: client }} onClose={vi.fn()} onCopyText={vi.fn()} onInspectPrompts={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: "review ops" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "review" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "audit ops Prompt: security" }));
+  expect(screen.getByRole("button", { name: "security" })).toBeTruthy();
+});
+
 it("can retry a missing client and cancels reads replaced by another session or dismissal", async () => {
   const old = new HubClient({ baseUrl: "" });
   const current = new HubClient({ baseUrl: "" });

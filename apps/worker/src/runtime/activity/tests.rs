@@ -125,14 +125,22 @@ fn rejecting_a_mixed_batch_does_not_acknowledge_its_run() {
 
 #[test]
 fn an_empty_item_queue_does_not_prove_the_final_payload_was_acknowledged() {
-    let mut tracker = tracker();
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temp dir");
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("private temp dir");
+    let mut tracker = ActivityTracker::new(
+        ActivityTailer::new(execution::HarnessKind::Claude, ActivityCheckpoint::fresh()),
+        directory.path().join("nonexistent-events.jsonl"),
+    );
     tracker.queue = vec![message(0, "one".to_owned())];
     // A non-final acknowledgement drains the item but must not settle the final run.
     tracker.settle(ActivityDisposition::Accepted, 1, None, false);
     assert!(tracker.queue.is_empty());
     assert!(!tracker.is_drained());
 
-    tracker.refresh(true);
+    let _ = tracker.refresh(true);
     assert!(tracker.queue.is_empty());
     assert!(!tracker.is_drained());
 
@@ -160,6 +168,40 @@ fn a_prefix_is_the_longest_ordered_run_that_fits_the_budget() {
         batch.iter().map(|item| item.seq).collect::<Vec<_>>(),
         vec![1, 2],
         "order and identity are preserved"
+    );
+}
+
+#[test]
+fn wire_measurement_matches_json_encoding_for_escaped_items_and_runs() {
+    let item = message(4, "quote \" newline\n snowman ☃".to_owned());
+    assert_eq!(
+        item_wire_len(&item),
+        serde_json::to_vec(&item).unwrap().len()
+    );
+
+    let run = RunRecord {
+        executor_kind: protocol::ExecutorKind::Claude,
+        model: Some("model \"quoted\"".to_owned()),
+        session_id: Some("session/☃".to_owned()),
+        started_at_ms: Some(1),
+        ended_at_ms: Some(2),
+        end_outcome: None,
+    };
+    let request = ActivityUploadRequest {
+        run: Some(run.clone()),
+        items: Vec::new(),
+    };
+    assert_eq!(
+        envelope_bytes(Some(&run)),
+        serde_json::to_vec(&request).unwrap().len()
+    );
+    let request = ActivityUploadRequest {
+        run: None,
+        items: Vec::new(),
+    };
+    assert_eq!(
+        envelope_bytes(None),
+        serde_json::to_vec(&request).unwrap().len()
     );
 }
 
@@ -200,20 +242,29 @@ fn an_omitted_placeholder_preserves_the_original_round_attribution() {
 
 #[test]
 fn an_observation_over_the_window_is_dropped_without_advancing_the_checkpoint() {
+    use std::os::unix::fs::PermissionsExt;
+
     let directory = tempfile::tempdir().expect("temp dir");
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("private temp dir");
     let path = directory.path().join("events.jsonl");
     let blocks = vec![r#"{"type":"text","text":"x"}"#; 40_000].join(",");
     let line = format!(r#"{{"type":"assistant","message":{{"content":[{blocks}]}}}}"#);
-    std::fs::write(&path, format!("{line}\n")).expect("events");
+    protocol::write_private_file_atomic(&path, format!("{line}\n").as_bytes()).expect("events");
     let mut tracker = ActivityTracker::new(
         ActivityTailer::new(execution::HarnessKind::Claude, ActivityCheckpoint::fresh()),
         path,
     );
     let before = tracker.tailer.checkpoint();
 
-    tracker.refresh(false);
+    let limit = tracker
+        .refresh(false)
+        .expect("the observation exceeds the window");
 
     assert!(tracker.abandoned);
+    assert_eq!(limit.items, 40_000);
+    assert!(limit.bytes > limit.limit_bytes);
+    assert_eq!(limit.limit_bytes, 4 * 1024 * 1024);
     assert!(
         tracker.queue.is_empty(),
         "the oversized observation is dropped as a whole"
@@ -225,7 +276,7 @@ fn an_observation_over_the_window_is_dropped_without_advancing_the_checkpoint() 
     );
     assert!(tracker.take_batch(None, 1024).is_none());
     assert!(tracker.is_drained());
-    tracker.refresh(true);
+    let _ = tracker.refresh(true);
     assert_eq!(tracker.tailer.checkpoint(), before);
 }
 

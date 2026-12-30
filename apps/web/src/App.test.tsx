@@ -14,6 +14,30 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+it("retries a failed session read without submitting the login form", async () => {
+  let retry = false;
+  const paths: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    paths.push(`${init.method ?? "GET"} ${path}`);
+    if (retry) return new Response(null, { status: 401 });
+    if (path === "/v1/events") return new Response(new ReadableStream({
+      start(controller) { init.signal?.addEventListener("abort", () => controller.close()); },
+    }));
+    if (path === "/v1/snapshot") return Response.json({ error: "Unavailable" }, { status: 503 });
+    return Response.json({ requireWorkerApproval: true });
+  });
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Could not restore the Hub session" })).toBeTruthy();
+  retry = true;
+  paths.length = 0;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  const field = await screen.findByLabelText("Web Admin Token or passphrase");
+  expect(paths).toEqual(["GET /v1/events"]);
+  expect(document.activeElement).toBe(field);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("returns from login to a shared board, reviews a conflict and prompt chain, then answers a decision", async () => {
   const task = makeSnapshot("origin", { title: "Release checklist", status: "finished", finishedAtMs: 2 });
   const message = {
@@ -90,10 +114,10 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   expect(screen.getByDisplayValue("Operator draft")).toBe(editor);
   await click("Discard & reload");
   await screen.findByText("Concurrent update");
-  await click("Back");
+  await click("Close workbench");
 
-  await click("Settings and theme");
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Prompts" }));
+  await click("Settings");
+  fireEvent.click(await screen.findByRole("button", { name: "Prompts" }));
   await click(/General · general Configured/);
   await screen.findByText("Check the release.");
   await click("Effective preview");

@@ -138,7 +138,7 @@ impl Codec {
     pub(super) fn prompt_finished(
         &mut self,
         op: Op,
-        result: Result<Value, String>,
+        result: Result<&Value, &str>,
         decoded: &mut Decoded,
     ) {
         self.prompt_in_flight = false;
@@ -146,8 +146,8 @@ impl Codec {
         let round_text = std::mem::take(&mut self.text).final_message_text();
         match result {
             Ok(value) => {
-                let round_usage = acp_usage(&value);
-                match text(&value, "stopReason").filter(|stop| !stop.trim().is_empty()) {
+                let round_usage = acp_usage(value);
+                match text(value, "stopReason").filter(|stop| !stop.trim().is_empty()) {
                     Some(stop) => {
                         let interrupted = stop == "cancelled";
                         decoded.events.push(Native::Response {
@@ -174,7 +174,7 @@ impl Codec {
                 tracing::warn!(%error, "ACP session/prompt failed");
                 decoded.events.push(Native::Response {
                     op,
-                    result: Err(error),
+                    result: Err(error.to_owned()),
                 });
                 if self.turn_activity {
                     push_round_note(round_text, None, decoded);

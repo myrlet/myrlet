@@ -38,8 +38,15 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn shim_frame_limit_includes_lf_and_does_not_wait_for_eof() {
+    async fn shim_frame_limit_counts_lf_and_distinguishes_eof() {
         assert_eq!(read_line(&b"{}\n"[..], 3).await.unwrap(), b"{}\n");
+
+        let incomplete = read_line(&b"{}"[..], 3).await.unwrap_err();
+        assert_eq!(incomplete.kind(), io::ErrorKind::UnexpectedEof);
+
+        let over_limit = read_line(&b"{} \n"[..], 3).await.unwrap_err();
+        assert_eq!(over_limit.kind(), io::ErrorKind::InvalidData);
+
         let (mut writer, reader) = tokio::io::duplex(8);
         use tokio::io::AsyncWriteExt;
         writer.write_all(b"{} ").await.unwrap();
@@ -48,8 +55,22 @@ mod tests {
             .expect("must stop at the cap even with the writer open")
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert!(read_line(&br#"{"op":"cancel"}"#[..], REQUEST_LIMIT)
-            .await
-            .is_err());
+    }
+
+    #[tokio::test]
+    async fn response_frame_is_bounded_at_its_wire_limit() {
+        const BODY: &[u8] = br#"{"ok":true}"#;
+
+        let mut exact = vec![b' '; RESPONSE_LIMIT as usize - BODY.len() - 1];
+        exact.extend_from_slice(BODY);
+        exact.push(b'\n');
+        assert_eq!(exact.len() as u64, RESPONSE_LIMIT);
+        assert!(read_response(exact.as_slice()).await.unwrap().ok);
+
+        let mut oversized = vec![b' '; RESPONSE_LIMIT as usize - BODY.len()];
+        oversized.extend_from_slice(BODY);
+        oversized.push(b'\n');
+        let error = read_response(oversized.as_slice()).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

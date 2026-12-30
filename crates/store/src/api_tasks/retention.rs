@@ -43,6 +43,9 @@ impl HubStore {
         archive_retention_ms: Option<i64>,
         now_ms: i64,
     ) -> Result<RetentionSweep, StoreError> {
+        self.reconcile_unconfirmed_artifacts(artifacts_root.clone(), now_ms)
+            .await?;
+        let _prune = self.backup_gate.write().await;
         self.db
             .call(move |conn| {
                 let pairing_codes =
@@ -79,6 +82,7 @@ impl HubStore {
         archive_retention_ms: i64,
         now_ms: i64,
     ) -> Result<usize, StoreError> {
+        let _prune = self.backup_gate.write().await;
         self.db
             .call(move |conn| {
                 archive::prune_archives(conn, &archives_root, Some(archive_retention_ms), now_ms)

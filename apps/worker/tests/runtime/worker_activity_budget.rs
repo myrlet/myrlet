@@ -80,7 +80,8 @@ fn seed_finished_claude_task_with(
     ensure_private_dir(&dir).expect("task dir");
     let mut body = events.join("\n");
     body.push('\n');
-    std::fs::write(dir.join("events.jsonl"), body).expect("events");
+    protocol::write_private_file_atomic(&dir.join("events.jsonl"), body.as_bytes())
+        .expect("events");
     let mut record = LocalTaskRecord::new(
         TaskId::new(task_id).unwrap(),
         protocol::SlotId::new("slot-1"),
@@ -267,7 +268,9 @@ async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload(
                 received_at_ms: None,
             },
         }],
+        omitted_pending_correlations: 0,
         terminal: Vec::new(),
+        omitted_terminal_correlations: 0,
         facts: execution::RunFacts::default(),
         parser_state: None,
         rounds: Vec::new(),
@@ -328,7 +331,7 @@ async fn a_corrupt_checkpoint_is_not_silently_reset_to_zero() {
         )],
     );
     let path = home.worker_tasks_dir().join(id).join("activity.json");
-    std::fs::write(&path, b"{corrupt").expect("corrupt checkpoint");
+    protocol::write_private_file_atomic(&path, b"{corrupt").expect("corrupt checkpoint");
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
     let reports = collect_until_finish(&mut hub).await;
     support::stop_worker(worker, shutdown).await;

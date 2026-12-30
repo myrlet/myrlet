@@ -7,7 +7,7 @@
  * once at the app root.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export type Theme = "system" | "light" | "dark";
 
@@ -63,10 +63,31 @@ export function useAppearance(): {
   const [theme, setThemeState] = useState<Theme>(readStoredTheme);
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(readSystemTheme);
 
+  // Hold paint transitions at zero through one complete repaint. A rapid second
+  // change owns the release frame; geometry and opacity keep their own timing.
+  const release = useRef<number | null>(null);
+  const apply = useCallback((resolved: ResolvedTheme) => {
+    const root = document.documentElement;
+    if (root.dataset.theme === resolved) return;
+    if (release.current !== null) cancelAnimationFrame(release.current);
+    root.dataset.themeSwitching = "";
+    root.dataset.theme = resolved;
+    release.current = requestAnimationFrame(() => {
+      release.current = requestAnimationFrame(() => {
+        delete root.dataset.themeSwitching;
+        release.current = null;
+      });
+    });
+  }, []);
+  useLayoutEffect(() => () => {
+    if (release.current !== null) cancelAnimationFrame(release.current);
+    delete document.documentElement.dataset.themeSwitching;
+  }, []);
+
   // Resolve before paint, including a preference changed by another open tab.
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme === "system" ? systemTheme : theme;
-  }, [theme, systemTheme]);
+    apply(theme === "system" ? systemTheme : theme);
+  }, [apply, theme, systemTheme]);
 
   useEffect(() => {
     function sync(event: StorageEvent) {
@@ -96,7 +117,7 @@ export function useAppearance(): {
     // Apply the choice in the input event, even if the workspace is rendering
     // a large update or storage is unavailable.
     const resolved = next === "system" ? readSystemTheme() : next;
-    document.documentElement.dataset.theme = resolved;
+    apply(resolved);
     if (next === "system") setSystemTheme(resolved);
     setThemeState(next);
     try {
@@ -104,7 +125,7 @@ export function useAppearance(): {
     } catch {
       // Persisting the theme is best-effort.
     }
-  }, []);
+  }, [apply]);
 
   return { theme, setTheme };
 }

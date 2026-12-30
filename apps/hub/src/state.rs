@@ -17,7 +17,9 @@ use protocol::HubEventEnvelope;
 use crate::event_stream::EventBroadcaster;
 
 use crate::chat_rate::ChatRateLimiter;
-use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
+use crate::config::{
+    HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_STREAMS, MAX_CONCURRENT_TRANSFERS,
+};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
 use crate::webhooks::Webhooks;
@@ -31,9 +33,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use outbound::{
-    ConnectionPresence, LiveWorker, Outbound, CONNECTION_QUEUE, MAX_CONCURRENT_DOWNLOADS,
-};
+pub use outbound::{ConnectionPresence, LiveWorker, Outbound, CONNECTION_QUEUE};
 /// SSE invalidation hint emitted when a Worker's presence (online/offline) changes. A
 /// replacement connection keeps the Worker online, so it emits no hint.
 pub use store::workers::EVENT_WORKER_PRESENCE;
@@ -46,7 +46,7 @@ pub use store::workers::EVENT_WORKER_PRESENCE;
 /// installed itself. Frame handling holds the fence across exactly one current-connection
 /// re-check plus one Hub mutation, and never across reply I/O, so a superseded session
 /// cannot mutate Hub state and a new connection is never blocked by a slow socket.
-type Fence = Arc<AsyncMutex<()>>;
+type Fence = Weak<AsyncMutex<()>>;
 
 /// Cloneable Hub state shared by every HTTP and WSS handler.
 #[derive(Clone)]
@@ -57,8 +57,8 @@ pub struct HubState {
     /// Monotonic positioned events with the bounded replay ring and live fan-out.
     pub events: Arc<EventBroadcaster>,
     connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
-    /// One fence per Worker, created on first use and retained for the process lifetime so
-    /// a frame and a concurrent `register_connection` always contend on the same lock.
+    /// One weak fence per Worker, created on first use and pruned once no caller holds a
+    /// strong reference; active callers keep the lock alive through their guard.
     fences: Arc<Mutex<HashMap<WorkerId, Fence>>>,
     /// Per-Inbox-message serialization for the one durable answer and withdrawal race;
     /// weak entries are pruned so the map stays bounded by active mutations.
@@ -67,11 +67,10 @@ pub struct HubState {
     /// publication is unresolved, even when the caller abandoned its response.
     pub(crate) uploads: Arc<Mutex<HashSet<(TaskId, String)>>>,
     pub command_permits: Arc<Semaphore>,
-    pub(crate) read_permits: Arc<Semaphore>,
-    /// Bounds how many large download responses can be buffered at once.
-    pub download_permits: Arc<Semaphore>,
-    /// Bounds concurrent costed passphrase verifications during Web login.
-    pub web_login_permits: Arc<Semaphore>,
+    pub stream_permits: Arc<Semaphore>,
+    pub transfer_permits: Arc<Semaphore>,
+    #[cfg(test)]
+    pub(crate) response_test_gate: Arc<Semaphore>,
     /// `false` while serving, `true` once a shutdown drain has begun.
     shutdown: watch::Sender<bool>,
     pub config: HubConfig,
@@ -121,9 +120,10 @@ impl HubState {
             inbox_gates: Arc::default(),
             uploads: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
-            read_permits: Arc::new(Semaphore::new(8)),
-            download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
-            web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),
+            stream_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS)),
+            transfer_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSFERS)),
+            #[cfg(test)]
+            response_test_gate: Arc::new(Semaphore::new(1)),
             shutdown: watch::Sender::new(false),
             config,
             mcp_oauth,
@@ -138,6 +138,11 @@ impl HubState {
             live_presence: Arc::default(),
             metrics: Arc::default(),
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn use_local_mcp_event_callbacks_for_test(&mut self, attempt_timeout: std::time::Duration) {
+        self.mcp_events = Arc::new(crate::mcp::events::McpEvents::for_test(attempt_timeout));
     }
 }
 

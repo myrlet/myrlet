@@ -10,7 +10,7 @@ async fn dynamic_delivery_retries_transient_then_resigns_and_suppresses_after_re
     let test = test_state(timing).await;
     let secret = signing_secret(8);
     let response = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params("worker.offline", json!({}), mock.url(), &secret),
@@ -50,7 +50,7 @@ async fn dynamic_delivery_retries_transient_then_resigns_and_suppresses_after_re
     // A fresh subscription retries a transient failure and succeeds with the same body/id.
     let mock2 = MockCallback::start().await;
     let response = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params(
@@ -85,7 +85,7 @@ async fn dynamic_delivery_exhausts_transient_attempts_and_never_retries_410() {
     let mock = MockCallback::start().await;
     let test = test_state(fast_timing()).await;
     let response = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params("worker.offline", json!({}), mock.url(), &signing_secret(5)),
@@ -107,7 +107,7 @@ async fn dynamic_delivery_exhausts_transient_attempts_and_never_retries_410() {
 
     let mock = MockCallback::start().await;
     let response = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params("worker.offline", json!({}), mock.url(), &signing_secret(6)),
@@ -131,7 +131,7 @@ async fn dynamic_delivery_suppresses_revoked_principal_and_expired_subscription(
     let mock = MockCallback::start().await;
     let test = test_state(fast_timing()).await;
     let response = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params("worker.offline", json!({}), mock.url(), &signing_secret(11)),

@@ -13,12 +13,27 @@ use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::settings::load_settings;
 use crate::workers::{
-    approval_str, parse_permission_tier, random_hex, CREDENTIAL_BYTES, DEFAULT_TTL_SECS,
-    ENROLLMENT_CODE_BYTES, EVENT_WORKER_PAIRED, MAX_TTL_SECS,
+    approval_str, parse_approval, parse_permission_tier, random_hex, CREDENTIAL_BYTES,
+    DEFAULT_TTL_SECS, ENROLLMENT_CODE_BYTES, EVENT_WORKER_PAIRED, MAX_TTL_SECS,
 };
 
 /// Bound on how many random Worker IDs are tried before failing closed.
 const MAX_WORKER_ID_ATTEMPTS: u8 = 8;
+
+/// Primary-key lookup for a live pairing code; consumed rows are filtered in the same seek.
+const REDEEM_PAIRING_CODE_SQL: &str = "SELECT code_sha256, suggested_worker_id, expires_at_ms, \
+     auto_approve FROM enrollment_codes WHERE code_sha256 = ?1 AND consumed_at_ms IS NULL";
+
+/// Retention sweep for expired or consumed pairing codes; both sides of the disjunction seek
+/// their own index instead of scanning the table.
+const PRUNE_ENROLLMENT_CODES_SQL: &str = "DELETE FROM enrollment_codes \
+     WHERE (expires_at_ms < ?1) \
+        OR (consumed_at_ms IS NOT NULL AND consumed_at_ms < ?1)";
+
+/// Indexed verifier lookup for Worker bearer authentication. The unique index proves at most
+/// one row; the caller still confirms it in constant time and checks revocation.
+const AUTHENTICATE_WORKER_SQL: &str = "SELECT worker_id, token_sha256, revoked, permission_tier, \
+     approval FROM workers WHERE token_sha256 = ?1";
 
 /// Generate a Worker ID that no stored Worker already uses, including revoked Workers.
 ///
@@ -98,13 +113,20 @@ pub fn prune_enrollment_codes(
     retention_ms: i64,
 ) -> Result<usize, StoreError> {
     let cutoff = now_ms.saturating_sub(retention_ms);
-    let removed = conn.execute(
-        "DELETE FROM enrollment_codes \
-         WHERE (expires_at_ms < ?1) \
-            OR (consumed_at_ms IS NOT NULL AND consumed_at_ms < ?1)",
-        params![cutoff],
-    )?;
+    let removed = conn.execute(PRUNE_ENROLLMENT_CODES_SQL, params![cutoff])?;
     Ok(removed)
+}
+
+/// `EXPLAIN QUERY PLAN` for the pairing-code retention prune.
+///
+/// Test-only performance guard: the expiry and partial consumption indexes must serve both
+/// sides of the disjunction so the sweep never scans every pairing code.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_prune_enrollment_codes(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(
+        conn,
+        &format!("EXPLAIN QUERY PLAN {PRUNE_ENROLLMENT_CODES_SQL}"),
+    )
 }
 
 /// Redeem a pairing code in one step: bind a Worker and hand back its only plaintext credential.
@@ -127,32 +149,27 @@ pub fn redeem_pairing_code(
 ) -> Result<PairingOutcome, StoreError> {
     let code_sha256 = sha256_hex(request.enrollment_code.as_bytes());
     let tx = conn.transaction()?;
-    let matched = {
-        let mut stmt = tx.prepare(
-            "SELECT code_sha256, suggested_worker_id, expires_at_ms, auto_approve \
-             FROM enrollment_codes WHERE consumed_at_ms IS NULL",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })?;
-        let mut found = None;
-        for row in rows {
-            let (stored_hash, suggested, expires_at_ms, auto_approve) = row?;
-            let equal: bool = stored_hash.as_bytes().ct_eq(code_sha256.as_bytes()).into();
-            if equal {
-                found = Some((stored_hash, suggested, expires_at_ms, auto_approve));
-            }
-        }
-        found
-    };
+    let matched = tx
+        .query_row(
+            REDEEM_PAIRING_CODE_SQL,
+            params![code_sha256.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()?;
     let Some((matched_hash, suggested, expires_at_ms, auto_approve)) = matched else {
         return Err(StoreError::Unauthorized);
     };
+    let equal: bool = matched_hash.as_bytes().ct_eq(code_sha256.as_bytes()).into();
+    if !equal {
+        return Err(StoreError::Unauthorized);
+    }
     if expires_at_ms <= now_ms {
         return Err(StoreError::Unauthorized);
     }
@@ -230,17 +247,30 @@ pub fn redeem_pairing_code(
     })
 }
 
-/// One authenticated Worker principal: its identity and server-controlled tier.
+/// `EXPLAIN QUERY PLAN` for pairing-code redemption.
+///
+/// Test-only performance guard: the primary key must serve the hash lookup instead of
+/// scanning every unconsumed code.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_redeem_pairing_code(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(
+        conn,
+        &format!("EXPLAIN QUERY PLAN {REDEEM_PAIRING_CODE_SQL}"),
+    )
+}
+
+/// One authenticated Worker principal: its identity and server-controlled trust state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticatedWorker {
     pub worker_id: WorkerId,
     pub permission_tier: PermissionTier,
+    pub approval: WorkerApprovalStatus,
 }
 
-/// Constant-time bearer verification against every stored SHA-256 verifier.
+/// Indexed bearer verification of the stored SHA-256 verifier, confirmed in constant time.
 ///
-/// The tier is read from the same row as the verifier, so a client can never present a
-/// different tier than the Hub stores.
+/// The tier and approval are read from the same row as the verifier, so a client can never
+/// present trust state different from what the Hub stores.
 pub fn authenticate_worker(
     conn: &Connection,
     bearer_token: &str,
@@ -249,28 +279,45 @@ pub fn authenticate_worker(
         return Err(StoreError::Unauthorized);
     }
     let presented = sha256_hex(bearer_token.as_bytes());
-    let mut stmt =
-        conn.prepare("SELECT worker_id, token_sha256, revoked, permission_tier FROM workers")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, i64>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    })?;
-    let mut authenticated = None;
-    for row in rows {
-        let (worker_id, stored, revoked, tier) = row?;
-        let matches: bool = stored.as_bytes().ct_eq(presented.as_bytes()).into();
-        if matches && revoked == 0 {
-            authenticated = Some(AuthenticatedWorker {
-                worker_id: stored_id("workers.worker_id", worker_id)?,
-                permission_tier: parse_permission_tier(&tier)?,
-            });
-        }
+    let matched = conn
+        .query_row(
+            AUTHENTICATE_WORKER_SQL,
+            params![presented.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((worker_id, stored, revoked, tier, approval)) = matched else {
+        return Err(StoreError::Unauthorized);
+    };
+    let matches: bool = stored.as_bytes().ct_eq(presented.as_bytes()).into();
+    if !matches || revoked != 0 {
+        return Err(StoreError::Unauthorized);
     }
-    authenticated.ok_or(StoreError::Unauthorized)
+    Ok(AuthenticatedWorker {
+        worker_id: stored_id("workers.worker_id", worker_id)?,
+        permission_tier: parse_permission_tier(&tier)?,
+        approval: parse_approval(&approval)?,
+    })
+}
+
+/// `EXPLAIN QUERY PLAN` for Worker bearer authentication.
+///
+/// Test-only performance guard: the unique verifier index must serve every authenticated
+/// Worker request instead of scanning the workers table.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_authenticate_worker(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(
+        conn,
+        &format!("EXPLAIN QUERY PLAN {AUTHENTICATE_WORKER_SQL}"),
+    )
 }
 
 /// The Worker a presented token still authenticates, with its current tier.

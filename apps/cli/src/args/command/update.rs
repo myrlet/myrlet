@@ -28,6 +28,22 @@ pub struct WorkerConfigUpdate {
     pub set_executor_models: Vec<WorkerConfigExecutorModels>,
 }
 
+/// A file supplies the entire blueprint. Inline flags edit the current Role.
+pub enum RoleUpdate {
+    Replace(protocol::PutRoleRequest),
+    Patch {
+        description: Option<String>,
+        prompt_key: Option<String>,
+        space_id: Option<protocol::SpaceId>,
+        priority: Option<protocol::TaskPriority>,
+        tags: Vec<String>,
+        routing: TaskRoutingUpdate,
+        preferred_model: Option<String>,
+        timeout_seconds: Option<u64>,
+        completion_policy: Option<protocol::CompletionPolicy>,
+    },
+}
+
 /// `update <target>`.
 pub enum UpdateCommand {
     Message {
@@ -63,7 +79,7 @@ pub enum UpdateCommand {
     },
     Role {
         name: String,
-        request: Box<protocol::PutRoleRequest>,
+        update: Box<RoleUpdate>,
     },
     Worker {
         id: String,

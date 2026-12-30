@@ -14,6 +14,7 @@ name = "myrlet-shim"
 path = "src/bin/myrlet-shim.rs"
 
 [dependencies]
+bytes.workspace = true
 futures.workspace = true
 libc.workspace = true
 protocol.workspace = true
@@ -34,6 +35,7 @@ async-trait.workspace = true
 axum.workspace = true
 flate2.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 uuid.workspace = true
 
 [lints]

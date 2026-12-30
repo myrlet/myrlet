@@ -67,8 +67,6 @@ export function buildPageHtml(item, { bodyHtml, toc }, guides, config, markSprit
   const copyStrings = scriptJson({
     copied: chrome.copied,
     copyFailed: chrome.copyFailed,
-    copy: chrome.copy,
-    copyMarkdown: chrome.copyMarkdown,
   });
   const searchI18n = scriptJson({
     loading: chrome.searchLoading,
@@ -138,8 +136,7 @@ ${themeSegmentHtml(chrome)}
   <div class="docs-layout">
     <aside class="docs-sidebar" id="docs-sidebar" aria-label="${escapeHtml(chrome.navAria)}">
       <button type="button" class="docs-sidebar-toggle" id="docs-sidebar-toggle" aria-expanded="false" aria-controls="docs-sidebar-content">
-        <span class="docs-sidebar-toggle-label">${escapeHtml(chrome.guides)}</span>
-        <span class="docs-sidebar-toggle-chev" aria-hidden="true">▾</span>
+        ${escapeHtml(chrome.guides)}
       </button>
       <div class="docs-sidebar-content" id="docs-sidebar-content">
         ${sidebarHtml}
@@ -155,16 +152,16 @@ ${themeSegmentHtml(chrome)}
         <summary>${escapeHtml(chrome.onThisPage)}</summary>
         <nav aria-label="${escapeHtml(chrome.onThisPage)}">${tocHtml}</nav>
       </details>` : ''}
-      <div class="doc-meta-actions">
-        <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn" aria-live="polite">${escapeHtml(chrome.copyMarkdown)}</button>
-        <a class="btn btn-ghost btn-sm" title="${escapeHtml(item.source)}" href="${escapeHtml(`${config.githubRepo}/${item.source}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(chrome.source)} ↗</a>
-      </div>
       <aside class="docs-toc" aria-label="${escapeHtml(chrome.onThisPage)}">
         <div class="toc-heading">${escapeHtml(chrome.onThisPage)}</div>
         <nav class="toc-nav" aria-label="${escapeHtml(chrome.onThisPage)}">
           ${tocHtml}
         </nav>
       </aside>
+      <div class="doc-meta-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn" aria-live="polite">${escapeHtml(chrome.copyMarkdown)}</button>
+        <a class="btn btn-ghost btn-sm" title="${escapeHtml(item.source)}" href="${escapeHtml(`${config.githubRepo}/${item.source}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(chrome.source)} ↗</a>
+      </div>
     </div>
 
     <main class="docs-main" id="myrlet-guide" tabindex="-1">
@@ -181,28 +178,24 @@ ${themeSegmentHtml(chrome)}
     (() => {
       const rawMarkdown = ${rawJson};
       const strings = ${copyStrings};
-      const copyMdBtn = document.getElementById('copy-md-btn');
-      if (copyMdBtn) {
-        copyMdBtn.addEventListener('click', async () => {
-          try {
-            await navigator.clipboard.writeText(rawMarkdown);
-            copyMdBtn.textContent = strings.copied;
-            setTimeout(() => { copyMdBtn.textContent = strings.copyMarkdown; }, 1800);
-          } catch {
-            copyMdBtn.textContent = strings.copyFailed;
-          }
-        });
-      }
-      document.querySelectorAll('.code-copy-btn').forEach((btn) => {
+      document.querySelectorAll('#copy-md-btn, .code-copy-btn').forEach((btn) => {
+        const label = btn.textContent;
+        let reset;
         btn.addEventListener('click', async () => {
-          const code = btn.closest('.code-block')?.querySelector('code')?.textContent || '';
+          if (btn.hasAttribute('aria-busy')) return;
+          btn.setAttribute('aria-busy', 'true');
+          clearTimeout(reset);
+          btn.textContent = label;
           try {
-            await navigator.clipboard.writeText(code);
+            const text = btn.id === 'copy-md-btn' ? rawMarkdown
+              : btn.closest('.code-block').querySelector('code').textContent;
+            await navigator.clipboard.writeText(text);
             btn.textContent = strings.copied;
-            setTimeout(() => { btn.textContent = strings.copy; }, 1500);
           } catch {
             btn.textContent = strings.copyFailed;
           }
+          btn.removeAttribute('aria-busy');
+          reset = setTimeout(() => { btn.textContent = label; }, 1800);
         });
       });
     })();

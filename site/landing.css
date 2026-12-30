@@ -80,8 +80,6 @@ header > *, footer > * { pointer-events: auto; }
   align-items: center;
 }
 .sections, .resources { gap: clamp(16px, 2vw, 2.375rem); }
-.brand { gap: .2em; font-size: 1.5625rem; font-weight: 610; letter-spacing: -.04em; }
-.brand-mark { width: 1.4em; height: 1.4em; color: inherit; }
 header a, .mobile-nav-trigger { padding-block: 10px; }
 nav a[aria-current] { text-decoration: underline; text-underline-offset: 6px; }
 header a:hover, .replay:hover, .text-link:hover, .actions a:hover { opacity: .9; }
@@ -95,14 +93,14 @@ header a:hover, .replay:hover, .text-link:hover, .actions a:hover { opacity: .9;
 section[hidden] { display: none; }
 .landing section:focus { outline: none; }
 .landing section:focus-visible :is(h1, h2) { outline: 2px solid; outline-offset: 4px; }
-.landing .skip { color: var(--text-primary); outline-color: var(--accent); }
+.landing .skip { color: var(--text-primary); outline-color: var(--accent); outline-offset: -4px; }
 .page-name { font-size: .8125rem; font-variant-numeric: tabular-nums; margin-left: 1em; white-space: pre; }
 @media (max-width: 720px) {
   .page-name { display: none; }
   .landing .pager a { width: clamp(22px, calc((88vw - 158px) / 5), 36px); }
 }
 .pager a { display: grid; place-items: center; width: clamp(28px, 3vw, 2.75rem); height: 2.75rem; padding: 0; }
-.pager a::before { content: ''; width: 60%; height: .125rem; background: currentColor; opacity: .62; }
+.pager a::before { content: ''; width: 60%; height: .125rem; background: currentColor; opacity: .7; }
 .pager a:hover::before, .pager a[aria-current]::before { opacity: 1; }
 .pager a[aria-current]::before { height: .25rem; }
 /* Loading the optional replay action must not resize the footer controls. */
@@ -119,6 +117,7 @@ section[hidden] { display: none; }
 .replay svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 .theme-segment { border: 0; padding: 0; gap: 3px; }
 .theme-segment-btn { width: 2.125rem; height: 2.125rem; }
+.landing .theme-segment-btn:focus-visible { outline-offset: 1px; }
 .theme-segment-btn svg { width: 1.0625rem; height: 1.0625rem; }
 .landing:not(.interactive) :is(.picker, .controls, #copy-prompt-btn) { display: none; }
 
@@ -179,10 +178,17 @@ p {
   margin-top: clamp(18px, 3svh, 2.375rem);
   text-wrap: pretty;
 }
-#gather p { max-width: 36ch; margin-top: 4svh; }
+#gather p { max-width: 36ch; margin-top: 4svh; text-wrap: balance; }
 .caption { gap: .7em; font-size: clamp(14px, 1.06vw, 18px); margin-bottom: 2.6svh; }
 .caption::before { content: ''; width: 1.8em; height: 2px; background: var(--art); }
-.principle h2 { font-size: clamp(45px, min(6.8vw, 11svh), 130px); line-height: .94; }
+.principle h2 { font-size: clamp(45px, min(6.8vw, 11svh), 130px); }
+.principle code {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  padding: .08em .3em;
+  letter-spacing: normal;
+}
+#machines h2 + p { font-weight: 550; }
 .principle p + p { margin-top: .85em; }
 .principle .text-link { margin-top: 3svh; }
 .actions { flex-wrap: wrap; gap: 8px clamp(22px, 2.5vw, 2.625rem); margin-top: clamp(21px, 4svh, 3rem); }
@@ -245,7 +251,7 @@ option { background: var(--paper); color: var(--ink); }
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 435 clamp(15px, 1.17vw, 1.1875rem)/1.52 var(--font-sans);
+  font: clamp(14px, 1.05vw, 1.0625rem)/1.6 var(--font-mono);
   padding-block: .25rem clamp(17px, 2.6svh, 2rem);
   user-select: all;
 }
@@ -375,7 +381,7 @@ pre {
   .principle h2 { font-size: clamp(40px, min(13vw, 7.6svh), 82px); }
   .caption { margin-bottom: 1.8svh; }
   .principle .text-link { margin-top: 2svh; }
-  .actions { margin-top: 2.6svh; font-size: 14px; }
+  .actions { margin-top: 2.6svh; }
   .replay:not([hidden]) { width: 38px; height: 38px; margin-right: 4px; }
   .theme-segment-btn { width: 36px; height: 36px; }
   .theme-segment { gap: 0; }
@@ -385,9 +391,8 @@ pre {
   #agent-handoff p { text-align: center; text-wrap: balance; }
 }
 @media (max-width: 420px) {
-  .brand { font-size: 22px; }
   .actions { column-gap: 18px; }
-  #agent-handoff .actions { column-gap: 14px; font-size: 13px; justify-content: center; }
+  #agent-handoff .actions { font-size: 14px; justify-content: center; }
   .prompt-tools { flex-wrap: wrap; }
   #copy-prompt-btn { padding-inline: .7em; }
 }

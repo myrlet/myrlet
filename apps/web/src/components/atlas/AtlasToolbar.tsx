@@ -1,14 +1,17 @@
 import { memo, useEffect, useRef, useState, type Ref } from "react";
-import { Ellipsis, GitFork, Grid2X2, ListRestart, Map as MapIcon, Maximize2, Minimize2, Minus, Plus, Scan, type LucideIcon } from "lucide-react";
+import { Ellipsis, GitFork, Grid2X2, List, ListRestart, Map as MapIcon, Maximize2, Minimize2, Minus, Plus, Scan, type LucideIcon } from "lucide-react";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { MAX_SCALE, minimumZoom } from "./atlasViewport";
+import { MAX_SCALE, extendsBeyondView, minimumZoom } from "./atlasViewport";
 import { AtlasMinimap } from "./AtlasMinimap";
 import type { AtlasLayout } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasPosition } from "../workAtlasLayout";
 import type { AtlasCardMetrics } from "./atlasProjection";
 
 export interface AtlasToolbarProps {
+  readonly compact: boolean;
+  readonly showListLabel: boolean;
+  readonly onToggleList: () => void;
   readonly tiles?: AtlasCardMetrics;
   readonly onToggleTiles: () => void;
   readonly filteredOutIds: ReadonlySet<string> | null;
@@ -53,6 +56,7 @@ const Tool = memo(function Tool({ label, hint = label, glyph: Glyph, pressed, un
 });
 
 export function AtlasToolbar({
+  compact, showListLabel, onToggleList,
   nodes,
   filteredOutIds,
   tiles,
@@ -74,7 +78,11 @@ export function AtlasToolbar({
   onArrange,
 }: AtlasToolbarProps) {
   const [more, setMore] = useState(false);
-  const [mapOpen, setMapOpen] = useState(false);
+  const [mapChoice, setMapChoice] = useState<boolean>();
+  const overflows = !!bounds && extendsBeyondView(bounds, viewWorld);
+  const autoMap = viewWorld.width * scale >= 1024 && viewWorld.height * scale >= 560 &&
+    !!bounds && (bounds.width > viewWorld.width || bounds.height > viewWorld.height);
+  const mapOpen = !compact && overflows && (mapChoice ?? autoMap);
   const mapTrigger = useRef<HTMLButtonElement>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const moreTools = useRef<HTMLDivElement>(null);
@@ -121,7 +129,7 @@ export function AtlasToolbar({
   const zoomPercent = Math.round(scale * 100) || "<1";
   const fullscreenLabel = fullscreen ? "Exit fullscreen" : "Enter fullscreen";
   function closeMap() {
-    setMapOpen(false);
+    setMapChoice(false);
     mapTrigger.current?.focus({ preventScroll: true });
   }
   function closeMore() {
@@ -150,31 +158,40 @@ export function AtlasToolbar({
           event.preventDefault();
           buttons[(next + buttons.length) % buttons.length].focus({ preventScroll: true });
         }}>
-        <Tool label="Zoom out" glyph={Minus} onClick={zoomOut} unavailable={scale <= minimumZoom(scale)} />
-        <Tooltip label="Reset to 100% (0)">
-          <button type="button" title="Reset zoom to 100% (0)" className="atlas-pill-btn atlas-scale tabular" aria-keyshortcuts="0"
-            aria-label={`Zoom ${zoomPercent}%, reset to 100%`} onClick={resetZoom}>{zoomPercent}%</button>
-        </Tooltip>
-        <Tool label="Zoom in" glyph={Plus} onClick={zoomIn} unavailable={scale >= MAX_SCALE} />
-        <span className="atlas-floating-divider" aria-hidden />
-        <Tool label="Fit view" glyph={Scan} shortcut="f" onClick={onFit} />
-        <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
-          hint={mapOpen ? "Hide minimap" : "Show minimap"}
-          onClick={() => { if (!mapOpen) setMore(false); setMapOpen(open => !open); }} />
-        <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
-          hint={tiles ? "Return to dependency graph" : "Tile tasks"} onClick={onToggleTiles} />
-        <button ref={moreTrigger} type="button" className="atlas-pill-btn" title="More canvas tools" aria-label="More canvas tools"
-          aria-expanded={more} onClick={() => { if (!more) setMapOpen(false); setMore(!more); }}><Ellipsis size={16} /></button>
-        {more && <div ref={moreTools} className="dock-extra-tools" role="group" aria-label="More canvas tools">
-        <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
-          hint={!selectedTaskId ? "Toggle related nodes · Locate a task in List first (Shift+Enter)" : isolated ? "Toggle related nodes · Show all tasks" : "Toggle related nodes · Focus related tasks"}
-          onClick={onIsolateSelected} />
-        <Tool label="Arrange tasks" glyph={ListRestart}
-          hint={hasManualPositions ? "Arrange tasks and reset manual positions" : "Arrange tasks"} onClick={onArrange} />
-        <span className="atlas-floating-divider" aria-hidden />
-        <Tool label={fullscreenLabel} glyph={fullscreen ? Minimize2 : Maximize2} onClick={toggleFullscreen}
-          unavailable={!document.fullscreenEnabled} />
-        </div>}
+        {!compact && <>
+          <Tool label="Zoom out" glyph={Minus} onClick={zoomOut} unavailable={scale <= minimumZoom(scale)} />
+          <Tooltip label="Reset to 100% (0)">
+            <button type="button" title="Reset zoom to 100% (0)" className="atlas-pill-btn atlas-scale tabular" aria-keyshortcuts="0"
+              aria-label={`Zoom ${zoomPercent}%, reset to 100%`} onClick={resetZoom}>{zoomPercent}%</button>
+          </Tooltip>
+          <Tool label="Zoom in" glyph={Plus} onClick={zoomIn} unavailable={scale >= MAX_SCALE} />
+          <span className="atlas-floating-divider" aria-hidden />
+          <Tool label="Fit view" glyph={Scan} shortcut="f" onClick={onFit} />
+          <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!overflows}
+            hint={mapOpen ? "Hide minimap" : "Show minimap"}
+            onClick={() => { if (!mapOpen) setMore(false); setMapChoice(!mapOpen); }} />
+        </>}
+        <button type="button" className="atlas-pill-btn atlas-list-toggle"
+          aria-label={compact ? "Return to canvas" : "Compact list"} title={compact ? "Return to canvas" : "Compact list"}
+          onClick={() => { setMore(false); onToggleList(); }}>
+          {compact ? <><GitFork size={16} aria-hidden />Canvas</> : <><List size={16} aria-hidden />{showListLabel && "Compact"}</>}
+        </button>
+        {!compact && <>
+          <button ref={moreTrigger} type="button" className="atlas-pill-btn" title="More canvas tools" aria-label="More canvas tools"
+            aria-expanded={more} onClick={() => { if (!more && mapOpen) setMapChoice(false); setMore(!more); }}><Ellipsis size={16} /></button>
+          {more && <div ref={moreTools} className="dock-extra-tools" role="group" aria-label="More canvas tools">
+            <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
+              hint={tiles ? "Return to dependency graph" : "Tile tasks"} onClick={onToggleTiles} />
+            <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
+              hint={!selectedTaskId ? "Toggle related nodes · Locate a task in Search first (Shift+Enter)" : isolated ? "Toggle related nodes · Show all tasks" : "Toggle related nodes · Focus related tasks"}
+              onClick={onIsolateSelected} />
+            <Tool label="Arrange tasks" glyph={ListRestart}
+              hint={hasManualPositions ? "Arrange tasks and reset manual positions" : "Arrange tasks"} onClick={onArrange} />
+            <span className="atlas-floating-divider" aria-hidden />
+            <Tool label={fullscreenLabel} glyph={fullscreen ? Minimize2 : Maximize2} onClick={toggleFullscreen}
+              unavailable={!document.fullscreenEnabled} />
+          </div>}
+        </>}
       </div>
       {mapOpen && bounds !== null && (
         <AtlasMinimap filteredOutIds={filteredOutIds} selected={selectedTaskId} onLocate={onLocate} tiles={tiles} nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}

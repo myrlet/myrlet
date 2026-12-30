@@ -212,3 +212,45 @@ async fn reserved_and_malformed_prompt_keys_never_reach_the_hub() {
     }
     assert!(hub.all().is_empty(), "invalid Prompt IDs must not be sent");
 }
+
+#[tokio::test]
+async fn brief_composes_only_requested_reads() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (raw, _) = ok(&["brief", "--json"], &url).await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["hubPrompt"]["text"], DEFAULT_HUB_PROMPT);
+    assert_eq!(value["spaces"][0]["id"], "general");
+    assert_eq!(value["roles"][0]["name"], "reviewer");
+    assert_eq!(value["stats"]["workers"]["online"], 1);
+    assert_eq!(value.as_object().unwrap().len(), 4);
+    assert_eq!(hub.all().len(), 4);
+
+    let (human, _) = ok(&["brief", "--space", "ops"], &url).await;
+    assert!(human.contains("prompt:space:ops\nReview safely."));
+    assert!(human.contains("doc:space:ops:memory\n# Board memory"));
+    assert!(human.contains("doc:space:ops:board\n# Board memory"));
+    assert_eq!(hub.all().len(), 11);
+    assert!(hub.all().iter().all(|request| request.method == "GET"));
+}
+
+#[tokio::test]
+async fn brief_omits_unavailable_space_records_but_surfaces_server_errors() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let args = ["brief", "--space", "ops", "--json"];
+    hub.script_http_error("GET", "/v1/prompts/space:ops", 404, Value::Null);
+    hub.script_http_error("GET", "/v1/documents/space:ops:memory", 403, Value::Null);
+    hub.script_http_error("GET", "/v1/documents/space:ops:board", 404, Value::Null);
+    let (raw, _) = ok(&args, &url).await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert!(value.get("spacePrompt").is_none());
+    assert!(value.get("memory").is_none());
+    assert!(value.get("board").is_none());
+    assert_eq!(value["hubPrompt"]["text"], DEFAULT_HUB_PROMPT);
+
+    hub.script_http_error("GET", "/v1/documents/space:ops:board", 500, Value::Null);
+    let (code, stdout, _) = run(&args, Some(&url), Some("t")).await;
+    assert_ne!(code, ExitCode::SUCCESS);
+    assert!(stdout.is_empty());
+}

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState, type RefObject } from "react";
-import { BookText, CalendarClock, Check, ChevronDown, FolderKanban, KeyRound, Shield, SlidersHorizontal, Webhook } from "lucide-react";
+import { BookText, CalendarClock, Check, ChevronDown, FolderKanban, Layers, Monitor, KeyRound, Shield, SlidersHorizontal, Webhook } from "lucide-react";
 import { describeHubError } from "../../api/errors";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import type { WorkspaceHub } from "../../state/workspaceHub";
@@ -7,6 +7,9 @@ import { useWorkspaceStore, type SurfaceKind } from "../../state/useWorkspaceSto
 import { Button } from "../../shared/ui/Button";
 import { DropdownMenu, MenuCheckbox } from "../../shared/ui/DropdownMenu";
 import { SettingsDialog, SettingsWorkbenchNavContext, type SettingsNavItem } from "../../shared/ui/SettingsDialog";
+import { BrowserPreferences } from "./BrowserPreferences";
+import type { Theme } from "../../state/useAppearance";
+import { isSettingsSection } from "./useWorkspaceUrl";
 import { ShortcutsModal } from "../ShortcutsModal";
 
 const WebhooksPanel = lazy(() => import("../WebhooksPanel").then((m) => ({ default: m.WebhooksPanel })));
@@ -19,14 +22,12 @@ const SchedulesModal = lazy(() => import("../schedules/SchedulesModal").then((m)
 
 const loading = <div role="status" className="surface-loading">Loading…</div>;
 
-type SettingsSurfaceKind = "spaces" | "prompts" | "roles" | "schedules" | "capabilities" | "adminAccess" | "webhooks";
-const SETTINGS_SURFACES = new Set<string>(["spaces", "prompts", "roles", "schedules", "capabilities", "adminAccess", "webhooks"]);
-
 export function WorkspaceAdminModals({
   surface,
   hub,
   spaces,
   canWrite,
+  theme, onChangeTheme,
   settingsTriggerRef,
   onClose,
   onCopyText,
@@ -35,6 +36,8 @@ export function WorkspaceAdminModals({
   readonly hub: WorkspaceHub;
   readonly spaces: readonly TaskSpaceSummary[];
   readonly canWrite: boolean;
+  readonly theme: Theme;
+  readonly onChangeTheme: (theme: Theme) => void;
   readonly settingsTriggerRef: RefObject<HTMLButtonElement | null>;
   readonly onClose: () => void;
   readonly onCopyText: (label: string, text: string) => void;
@@ -45,12 +48,13 @@ export function WorkspaceAdminModals({
   const overlay = useWorkspaceStore(s => s.surface);
   const targetKey = overlay && "targetKey" in overlay ? overlay.targetKey : undefined;
   const returnRole = overlay?.kind === "prompts" ? overlay.returnRole : undefined;
-  const policyOpen = surface === "adminAccess" && targetKey === "workerApproval";
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const approval = hub.settings?.requireWorkerApproval;
+  const policyDisabled = !canWrite || savingPolicy || !!hub.settingsError;
 
   async function changePolicy(requireWorkerApproval: boolean) {
+    if (policyDisabled) return;
     setSavingPolicy(true);
     setPolicyError(null);
     try {
@@ -63,12 +67,14 @@ export function WorkspaceAdminModals({
   }
 
   const navValue = useMemo(() => {
-    if (!surface || !SETTINGS_SURFACES.has(surface)) return null;
+    if (!surface || !isSettingsSection(surface)) return null;
     const items: SettingsNavItem[] = [
+      { id: "preferences", label: "Preferences", group: "This Browser", icon: <Monitor size={14} aria-hidden /> },
       { id: "spaces", label: "Spaces", group: "Spaces & Work", icon: <FolderKanban size={14} aria-hidden /> },
       { id: "roles", label: "Roles", group: "Spaces & Work", icon: <Shield size={14} aria-hidden /> },
       { id: "prompts", label: "Prompts", group: "Spaces & Work", icon: <BookText size={14} aria-hidden /> },
       { id: "schedules", label: "Schedules", group: "Spaces & Work", icon: <CalendarClock size={14} aria-hidden /> },
+      { id: "workers", label: "Manage workers", group: "Spaces & Work", icon: <Layers size={14} aria-hidden /> },
       { id: "capabilities", label: "Capabilities", group: "Hub Configuration", icon: <SlidersHorizontal size={14} aria-hidden /> },
       ...(canInspectAdmin
         ? [
@@ -79,20 +85,26 @@ export function WorkspaceAdminModals({
         : []),
     ];
     return {
-      activeId: policyOpen ? "workerApproval" : surface,
+      activeId: surface,
       items,
       onSelect: (id: string) => {
-        if (id === "workerApproval") openOverlay("adminAccess", { targetKey: id });
+        if (id === "workers") openWorkersWorkbench();
         else if (id === "roles" && returnRole) openOverlay("roles", { targetKey: returnRole });
-        else openOverlay(id as SettingsSurfaceKind);
+        else if (isSettingsSection(id)) openOverlay(id);
       },
     };
-  }, [surface, policyOpen, returnRole, canInspectAdmin, openOverlay]);
+  }, [surface, openWorkersWorkbench, returnRole, canInspectAdmin, openOverlay]);
 
   return (
     <>
       <SettingsWorkbenchNavContext.Provider value={navValue}>
       <Suspense fallback={loading}>
+        {surface === "preferences" && (
+          <BrowserPreferences theme={theme} onChangeTheme={onChangeTheme} client={hub.clientRef.current}
+            onClose={onClose} returnFocus={settingsTriggerRef} onDisconnect={() => { onClose(); void hub.logout(); }}
+            disconnectPending={hub.logoutPending} />
+        )}
+
         {surface === "prompts" && (
           <PromptsModal
             promptKey={targetKey}
@@ -163,7 +175,7 @@ export function WorkspaceAdminModals({
           />
         )}
 
-        {policyOpen && (
+        {surface === "workerApproval" && (
           <SettingsDialog label="Worker Approval Policy" onClose={onClose} returnFocus={settingsTriggerRef}
             busy={savingPolicy} onRefresh={() => { setPolicyError(null); void hub.refresh(); }}
             error={policyError ?? hub.settingsError}
@@ -172,27 +184,27 @@ export function WorkspaceAdminModals({
               {!canInspectAdmin || typeof approval !== "boolean" ? (
                 <p role="status">Worker approval policy unavailable.</p>
               ) : (
-                <div>
+                <div className="flex items-center gap-2">
                   <DropdownMenu label="Change Worker approval" align="start" trigger={
-                    <Button disabled={!canWrite || savingPolicy || !!hub.settingsError}>
+                    <Button disabled={policyDisabled}>
                       {approval ? "Admin approval required" : "Automatic approval"}
                       <ChevronDown size={14} aria-hidden />
                     </Button>
                   }>
-                    <MenuCheckbox className="settings-menu-item" checked={approval}
+                    <MenuCheckbox className="settings-menu-item" checked={approval} disabled={policyDisabled}
                       onCheckedChange={checked => void changePolicy(checked)}>
                       <Check size={14} aria-hidden className={approval ? undefined : "invisible"} />
                       Require Worker approval
                     </MenuCheckbox>
                   </DropdownMenu>
+                  {savingPolicy && <span role="status">Saving policy…</span>}
                 </div>
               )}
-              {savingPolicy && <p role="status">Saving policy…</p>}
             </div>
           </SettingsDialog>
         )}
 
-        {surface === "adminAccess" && !policyOpen && hub.adminAuthorization === "confirmed" && (
+        {surface === "adminAccess" && hub.adminAuthorization === "confirmed" && (
           <AdminAccessPanel
             revision={hub.accessRevision}
             open

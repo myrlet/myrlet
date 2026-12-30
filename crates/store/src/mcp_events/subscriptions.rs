@@ -1,6 +1,9 @@
 //! Durable MCP Events subscription state and encrypted signing-key ownership.
 
-use protocol::{EventFilter, EventName, EventPrincipalKind, WebhookSigningKey};
+use protocol::{
+    EventFilter, EventName, EventPrincipalKind, WebhookSigningKey, MAX_EVENT_SUBSCRIPTIONS,
+    MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::StoreError;
@@ -169,6 +172,52 @@ pub(crate) fn load_subscriptions_for_event(
 /// the Hub re-runs the callback challenge.
 /// Row tuple `(revoked_at_ms, version_or_expiry, nonce, ciphertext)` for one stored key.
 type SecretRow = (Option<i64>, i64, Vec<u8>, Vec<u8>);
+/// Row tuple `(revoked_at_ms, expires_at_ms, secret_version, nonce, ciphertext)` read by upsert.
+type UpsertSubscriptionRow = (Option<i64>, i64, i64, Vec<u8>, Vec<u8>);
+
+/// Reject a new active identity when either fixed subscription cap is full.
+pub(crate) fn ensure_subscription_capacity(
+    conn: &Connection,
+    principal_kind: EventPrincipalKind,
+    principal_id: &str,
+    now_ms: i64,
+) -> Result<(), StoreError> {
+    let global: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM (\
+         SELECT 1 FROM mcp_event_subscriptions \
+         WHERE revoked_at_ms IS NULL AND expires_at_ms > ?1 \
+         LIMIT ?2\
+         ) AS active",
+        params![now_ms, MAX_EVENT_SUBSCRIPTIONS as i64],
+        |row| row.get(0),
+    )?;
+    if global >= MAX_EVENT_SUBSCRIPTIONS as i64 {
+        return Err(StoreError::EventSubscriptionLimitExceeded {
+            max: MAX_EVENT_SUBSCRIPTIONS,
+        });
+    }
+    let per_principal: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM (\
+         SELECT 1 FROM mcp_event_subscriptions \
+         WHERE principal_kind = ?1 AND principal_id = ?2 \
+         AND revoked_at_ms IS NULL AND expires_at_ms > ?3 \
+         LIMIT ?4\
+         ) AS active",
+        params![
+            principal_kind.as_str(),
+            principal_id,
+            now_ms,
+            MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL as i64
+        ],
+        |row| row.get(0),
+    )?;
+    if per_principal >= MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL as i64 {
+        return Err(StoreError::EventSubscriptionLimitExceeded {
+            max: MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL,
+        });
+    }
+    Ok(())
+}
 
 pub(crate) fn upsert_subscription(
     conn: &mut Connection,
@@ -177,16 +226,31 @@ pub(crate) fn upsert_subscription(
     now_ms: i64,
 ) -> Result<StoredSubscription, StoreError> {
     let tx = conn.transaction()?;
-    let existing: Option<SecretRow> = tx
+    let existing: Option<UpsertSubscriptionRow> = tx
         .query_row(
-            "SELECT revoked_at_ms, secret_version, secret_nonce, secret_ciphertext \
+            "SELECT revoked_at_ms, expires_at_ms, secret_version, secret_nonce, secret_ciphertext \
              FROM mcp_event_subscriptions WHERE id = ?1",
             params![input.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?;
+    let existing_active = matches!(
+        existing.as_ref(),
+        Some((None, expires_at_ms, _, _, _)) if *expires_at_ms > now_ms
+    );
+    if !existing_active {
+        ensure_subscription_capacity(&tx, input.principal_kind, &input.principal_id, now_ms)?;
+    }
     match existing {
-        Some((None, version, nonce, ciphertext)) => {
+        Some((None, _expires_at_ms, version, nonce, ciphertext)) => {
             let stored_key = keyring
                 .open(&nonce, &ciphertext, &input.id)
                 .ok()
@@ -216,7 +280,7 @@ pub(crate) fn upsert_subscription(
                 )?;
             }
         }
-        Some((Some(_), version, _nonce, _ciphertext)) => {
+        Some((Some(_), _expires_at_ms, version, _nonce, _ciphertext)) => {
             let (nonce, ciphertext) = keyring.seal(input.signing_key.bytes(), &input.id)?;
             tx.execute(
                 "UPDATE mcp_event_subscriptions SET secret_nonce = ?1, secret_ciphertext = ?2, \

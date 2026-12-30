@@ -28,18 +28,18 @@ export function checkRuntime({ check }, { width, theme }) {
   check(!hubRequests.length, 'network', `unexpected Hub request(s): ${hubRequests.join(', ')}`);
 }
 
-export function checkLayout({ check, required }, { width, shell, panel }) {
+export function checkLayout({ check, required }, { width, shell = '.workspace-root', panel, overflowTolerance = 1 }) {
   for (const selector of ['html', 'body', '#root', shell, ...[panel].flat()]) {
     for (const el of required(selector)) {
       const box = rect(el);
-      check(box.width && box.height && box.left >= -1 && box.right <= width + 1, selector,
-        `viewport bounds [${show(box)}] in width ${width}px (expected non-empty within -1..${width + 1})`);
+      check(box.width && box.height && box.left >= -overflowTolerance && box.right <= width + overflowTolerance, selector,
+        `viewport bounds [${show(box)}] in width ${width}px (expected non-empty within ${-overflowTolerance}..${width + overflowTolerance})`);
       // The zoomed world intentionally extends past its clipping stage.
       if (selector === '.atlas-stage') {
         const overflowX = getComputedStyle(el).overflowX;
         check(overflowX === 'clip', selector, `canvas lost clipping (overflow-x=${overflowX})`);
       } else {
-        check(el.scrollWidth <= el.clientWidth + 1, selector,
+        check(el.scrollWidth <= el.clientWidth + overflowTolerance, selector,
           `overflow ${el.scrollWidth} > ${el.clientWidth}px (+${el.scrollWidth - el.clientWidth}px)`);
       }
     }
@@ -61,8 +61,10 @@ export function checkHitTargets({ check, required }, { hit }) {
   }
 }
 
-export function checkContrast({ check, required }, { text, icons }) {
-  for (const [selector, ratio] of [[text, 4.5], [icons, 3]]) {
+export function checkContrast({ check, required }, { text, icons, borders, fills }) {
+  for (const [selector, ratio, property] of [
+    [text, 4.5, 'color'], [icons, 3, 'color'], [borders, 3, 'borderTopColor'], [fills, 3, 'backgroundColor'],
+  ]) {
     if (!selector) continue;
     for (const el of required(selector)) {
       const box = rect(el);
@@ -71,9 +73,9 @@ export function checkContrast({ check, required }, { text, icons }) {
         check(false, name, `hidden [${show(box)}]`);
         continue;
       }
-      const measured = measureContrast(el);
+      const measured = measureContrast(el, property);
       check(measured.ratio >= ratio, name,
-        `contrast ${measured.ratio.toFixed(2)} < ${ratio}:1 (color ${measured.color}, background ${measured.background}, box [${show(box)}])`);
+        `${property} contrast ${measured.ratio.toFixed(2)} < ${ratio}:1 (color ${measured.color}, background ${measured.background}, box [${show(box)}])`);
     }
   }
 }
@@ -84,7 +86,10 @@ export function checkCards({ check, required }, { width, cards }) {
   if (typeof cards === 'number') check(nodes.length === cards, 'cards', `${nodes.length} cards != expected ${cards}`);
   for (const node of nodes) {
     const box = rect(node);
-    for (const selector of compact ? ['.atlas-compact-title', '.compact-references'] : ['.triage-title', '.triage-footer']) {
+    const parts = compact ? ['.atlas-compact-title', '.task-card-status', '.atlas-compact-signal, .atlas-compact-decision']
+      : node.querySelector('.atlas-summary') ? ['.triage-title', '.status-icon'] : ['.triage-title', '.triage-footer'];
+    if (compact) check(getComputedStyle(node).boxShadow === 'none', '.atlas-compact-row', 'compact row has a card shadow');
+    for (const selector of parts) {
       const child = node.querySelector(selector);
       const b = child && rect(child);
       const inside = b && b.height && b.width && b.top >= box.top - 1 && b.bottom <= box.bottom + 1 &&

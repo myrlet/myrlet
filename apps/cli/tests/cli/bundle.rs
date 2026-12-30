@@ -292,3 +292,225 @@ async fn dry_run_is_offline_and_prints_the_expanded_topological_plan() {
     assert!(human.contains("deps: @build (finished)"), "{human}");
     assert!(hub.all().is_empty(), "dry-run sends zero Hub requests");
 }
+
+#[tokio::test]
+async fn dry_run_orders_parent_and_dependency_edges_together() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let file = temp_json(
+        "bundle-dry-run-parent-order",
+        r#"{
+          "tasks": [
+            {
+              "clientRef": "grandchild", "title": "Grandchild", "prompt": "p",
+              "parentTaskId": "@child"
+            },
+            {
+              "clientRef": "sibling", "title": "Sibling", "prompt": "p",
+              "parentTaskId": "@root", "dependsOn": ["@child"]
+            },
+            {
+              "clientRef": "child", "handle": "child", "title": "Child", "prompt": "p",
+              "parentTaskId": "@root"
+            },
+            {
+              "clientRef": "root", "handle": "root", "title": "Root", "prompt": "p"
+            }
+          ]
+        }"#,
+    );
+    let (output, _) = ok(
+        &[
+            "--json",
+            "import",
+            "--file",
+            file.path().to_str().unwrap(),
+            "--dry-run",
+        ],
+        &url,
+    )
+    .await;
+    let report: Value = serde_json::from_str(&output).unwrap();
+    let tasks = report["tasks"].as_array().unwrap();
+    let refs: Vec<&str> = tasks
+        .iter()
+        .map(|task| task["clientRef"].as_str().unwrap())
+        .collect();
+    assert_eq!(refs, vec!["root", "child", "grandchild", "sibling"]);
+    assert_eq!(tasks[1]["parentTaskId"], "@root");
+    assert_eq!(tasks[2]["parentTaskId"], "@child");
+    assert_eq!(tasks[3]["parentTaskId"], "@root");
+    assert_eq!(
+        tasks[3]["dependencies"],
+        json!([{"taskId": "@child", "condition": "finished"}])
+    );
+    assert!(hub.all().is_empty(), "dry-run sends zero Hub requests");
+}
+
+#[tokio::test]
+async fn dry_run_rejects_parent_and_dependency_cycles_offline() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let cases = [
+        (
+            "mutual-parents",
+            r#"{"tasks":[
+              {"clientRef":"a","title":"A","prompt":"p","parentTaskId":"b"},
+              {"clientRef":"b","title":"B","prompt":"p","parentTaskId":"a"}
+            ]}"#,
+            "cycle",
+        ),
+        (
+            "dependency-cycle",
+            r#"{"tasks":[
+              {"clientRef":"a","handle":"a","title":"A","prompt":"p","dependsOn":["@b"]},
+              {"clientRef":"b","handle":"b","title":"B","prompt":"p","dependsOnIdle":["@a"]}
+            ]}"#,
+            "cycle",
+        ),
+        (
+            "parent-dependency-cycle",
+            r#"{"tasks":[
+              {"clientRef":"parent","handle":"parent","title":"Parent","prompt":"p",
+               "dependsOn":["@child"]},
+              {"clientRef":"child","handle":"child","title":"Child","prompt":"p",
+               "parentTaskId":"@parent"}
+            ]}"#,
+            "cycle",
+        ),
+        (
+            "self-parent",
+            r#"{"tasks":[
+              {"clientRef":"a","handle":"a","title":"A","prompt":"p","parentTaskId":"@a"}
+            ]}"#,
+            "own parent",
+        ),
+        (
+            "self-dependency",
+            r#"{"tasks":[
+              {"clientRef":"a","title":"A","prompt":"p","dependsOn":["a"]}
+            ]}"#,
+            "cycle",
+        ),
+    ];
+    for (name, document, expected_error) in cases {
+        let file = temp_json(&format!("bundle-dry-run-cycle-{name}"), document);
+        let (code, stdout, error) = ok_err(
+            &[
+                "--json",
+                "import",
+                "--file",
+                file.path().to_str().unwrap(),
+                "--dry-run",
+            ],
+            &url,
+        )
+        .await;
+        assert_eq!(code, ExitCode::from(1u8), "{name}: {error}");
+        assert!(
+            error.contains(expected_error),
+            "{name}: expected {expected_error:?} in {error}"
+        );
+        assert!(
+            stdout.is_empty(),
+            "{name}: dry-run printed a report: {stdout}"
+        );
+    }
+    assert!(
+        hub.all().is_empty(),
+        "dry-run cycle validation must stay offline"
+    );
+}
+
+#[tokio::test]
+async fn import_and_dry_run_enforce_the_bundle_read_cap_before_utf8_decoding() {
+    const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
+
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let body = r#"{"tasks":[{"title":"Limit","prompt":"P"}]}"#;
+    let exact = temp_json(
+        "bundle-at-limit",
+        &format!("{body}{}", " ".repeat(MAX_BUNDLE_BYTES - body.len())),
+    );
+    let (output, _) = ok(
+        &[
+            "--json",
+            "import",
+            "--file",
+            exact.path().to_str().unwrap(),
+            "--dry-run",
+        ],
+        &url,
+    )
+    .await;
+    let output: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(output["valid"], true);
+    assert_eq!(output["taskCount"], 1);
+
+    let (imported, _) = ok(
+        &[
+            "--json",
+            "import",
+            "--file",
+            exact.path().to_str().unwrap(),
+            "--idempotency-key",
+            "bundle-at-limit",
+        ],
+        &url,
+    )
+    .await;
+    let imported: Value = serde_json::from_str(&imported).unwrap();
+    assert_eq!(imported["eligibleTaskIds"], json!(["R1DX502S605EFK24"]));
+    let accepted_requests = hub.all().len();
+    assert_eq!(accepted_requests, 1);
+    assert_eq!(hub.all()[0].body["tasks"][0]["title"], "Limit");
+
+    let oversized_valid = temp_json(
+        "bundle-over-limit-valid-json",
+        &format!("{body}{}", " ".repeat(MAX_BUNDLE_BYTES + 1 - body.len())),
+    );
+    let oversized_invalid = tempfile::Builder::new()
+        .prefix("myrlet-bundle-oversized-")
+        .suffix(".json")
+        .tempfile()
+        .unwrap();
+    std::fs::write(oversized_invalid.path(), vec![0xff; MAX_BUNDLE_BYTES + 1]).unwrap();
+    let yaml = "tasks:\n  - title: Limit\n    prompt: P\n";
+    let oversized_yaml = temp_yaml(
+        "bundle-over-limit-yaml",
+        &format!("{yaml}{}", " ".repeat(MAX_BUNDLE_BYTES + 1 - yaml.len())),
+    );
+
+    for (label, path) in [
+        ("valid JSON", oversized_valid.path()),
+        ("non-UTF-8 bytes", oversized_invalid.path()),
+        ("valid YAML", oversized_yaml.path()),
+    ] {
+        let path = path.to_str().unwrap();
+        for args in [
+            vec!["import", "--file", path],
+            vec!["--json", "import", "--file", path, "--dry-run"],
+        ] {
+            let (code, _, error) = ok_err(&args, &url).await;
+            assert_eq!(code, ExitCode::from(1u8), "{label}: {error}");
+            assert!(
+                error.contains("exceeds the 1048576-byte limit"),
+                "{label}: {error}"
+            );
+            assert!(
+                !error.to_ascii_lowercase().contains("utf-8"),
+                "{label}: the cap must be checked before UTF-8 conversion: {error}"
+            );
+            assert!(
+                !error.contains("failed to decode"),
+                "{label}: the cap must be checked before JSON parsing: {error}"
+            );
+            assert_eq!(
+                hub.all().len(),
+                accepted_requests,
+                "{label}: an oversized bundle reaches no Hub"
+            );
+        }
+    }
+}

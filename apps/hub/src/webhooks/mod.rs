@@ -73,6 +73,7 @@ pub(crate) struct WireBody<'a> {
     pub(crate) timestamp: &'a str,
     pub(crate) data: Value,
     pub(crate) cursor: Option<()>,
+    pub(crate) onboarding_hint: String,
 }
 
 /// Unified in-memory Standard Webhooks dispatcher owned by [`crate::HubState`].
@@ -232,25 +233,41 @@ impl Webhooks {
                 return;
             }
         }
-        let dynamic = match self.store.list_webhooks_with_secrets().await {
-            Ok(webhooks) => webhooks,
+        let candidates = match self.store.list_webhook_candidates().await {
+            Ok(candidates) => candidates,
             Err(error) => {
                 tracing::warn!(%error, "dynamic webhook lookup failed");
                 Vec::new()
             }
         };
-        for stored in dynamic {
-            if self.has_static_webhook(&stored.webhook.id) {
-                continue;
-            }
-            let Some(webhook) = dynamic_webhook(stored) else {
-                continue;
+        let matched_ids = candidates
+            .into_iter()
+            .filter(|candidate| {
+                !self.has_static_webhook(&candidate.id)
+                    && candidate.enabled
+                    && candidate.events.contains(&event_name)
+                    && occurrence.data.matches(&candidate.filter)
+            })
+            .map(|candidate| candidate.id)
+            .collect::<Vec<_>>();
+        if !matched_ids.is_empty() {
+            let dynamic = match self.store.list_webhooks_with_secrets(matched_ids).await {
+                Ok(webhooks) => webhooks,
+                Err(error) => {
+                    tracing::warn!(%error, "dynamic webhook secret lookup failed");
+                    Vec::new()
+                }
             };
-            if !matches_webhook(&webhook, event_name, &occurrence) {
-                continue;
-            }
-            if !self.spawn_delivery(&webhook, event_name, &occurrence, &body, deliveries) {
-                return;
+            for stored in dynamic {
+                let Some(webhook) = dynamic_webhook(stored) else {
+                    continue;
+                };
+                if !matches_webhook(&webhook, event_name, &occurrence) {
+                    continue;
+                }
+                if !self.spawn_delivery(&webhook, event_name, &occurrence, &body, deliveries) {
+                    return;
+                }
             }
         }
         let subscriptions = match self
@@ -307,25 +324,15 @@ impl Webhooks {
         true
     }
 
-    /// Synchronously send one `webhook.test` event to the named configured webhook, with
-    /// no queue and no retries. Returns `Ok(None)` when the id is not configured; an
-    /// unreadable dynamic secret returns an explicit error rather than masquerading as a
-    /// missing webhook.
-    ///
-    /// The configured secret signs the exact body when present, and a configured bearer
-    /// token adds `Authorization: Bearer <token>`. A disabled entry is still explicitly
-    /// testable.
-    pub(crate) async fn test(
-        &self,
-        webhook_id: &str,
-    ) -> Result<Option<WebhookTestResponse>, store::StoreError> {
-        let webhook = match self
+    /// Resolve one explicit connectivity-test target without performing outbound I/O.
+    async fn test_target(&self, webhook_id: &str) -> Result<Option<Webhook>, store::StoreError> {
+        match self
             .webhooks
             .iter()
             .find(|webhook| webhook.id == webhook_id)
             .cloned()
         {
-            Some(webhook) => webhook,
+            Some(webhook) => Ok(Some(webhook)),
             None => {
                 let Some(stored) = self
                     .store
@@ -334,13 +341,19 @@ impl Webhooks {
                 else {
                     return Ok(None);
                 };
-                dynamic_webhook(stored).ok_or_else(|| {
+                Ok(Some(dynamic_webhook(stored).ok_or_else(|| {
                     store::StoreError::internal(
                         "dynamic webhook secret material could not be opened",
                     )
-                })?
+                })?))
             }
-        };
+        }
+    }
+
+    /// Synchronously send one `webhook.test` event to an already-resolved target, with no
+    /// queue and no retries. The configured secret signs the exact body when present, and a
+    /// configured bearer token adds `Authorization: Bearer <token>`.
+    async fn send_test(&self, webhook: Webhook) -> Result<WebhookTestResponse, store::StoreError> {
         let event_id = format!("evt_{}", Uuid::new_v4().simple());
         let timestamp_ms = protocol::now_ms();
         let timestamp = protocol::format_rfc3339_utc(timestamp_ms);
@@ -350,6 +363,7 @@ impl Webhooks {
             timestamp: &timestamp,
             data: serde_json::json!({}),
             cursor: None,
+            onboarding_hint: protocol::webhook_onboarding_hint(None),
         })
         .map_err(|error| {
             store::StoreError::internal(format!(
@@ -378,7 +392,18 @@ impl Webhooks {
             timestamp_ms: protocol::now_ms(),
             error: response.error.clone(),
         });
-        Ok(Some(response))
+        Ok(response)
+    }
+
+    /// Resolve and test one webhook outside the background delivery queue.
+    pub(crate) async fn test(
+        &self,
+        webhook_id: &str,
+    ) -> Result<Option<WebhookTestResponse>, store::StoreError> {
+        let Some(webhook) = self.test_target(webhook_id).await? else {
+            return Ok(None);
+        };
+        self.send_test(webhook).await.map(Some)
     }
 }
 

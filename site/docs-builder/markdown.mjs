@@ -132,14 +132,16 @@ function renderBlocks(lines, state) {
       const rawText = headingMatch[2].trim();
       const id = claimHeadingId(usedIds, slugify(rawText));
       const rendered = inline(rawText);
-      if (level === 2 || level === 3) {
+      const inOutline = level === 2 || level === 3;
+      if (inOutline) {
         toc.push({
           level,
           id,
           text: rawText.replace(/`([^`]+)`/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'),
         });
       }
-      html.push(`<h${level} id="${id}">${rendered}</h${level}>`);
+      // Cross-guide links can also target h4s that aren't in the outline.
+      html.push(`<h${level} id="${id}"${level > 1 ? ' tabindex="-1"' : ''}>${rendered}</h${level}>`);
       i += 1;
       continue;
     }

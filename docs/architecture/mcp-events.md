@@ -80,7 +80,23 @@ notification rather than a custom protocol method:
 - **Tool fallback (`myrlet_watch_attention`)**: Clients that do not consume live notifications
   can call `myrlet_watch_attention`. Both local stdio and Remote MCP share the same paginated
   authoritative attention query and wake immediately on matching `EventBroadcaster` hints, so
-  bursts beyond a single page are never silently skipped.
+  bursts beyond a single page are never silently skipped. Remote MCP bounds each call by fixed
+  page, match, and serialized-byte budgets; a scan that stops early returns its proven matches
+  plus an opaque `continuation` cursor, and the next call with that cursor resumes in order
+  without advancing unvisited baselines. Local stdio uses the CLI polling walk and rejects
+  `continuation`. Resumed Inbox and Space Chat walks filter non-attention rows as each page
+  arrives and bound each scan batch by fixed page, inspected-record, retained-match, and
+  approximately retained-byte limits. A no-match batch yields to the outer poll loop with its
+  pagination cursor intact; a budgeted batch with confirmed matches holds the notification
+  cursor before unvisited work instead of skipping it.
+- **Bounded owner reconciliation scans**: `myrlet_owner_brief` reads Document pointers through
+  the metadata-only projection, filters pending Inbox decisions and Space Chat Owner mentions
+  as each page arrives, and bounds each scan by fixed page, inspected-record, retained-record,
+  approximate-byte, and elapsed-time limits; the Space Chat scan also bounds distinct Spaces.
+  When a bound stops a scan, the brief reports an independent `*Truncated` flag and opaque
+  `*NextCursor` continuation for that source. Resuming with the cursor continues older rows
+  without treating an omitted page as empty state. A repeated Hub page cursor ends truncation
+  with a null continuation instead of restarting the scan.
 
 ## Remote MCP Events subscriptions (`events/*`)
 
@@ -95,6 +111,13 @@ exposes webhook subscriptions through `events/list`, `events/subscribe`, and
 - **Deterministic identity & TTL**: Subscription identity is derived from principal, callback
   URL, event name, and canonical filter arguments (secret and expiry excluded). Default TTL is
   24 hours (clamped 60 s to 7 days), returned as `refreshBefore`. No automatic renewal.
+- **Active subscription bounds**: Active subscriptions are capped globally and per principal by
+  the fixed [storage bounds](storage.md#fixed-constants). A new or reactivated identity over
+  either cap fails before callback verification with JSON-RPC `ResourceExhausted` (`-32013`),
+  `data: { limit: "subscriptions", max }`; refreshing an already-active identity remains allowed.
+- **Callback verification capacity**: A subscription uses one shared
+  [command permit](storage.md#fixed-constants) through preflight, DNS/HTTPS callback
+  verification, authority revalidation and commit. HTTP admission overflow returns `503`.
 - **Single persistence table**: Only active/recent dynamic subscription metadata lives in
   SQLite (`mcp_event_subscriptions`) so Hub restarts do not force cloud bots to re-subscribe.
   Delivery attempts are **not** persisted to SQLite; there is no `mcp_event_deliveries` table,
@@ -134,10 +157,16 @@ dispatcher**:
     "failed_at": "2026-12-21T00:00:00Z",
     "failure_category": "terminated"
   },
-  "cursor": null
+  "cursor": null,
+  "onboardingHint": "Before acting, read prompt:hub, prompt:space:SPACE, doc:space:SPACE:memory, and doc:space:SPACE:board."
 }
 ```
 
+- **Onboarding hint**: Every outbound webhook body carries the additive top-level
+  `onboardingHint` string. It always points to `prompt:hub`; when the event data includes
+  `space_id`, it also names that Space's `prompt:space:<id>`, `doc:space:<id>:memory`, and
+  `doc:space:<id>:board`. Events without a Space and `webhook.test` use the `prompt:hub`-only
+  form. Existing top-level and `data` fields are unchanged.
 - **Trust profiles**:
   - *Dynamic MCP subscriptions (`remote_mcp`)*: Require absolute `https://` URLs with no
     embedded credentials or fragments, DNS resolution rejecting non-public addresses with IP

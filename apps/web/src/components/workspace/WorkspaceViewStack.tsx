@@ -1,4 +1,4 @@
-/** The Topology Canvas, By Worker Swimlanes, Standalone History Ledger, List, and report layers. */
+/** The Topology Canvas, grouped List, History ledger, finder, and report layers. */
 
 // Compact topology and the Workers inspector also use lane controls.
 import "../workers/lanes.css";
@@ -10,7 +10,7 @@ import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation"
 import { canvasSelection, useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { SnapshotTaskSummary, TaskStatus } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
-import { statusSetIncludes } from "../../model/taskFilters";
+import { isTaskArchived, statusSetIncludes } from "../../model/taskFilters";
 import type { TopologyPartition } from "../../model/topologyPartition";
 import { TaskGraphView } from "../TaskGraphView";
 import type { CameraBookmark } from "../atlas/useAtlasViewport";
@@ -18,11 +18,11 @@ import type { TaskGraphControls } from "../TaskGraphView";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
 import type { FinderPosition } from "./TaskListPanel";
 
-const ByWorkerCanvas = lazy(() => import("../workers/ByWorkerCanvas").then(module => ({ default: module.ByWorkerCanvas })));
+const GroupedTaskList = lazy(() => import("./GroupedTaskList"));
 const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ default: module.TaskListPanel })));
 
 export const WorkspaceViewStack = memo(function WorkspaceViewStack({
-  model, history, historyOpen, onHistoryOpenChange: setHistoryOpen,
+  model, history, historyOnly, historyOpen, onHistoryOpenChange: setHistoryOpen,
   previewTask,
   reading, openTask, clearSelection,
   workspaceRef,
@@ -31,6 +31,7 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   relationTasks,
 }: {
   readonly history: TopologyPartition;
+  readonly historyOnly: boolean;
   readonly historyOpen: boolean;
   readonly onHistoryOpenChange: (open: boolean) => void;
   readonly previewTask?: string | null;
@@ -50,7 +51,7 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   const camera = useRef<CameraBookmark | null>(null);
   const finderPosition = useRef<FinderPosition | null>(null);
   useEffect(() => {
-    if (boardMode && reading?.origin !== "List") finderPosition.current = null;
+    if (boardMode && reading?.origin !== "Finder") finderPosition.current = null;
   }, [boardMode, reading?.origin]);
   const locateTask = useWorkspaceStore((s) => s.locateTask);
   const onCloseListPanel = useWorkspaceStore((s) => s.closeSurface);
@@ -78,10 +79,11 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
     () => topology.canvasTasks.filter((task) => !statuses.size || statusSetIncludes(statuses, task)),
     [topology, statuses],
   );
-  const canvasTaskIds = useMemo(() => new Set(matchingCards.map((task) => task.id)), [matchingCards]);
+  const canvasTaskIds = useMemo(() => {
+    const visible = projection === "list" ? scopedTasks.filter(task => !isTaskArchived(task)) : matchingCards;
+    return new Set(visible.map(task => task.id));
+  }, [matchingCards, projection, scopedTasks]);
   const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
-
-  const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
 
   useEffect(() => {
     // Inbox is a temporary reader. Leave History mounted at its current row.
@@ -98,18 +100,21 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   const focusTaskOnCanvas = (id: string) => {
     setHistoryOpen(false);
     locateTask(id);
-    setFlyToTaskId(id);
+    // A changed location already schedules a Topology flight above. Enqueuing
+    // it twice can overwrite the completion reset and swallow the next locate.
+    if (projection === "list") finishFlight(id);
+    else if (id === located) setFlyToTaskId(id);
   };
-  // Focus only after the atlas has revealed a potentially collapsed group.
-  const finishFlight = () => {
-    if (!flyToTaskId) return;
+  // List rows reveal selection directly; the atlas first expands collapsed groups.
+  const finishFlight = (target = flyToTaskId) => {
+    if (!target) return;
     setFlyToTaskId(null);
     requestAnimationFrame(() => {
       const { surface, locatedTaskId } = useWorkspaceStore.getState();
-      if ((surface && surface.kind !== "chat") || locatedTaskId !== flyToTaskId) return;
-      const id = CSS.escape(flyToTaskId);
-      const card = workspaceRef.current?.querySelector<HTMLElement>(
-        `.atlas-node[data-task-id="${id}"] .triage-open, .atlas-compact-row[data-task-id="${id}"] .atlas-compact-select`,
+      if ((surface && surface.kind !== "chat") || locatedTaskId !== target) return;
+      const node = workspaceRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(target)}"]`);
+      const card = node?.matches(".grouped-task-row") ? node : node?.querySelector<HTMLElement>(
+        ".triage-open, .atlas-compact-select, .slot-open, .staging-row-btn",
       );
       card?.focus({ preventScroll: true });
       if (card?.classList.contains("atlas-compact-select")) card.scrollIntoView?.({ block: "nearest" });
@@ -120,7 +125,7 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
     <div className="view-body" data-view="board" ref={workspaceRef}>
       <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
         <div className="topology-column" data-history-only={historyOnly || undefined}>
-          <div className="topology-canvas-pane" inert={historyOpen || undefined}
+          <div className="topology-canvas-pane"
             id="workspace-projection" role="tabpanel" aria-labelledby={`projection-${projection}`}>
             {projection === "topology" ? (
               <TaskGraphView
@@ -152,19 +157,20 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
                 onOpenHistory={historyOpen ? undefined : () => setHistoryOpen(true)}
               />
             ) : (
-              <Suspense fallback={<div className="surface-loading" role="status">Loading worker lanes…</div>}>
-                <ByWorkerCanvas
+              <Suspense fallback={<div className="surface-loading" role="status">Loading tasks…</div>}>
+                <GroupedTaskList
                   tasks={scopedTasks}
                   workers={workers}
                   relationTasks={relationTasks}
                   selectedTaskId={previewTask ?? located}
-                  onSelectTask={(id, order) => openTask(id, "By Worker", order)}
+                  onSelectTask={(id, order) => openTask(id, "List", order)}
                 />
               </Suspense>
             )}
           </div>
           <StandaloneHistoryLedger
             key={currentSpace}
+            historyOnly={historyOnly}
             readingId={reading?.origin === "History" ? reading.id : undefined}
             archiveOnly={model.archiveOnly}
             workers={workers}
@@ -187,6 +193,7 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
             rows={rows}
             getSearchRows={model.getSearchRows}
             canvasTaskIds={canvasTaskIds}
+            locateLabel={projection === "list" ? "Locate in List" : "Locate on canvas"}
             archiveToggle={{
               count: model.listArchivedCount,
               included: model.includeListArchived,
@@ -202,7 +209,7 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
             onClearWorkerFilter={focusWorkerName !== null ? () => setFocusWorkerId(null) : undefined}
             onSelectTask={focusTaskOnCanvas}
             onOpenDetail={(id, order) => {
-              openTask(id, "List", order);
+              openTask(id, "Finder", order);
             }}
             onToggleExpand={toggleExpand}
             onToggleExpandAll={toggleExpandAll}

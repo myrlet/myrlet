@@ -14,7 +14,7 @@ use protocol::PutDocumentRequest;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::query;
-use crate::http::{caller_proof, ids, read_bounded_json, run_bounded, task_write_credential};
+use crate::http::{caller_proof, ids, run_command, run_command_response, task_write_credential};
 use crate::state::{now_ms, HubState};
 
 async fn document_reader(
@@ -29,10 +29,19 @@ pub async fn get_document(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = document_reader(&state, &headers).await?;
     let id = ids::document_id(id)?;
-    Ok(Json(state.store.get_document(id, caller).await?).into_response())
+    let metadata_only = query::document_metadata_only(query)?;
+    run_command_response(&state, async {
+        if metadata_only {
+            Ok(Json(state.store.get_document_metadata(id, caller).await?).into_response())
+        } else {
+            Ok(Json(state.store.get_document(id, caller).await?).into_response())
+        }
+    })
+    .await
 }
 
 pub async fn put_document(
@@ -42,15 +51,19 @@ pub async fn put_document(
     body: Body,
 ) -> Result<Response, ApiError> {
     let caller = task_write_credential(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let id = ids::document_id(id)?;
-        let request: PutDocumentRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let document = state
-            .store
-            .put_document(id, request, caller, now_ms())
-            .await?;
-        Ok(Json(document).into_response())
-    })
+    let id = ids::document_id(id)?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: PutDocumentRequest| async move {
+            let document = state
+                .store
+                .put_document(id, request, caller, now_ms())
+                .await?;
+            Ok(Json(document).into_response())
+        },
+    )
     .await
 }
 
@@ -63,9 +76,12 @@ pub async fn list_document_revisions(
     let caller = document_reader(&state, &headers).await?;
     let revision = query::document_revision(query)?;
     let id = ids::document_id(id)?;
-    let revisions = state
-        .store
-        .list_document_revisions(id, caller, revision)
-        .await?;
-    Ok(Json(revisions).into_response())
+    run_command_response(&state, async {
+        let revisions = state
+            .store
+            .list_document_revisions(id, caller, revision)
+            .await?;
+        Ok(Json(revisions).into_response())
+    })
+    .await
 }

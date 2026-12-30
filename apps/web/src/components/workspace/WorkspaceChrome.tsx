@@ -1,20 +1,21 @@
 /** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
+import { Dialog } from "../../shared/ui/Dialog";
 import { IconButton } from "../../shared/ui/Button";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, Cpu, Inbox, MessageSquare, Search, X } from "lucide-react";
-import { useRef } from "react";
+import { BookOpen, ChartColumn, Cpu, Inbox, MessageSquare, Search, Settings, X } from "lucide-react";
+import { lazy, Suspense, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
-import type { WorkerRecord, SecurityTrustSettings, SnapshotTaskSummary, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
+import type { WorkerRecord, SnapshotTaskSummary, TaskStatus } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { WorkspaceProjection } from "../../model/workspaceMode";
-import type { Theme } from "../../state/useAppearance";
+import { isSettingsSection } from "./useWorkspaceUrl";
 import type { ConnectionStatus } from "../../state/useHub";
-import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
+import { FilterPopover, LeftIsland } from "../CanvasIslands";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { slotMix } from "../../model/dispatch";
 import { formatCount } from "../../format";
@@ -23,7 +24,6 @@ import { SpacePicker } from "../SpacePicker";
 import { RunningNowPill } from "./RunningNowPill";
 import { TelemetryRibbon } from "./TelemetryRibbon";
 import { ProjectionSwitch } from "./ProjectionSwitch";
-import { WorkspaceNotices } from "./WorkspaceNotices";
 import {
   FINDER_SHORTCUT,
   PROJECTIONS,
@@ -32,23 +32,13 @@ import {
   spaceScopeLabel,
 } from "./chromeFacts";
 
+const MetricsWorkbench = lazy(() => import("../metrics/MetricsWorkbench"));
+
 export interface WorkspaceChromeProps {
   readonly client?: HubClient | null;
-  readonly canInspectWebhooks?: boolean;
-  readonly canManageSecurity?: boolean;
   readonly readOnly?: boolean;
   readonly connection: ConnectionStatus;
-  readonly onReconnect?: () => void;
   readonly workers: readonly WorkerRecord[];
-  readonly theme: Theme;
-  readonly onChangeTheme: (theme: Theme) => void;
-  readonly onDisconnect: () => void;
-  /** A logout request is outstanding; the sign-out action stays disabled. */
-  readonly disconnectPending?: boolean;
-  readonly settings: SecurityTrustSettings | null;
-  readonly settingsBusy: boolean;
-  readonly settingsError: string | null;
-  readonly onChangeSecurityTrust: (request: UpdateSecurityTrustRequest) => Promise<void>;
   readonly settingsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly inboxTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly chatTriggerRef?: RefObject<HTMLButtonElement | null>;
@@ -74,27 +64,15 @@ export interface WorkspaceChromeProps {
   readonly tasksTruncated?: boolean;
   readonly totalTaskCount: number;
   readonly onSelectSpace: (space: string) => void;
-  readonly spacesError: string | null;
   readonly historyOpen?: boolean;
   readonly onSelectProjection: (projection: WorkspaceProjection) => void;
 }
 
 export function WorkspaceChrome({
   client,
-  canInspectWebhooks,
-  canManageSecurity = true,
   readOnly = false,
   connection,
-  onReconnect,
   workers,
-  theme,
-  onChangeTheme,
-  onDisconnect,
-  disconnectPending,
-  settings,
-  settingsBusy,
-  settingsError,
-  onChangeSecurityTrust,
   settingsTriggerRef,
   listTriggerRef,
   inboxTriggerRef,
@@ -120,19 +98,26 @@ export function WorkspaceChrome({
   matchingCount,
   tasksTruncated,
   onSelectSpace,
-  spacesError,
   onSelectProjection, historyOpen = false,
 }: WorkspaceChromeProps) {
   const panel = useWorkspaceStore(s => s.surface?.kind);
+  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
+  const metricsTrigger = useRef<HTMLButtonElement>(null);
+  const metricsButton = (
+    <IconButton ref={metricsTrigger} label="Metrics" title={currentSpace ? "Metrics" : "Choose a Space for Metrics"}
+      className="xl:w-auto xl:gap-1 xl:px-2" aria-haspopup={currentSpace ? "dialog" : "menu"}
+      aria-expanded={currentSpace ? panel === "metrics" : undefined}
+      onClick={currentSpace ? () => openOverlay("metrics") : undefined}>
+      <ChartColumn size={16} strokeWidth={1.8} aria-hidden /><span className="hidden xl:inline text-xs font-medium">Metrics</span>
+    </IconButton>
+  );
   const listOpen = panel === "list";
   const documentsOpen = panel === "documents";
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const projection = useWorkspaceStore((s) => s.layoutMode);
-  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const isolated = useWorkspaceStore((s) => s.isolated);
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
-  const workerSlotsActive = projection === "workers";
   const { tasks } = useDispatchFacts();
   const mix = slotMix(workers, tasks);
   const fleet = fleetSummary(workers, mix, connection);
@@ -186,7 +171,7 @@ export function WorkspaceChrome({
             </span>
           )}
         </div>
-        {!workerSlotsActive && !documentsOpen && (
+        {projection === "topology" && !documentsOpen && (
           <div className="workspace-quick" role="group" aria-label="Canvas filters">
             <FilterPopover
               perspective={perspective}
@@ -218,7 +203,7 @@ export function WorkspaceChrome({
             )}
             {isolated && (
               <span className="island-token" data-tone="isolate">
-                <span className="island-token-label">Lineage isolated</span>
+                <span className="island-token-label">Lineage</span>
                 <button
                   type="button"
                   className="island-token-clear"
@@ -235,7 +220,6 @@ export function WorkspaceChrome({
         <ProjectionSwitch
           projection={projection}
           suppressed={documentsOpen || historyOpen}
-          workerTooltip={fleet.workerTooltip}
           projectionRefs={projectionRefs}
           onSelectProjection={onSelectProjection}
           onKeyDown={onProjectionKeyDown}
@@ -304,38 +288,28 @@ export function WorkspaceChrome({
               {!!pendingCount && <><span className="dock-inbox-label">Inbox</span><strong className="dock-badge">{formatCount(pendingCount)}</strong></>}
             </IconButton>
           )}
-          <RightIsland
-            client={client}
-            onOpenWebhooks={canInspectWebhooks ? () => openOverlay("webhooks") : undefined}
-            canManageSecurity={canManageSecurity}
-            theme={theme}
-            onChangeTheme={onChangeTheme}
-            onDisconnect={onDisconnect}
-            disconnectPending={disconnectPending}
-            onOpenShortcuts={() => openOverlay("shortcuts")}
-            onOpenWorkers={onToggleWorkers}
-            onOpenSpaces={() => openOverlay("spaces")}
-            onOpenPrompts={() => openOverlay("prompts")}
-            onOpenRoles={() => openOverlay("roles")}
-            onOpenSchedules={() => openOverlay("schedules")}
-            onOpenDocuments={() => openOverlay("documents")}
-            onOpenChat={() => openOverlay("chat")}
-            onOpenCapabilities={() => openOverlay("capabilities")}
-            onOpenAdminAccess={canInspectWebhooks ? () => openOverlay("adminAccess") : undefined}
-            settings={settings}
-            settingsBusy={settingsBusy}
-            settingsError={settingsError}
-            onChangeSecurityTrust={onChangeSecurityTrust}
-            settingsTriggerRef={settingsTriggerRef}
-          />
+          {currentSpace ? metricsButton : (
+            <SpacePicker spaces={spaces} currentSpace={currentSpace} totalTaskCount={totalTaskCount}
+              metricsTrigger={metricsButton} onSelectSpace={space => {
+                onSelectSpace(space);
+                openOverlay("metrics");
+              }} />
+          )}
+          {panel === "metrics" && currentSpace && (
+            <Dialog workbench label="Metrics" className="bench metrics-bench" onClose={closeSurface}
+              resolveFinalFocus={() => metricsTrigger.current}>
+              <Suspense fallback={<div role="status" className="surface-loading">Loading metrics…</div>}>
+                <MetricsWorkbench key={currentSpace} spaceId={currentSpace} client={client}
+                  workers={workers} tasks={tasks} truncated={tasksTruncated} stale={nonHealthy} />
+              </Suspense>
+            </Dialog>
+          )}
+          <IconButton ref={settingsTriggerRef} className="workspace-settings-trigger" label="Settings" title="Settings"
+            aria-haspopup="dialog" aria-expanded={isSettingsSection(panel ?? null)} onClick={() => openOverlay("preferences")}>
+            <Settings size={15} strokeWidth={1.75} aria-hidden />
+          </IconButton>
         </div>
       </div>
-      <WorkspaceNotices
-        nonHealthy={nonHealthy}
-        connection={connection}
-        spacesError={spacesError}
-        onReconnect={onReconnect}
-      />
     </header>
   );
 }

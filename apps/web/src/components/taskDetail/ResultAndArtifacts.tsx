@@ -1,15 +1,16 @@
 import { IconButton } from "../../shared/ui/Button";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Copy, Download, Eye, File, FileCode2, FileImage, FileText, X } from "lucide-react";
+import { Copy, Download, Eye, File, FileCode2, FileImage, FileText } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import { HubApiError } from "../../api/http";
 import type { ArtifactMetadata, TaskRecord } from "../../api/types";
 import { formatRelativeTime } from "../../format";
 
 import { DetailSection } from "./DetailSection";
-import { projectArtifact } from "./artifacts";
-import type { ArtifactKind, TaskArtifact } from "./artifacts";
+import { artifactPreview, formatBytes, matchesMetadata, projectArtifact, unavailableMessage } from "./artifacts";
+import { ArtifactPreviewModal } from "./ArtifactPreviewModal";
+import type { ArtifactKind, ArtifactPreview, TaskArtifact } from "./artifacts";
 
 import { ResultSections } from "./ResultSections";
 import { OutputLink } from "./OutputLink";
@@ -36,33 +37,11 @@ const ARTIFACT_ICONS: Readonly<Record<ArtifactKind, typeof File>> = {
   file: File,
 };
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  const kib = bytes / 1024;
-  if (kib < 1024) return `${kib.toFixed(1)} KiB`;
-  const mib = kib / 1024;
-  return `${mib.toFixed(1)} MiB`;
-}
-
-function unavailableMessage(name: string): string {
-  return `${name} is unavailable. The Hub keeps its metadata but cannot serve the file.`;
-}
-
 type FileError = { artifact: TaskArtifact; message: string };
 
 function sameFile(a: ArtifactMetadata, b: ArtifactMetadata) {
-  return a.id === b.id && a.sha256 === b.sha256;
-}
-
-async function matchesMetadata(blob: Blob, artifact: ArtifactMetadata, signal: AbortSignal) {
-  if (blob.size !== artifact.sizeBytes) return false;
-  if (!artifact.sha256 || !globalThis.crypto?.subtle || typeof blob.arrayBuffer !== "function") return true;
-  const bytes = await blob.arrayBuffer();
-  if (signal.aborted) return false;
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-  return hex === artifact.sha256.toLowerCase();
+  return a.id === b.id && a.sha256 === b.sha256 && a.sizeBytes === b.sizeBytes &&
+    a.name === b.name && a.mediaType === b.mediaType;
 }
 
 /**
@@ -122,7 +101,7 @@ function useArtifactDownload(task: TaskRecord, clientRef: RefObject<HubClient | 
       .getTaskArtifact(taskId, artifact.id, controller.signal)
       .then(async (blob) => {
         if (!current()) return;
-        const matches = await matchesMetadata(blob, artifact, controller.signal);
+        const matches = await matchesMetadata(blob, artifact, controller.signal, "download");
         if (!current()) return;
         if (!matches) {
           mark(artifact, true);
@@ -178,99 +157,19 @@ export function ResultAndArtifacts({
   const report = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
   const { download, downloadingId, error, dismissError, isUnavailable } = useArtifactDownload(task, clientRef);
+  const session = clientRef?.current;
   const [preview, setPreview] = useState<{
-    readonly trigger: HTMLButtonElement;
-    readonly url: string;
-    readonly artifact: TaskArtifact;
+    taskId: string;
+    session: typeof session;
+    artifact: TaskArtifact;
+    format: ArtifactPreview;
+    trigger: HTMLButtonElement;
   } | null>(null);
-  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
-  const [previewError, setPreviewError] = useState<FileError | null>(null);
-  const previewRequest = useRef<{ controller: AbortController; artifact: TaskArtifact } | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
-  const releasePreview = () => {
-    previewRequest.current?.controller.abort();
-    previewRequest.current = null;
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = null;
-    }
-  };
-  const clearPreview = () => {
-    releasePreview();
-    setPreviewLoadingId(null);
-    setPreview(null);
-    setPreviewError(null);
-  };
-  const previewClient = clientRef?.current;
+  const current = preview && preview.taskId === task.id && preview.session === session &&
+    task.deliverable.artifacts.some(file => sameFile(file, preview.artifact));
   useLayoutEffect(() => {
-    clearPreview();
-    return releasePreview;
-  }, [task.id, previewClient]);
-  useLayoutEffect(() => {
-    // A deliverable refresh can remove a file without unmounting this Task.
-    // A visible image and an in-flight replacement can belong to different files.
-    const retained = (artifact: TaskArtifact) => task.deliverable.artifacts.some(
-      file => sameFile(file, artifact),
-    );
-    const request = previewRequest.current;
-    if (request && !retained(request.artifact)) {
-      request.controller.abort();
-      previewRequest.current = null;
-      setPreviewLoadingId(null);
-    }
-    if (preview && previewUrlRef.current === preview.url && !retained(preview.artifact)) {
-      URL.revokeObjectURL(preview.url);
-      previewUrlRef.current = null;
-      setPreview(null);
-    }
-  }, [task.deliverable.artifacts, preview]);
-  const openImagePreview = (artifact: TaskArtifact, trigger: HTMLButtonElement) => {
-    const fail = (message: string) => setPreviewError({ artifact, message });
-    if (previewRequest.current?.artifact.id === artifact.id) return;
-    const client = clientRef?.current ?? null;
-    if (!client) {
-      fail("Preview needs an active Hub session.");
-      return;
-    }
-    if (preview?.artifact.id === artifact.id) {
-      clearPreview();
-      return;
-    }
-    previewRequest.current?.controller.abort();
-    const controller = new AbortController();
-    previewRequest.current = { controller, artifact };
-    const current = () => previewRequest.current?.controller === controller && !controller.signal.aborted && clientRef?.current === client;
-    setPreviewError(null);
-    setPreviewLoadingId(artifact.id);
-    void client
-      .getTaskArtifact(task.id, artifact.id, controller.signal)
-      .then(async (blob) => {
-        if (!current()) return;
-        const matches = await matchesMetadata(blob, artifact, controller.signal);
-        if (!current()) return;
-        if (!matches) {
-          fail(unavailableMessage(artifact.name));
-          return;
-        }
-        const url = URL.createObjectURL(blob);
-        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = url;
-        setPreview({ trigger, url, artifact });
-      })
-      .catch((cause: unknown) => {
-        if (!current()) return;
-        if (cause instanceof HubApiError && cause.status === 404) {
-          fail(unavailableMessage(artifact.name));
-          return;
-        }
-        fail(cause instanceof Error ? cause.message : "Could not load image preview.");
-      })
-      .finally(() => {
-        if (!current()) return;
-        previewRequest.current = null;
-        setPreviewLoadingId(null);
-      });
-  };
+    if (preview && !current) setPreview(null);
+  }, [preview, current]);
 
   const markdown = result && hasResult(task) ? result.markdown : null;
   if (!markdown && !links.length && !totalArtifacts) {
@@ -282,29 +181,6 @@ export function ResultAndArtifacts({
   }
   return (
     <div className="bench-outputs">
-      {markdown && result && (
-        <DetailSection
-          className="bench-result"
-          title="Result"
-          label="Task Result"
-          actions={
-            <>
-              <time title={new Date(result.recordedAtMs).toLocaleString()}>
-                {formatRelativeTime(result.recordedAtMs)}
-              </time>
-              <button className="bench-copy" disabled={!onCopyText} onClick={() => onCopyText?.("Task Result", markdown)}>
-                <Copy size={13} />
-                Copy
-              </button>
-              {sections.length > 1 && <ResultSections headings={sections} />}
-            </>
-          }
-        >
-          <div ref={report} tabIndex={-1} className="task-result-body">
-            <MarkdownText onCopyText={onCopyText} markdown={markdown} onSections={setSections} />
-          </div>
-        </DetailSection>
-      )}
       {!!links.length && (
         <DetailSection title="Links">
           <ul className="output-links" aria-label="Deliverable links">
@@ -329,12 +205,11 @@ export function ResultAndArtifacts({
             {[...imageArtifacts, ...documentArtifacts].map((file) => {
               const artifact = projectArtifact(file);
               const Icon = file.mediaType === "application/pdf" ? FileText : ARTIFACT_ICONS[artifact.kind];
-              // The Hub Result is renderable Markdown. Artifact bytes stay download-only.
+              const format = artifactPreview(artifact);
               const matchesReport = !!markdown && artifact.kind === "markdown" && !!file.sha256 && file.sha256 === result?.sha256;
               const unavailable = isUnavailable(file);
               const downloading = downloadingId === file.id;
-              const showing = preview?.artifact.id === file.id;
-              const failure = [error, previewError].find(issue => issue && sameFile(issue.artifact, file));
+              const failure = error && sameFile(error.artifact, file) ? error : null;
               const suffix = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? "";
               const source = file.sourceRoundNumber == null ? undefined : `Registered in Round ${file.sourceRoundNumber}`;
               const hint = unavailable ? `${file.name} is unavailable on the Hub · select to try again`
@@ -357,22 +232,16 @@ export function ResultAndArtifacts({
                     <small>{downloading ? "Downloading…" : formatBytes(file.sizeBytes)}</small>
                     {unavailable ? <small>Unavailable</small> : <Download size={12} />}
                   </button>
-                  {artifact.kind === "image" && (!unavailable || showing) && (
-                    <button
-                      type="button"
-                      className="task-section-link"
-                      aria-disabled={previewLoadingId === file.id || undefined}
-                      aria-busy={previewLoadingId === file.id || undefined}
-                      aria-pressed={showing}
-                      aria-label={`Preview ${file.name}`}
-                      onClick={event => openImagePreview(artifact, event.currentTarget)}
-                    >
-                      <Eye size={13} aria-hidden />
-                      <span>{previewLoadingId === file.id ? "Loading…" : showing ? "Hide" : "Preview"}</span>
+                  {format && (!unavailable || preview?.artifact.id === file.id) && (
+                    <button type="button" className="task-section-link" aria-haspopup="dialog"
+                      aria-label={`Preview ${file.name}`} onClick={event => setPreview({
+                        taskId: task.id, session, artifact, format, trigger: event.currentTarget,
+                      })}>
+                      <span className="control-content"><Eye size={14} aria-hidden />Preview</span>
                     </button>
                   )}
                   {matchesReport && (
-                    <button type="button" className="task-section-link" aria-label={`View result for ${file.name}`}
+                    <button type="button" className="task-section-link artifact-result-link" aria-label={`View result for ${file.name}`}
                       onClick={() => {
                         report.current?.focus({ preventScroll: true });
                         report.current?.scrollIntoView({ block: "start" });
@@ -383,32 +252,40 @@ export function ResultAndArtifacts({
                   {failure && (
                     <div className="alert alert-error" role="alert">
                       {failure.message}
-                      <button className="bench-copy" onClick={() => failure === error ? dismissError() : setPreviewError(null)}>Dismiss</button>
+                      <button className="bench-copy" onClick={dismissError}>Dismiss</button>
                     </div>
-                  )}
-                  {showing && (
-                    <figure className="artifact-preview">
-                      <figcaption>
-                        <span className="truncate font-medium" title={file.name}>{file.name}</span>
-                        <button type="button" className="bench-copy" disabled={downloadingId !== null} onClick={() => download(artifact)}>
-                          <Download size={12} aria-hidden /> Download
-                        </button>
-                        <button type="button" className="bench-copy" aria-label="Close image preview" onClick={() => {
-                          clearPreview();
-                          preview.trigger.focus();
-                        }}>
-                          <X size={12} aria-hidden /> Close
-                        </button>
-                      </figcaption>
-                      <img src={preview.url} alt={file.name} onLoad={event => {
-                        if (document.activeElement === preview.trigger) event.currentTarget.closest("li")?.scrollIntoView?.({ block: "nearest" });
-                      }} />
-                    </figure>
                   )}
                 </li>
               );
             })}
           </ul>
+        </DetailSection>
+      )}
+      {preview && current && (
+        <ArtifactPreviewModal {...preview} clientRef={clientRef} onClose={() => setPreview(null)}
+          onDownload={() => download(preview.artifact)} downloadingId={downloadingId}
+          downloadError={error && sameFile(error.artifact, preview.artifact) ? error.message : null} />
+      )}
+      {markdown && result && (
+        <DetailSection
+          className="bench-result"
+          title="Task Result"
+          actions={
+            <>
+              <time className="tabular" title={new Date(result.recordedAtMs).toLocaleString()}>
+                {formatRelativeTime(result.recordedAtMs)}
+              </time>
+              <button className="bench-copy" disabled={!onCopyText} onClick={() => onCopyText?.("Task Result", markdown)}>
+                <Copy size={13} />
+                Copy
+              </button>
+              {sections.length > 1 && <ResultSections headings={sections} />}
+            </>
+          }
+        >
+          <div ref={report} tabIndex={-1} className="task-result-body">
+            <MarkdownText onCopyText={onCopyText} markdown={markdown} onSections={setSections} />
+          </div>
         </DetailSection>
       )}
     </div>

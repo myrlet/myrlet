@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 use crate::common::{self, *};
 
 #[tokio::test]
@@ -257,6 +255,342 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
     let released = hub.get_admin(&format!("/v1/tasks/{second_id}")).await;
     assert_eq!(released.1["task"]["status"], "queued");
     assert_eq!(released.1["task"]["blockedBy"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn multi_dependency_release_tracks_each_declared_condition() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, connection) = hub.enrolled().await;
+
+    let idle_prereq = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("idle-prereq"),
+            Some(
+                &json!({
+                    "title": "Idle prereq",
+                    "prompt": "p",
+                    "execution": { "completionPolicy": "manual" },
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(idle_prereq.0, 201, "{}", idle_prereq.1);
+    let idle_prereq_id = idle_prereq.1["task"]["id"].as_str().unwrap().to_string();
+
+    let finished_prereq = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("finished-prereq"),
+            Some(&json!({ "title": "Finished prereq", "prompt": "p" }).to_string()),
+        )
+        .await;
+    assert_eq!(finished_prereq.0, 201, "{}", finished_prereq.1);
+    let finished_prereq_id = finished_prereq.1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let ready_dependent = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("ready-dependent"),
+            Some(
+                &json!({
+                    "title": "Ready dependent",
+                    "prompt": "p",
+                    "dependencies": [{ "taskId": finished_prereq_id }],
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(ready_dependent.0, 201, "{}", ready_dependent.1);
+    assert_eq!(ready_dependent.1["task"]["status"], "held");
+    assert_eq!(ready_dependent.1["eligible"], false);
+    let ready_dependent_id = ready_dependent.1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mixed_dependent = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("mixed-dependent"),
+            Some(
+                &json!({
+                    "title": "Mixed dependent",
+                    "prompt": "p",
+                    "dependencies": [
+                        { "taskId": finished_prereq_id, "condition": "finished" },
+                        { "taskId": idle_prereq_id, "condition": "idle" },
+                    ],
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(mixed_dependent.0, 201, "{}", mixed_dependent.1);
+    assert_eq!(mixed_dependent.1["task"]["status"], "held");
+    assert_eq!(mixed_dependent.1["eligible"], false);
+    let mixed_dependent_id = mixed_dependent.1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let initial = hub
+        .get_admin(&format!("/v1/tasks/{mixed_dependent_id}"))
+        .await;
+    assert_eq!(initial.0, 200, "{}", initial.1);
+    assert_eq!(initial.1["task"]["status"], "held");
+    let mut blockers: Vec<(&str, &str, &str)> = initial.1["task"]["blockedBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| {
+            (
+                block["taskId"].as_str().unwrap(),
+                block["status"].as_str().unwrap(),
+                block["condition"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    blockers.sort();
+    let mut expected_blockers = vec![
+        (idle_prereq_id.as_str(), "queued", "idle"),
+        (finished_prereq_id.as_str(), "queued", "finished"),
+    ];
+    expected_blockers.sort();
+    assert_eq!(blockers, expected_blockers);
+    let eligibility = hub
+        .get_admin(&format!("/v1/tasks/{mixed_dependent_id}/eligibility"))
+        .await;
+    assert_eq!(eligibility.0, 200, "{}", eligibility.1);
+    assert_eq!(eligibility.1["claimable"], false);
+    assert_eq!(eligibility.1["blockedBy"].as_array().unwrap().len(), 2);
+
+    // Finish the `finished` prerequisite: only the dependent whose conditions all hold moves.
+    let claimed = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&finished_prereq_id),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    for (seq, event) in [
+        (1u64, json!({ "kind": "begin", "roundNumber": 1 })),
+        (
+            2u64,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "closed" }),
+        ),
+        (3u64, json!({ "kind": "finish" })),
+    ] {
+        let reported = hub
+            .post_worker(
+                &format!("/v1/worker/tasks/{finished_prereq_id}/lifecycle"),
+                &credential,
+                &connection,
+                &json!({ "seq": seq, "observedAtMs": seq as i64, "event": event }).to_string(),
+            )
+            .await;
+        assert_eq!(reported.0, 200, "{}", reported.1);
+    }
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{finished_prereq_id}"))
+            .await
+            .1["task"]["status"],
+        "finished"
+    );
+    let released = hub
+        .get_admin(&format!("/v1/tasks/{ready_dependent_id}"))
+        .await;
+    assert_eq!(released.1["task"]["status"], "queued");
+    assert_eq!(released.1["task"]["blockedBy"], json!([]));
+
+    let waiting = hub
+        .get_admin(&format!("/v1/tasks/{mixed_dependent_id}"))
+        .await;
+    assert_eq!(waiting.1["task"]["status"], "held");
+    assert_eq!(
+        waiting.1["task"]["blockedBy"],
+        json!([{ "taskId": idle_prereq_id, "status": "queued", "condition": "idle" }])
+    );
+
+    // A durable idle Round on the idle prerequisite releases the remaining dependent.
+    let claimed = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&idle_prereq_id),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    for (seq, event) in [
+        (1u64, json!({ "kind": "begin", "roundNumber": 1 })),
+        (
+            2u64,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" }),
+        ),
+    ] {
+        let reported = hub
+            .post_worker(
+                &format!("/v1/worker/tasks/{idle_prereq_id}/lifecycle"),
+                &credential,
+                &connection,
+                &json!({ "seq": seq, "observedAtMs": seq as i64, "event": event }).to_string(),
+            )
+            .await;
+        assert_eq!(reported.0, 200, "{}", reported.1);
+    }
+    let promoted = hub
+        .get_admin(&format!("/v1/tasks/{mixed_dependent_id}"))
+        .await;
+    assert_eq!(promoted.1["task"]["status"], "queued");
+    assert_eq!(promoted.1["task"]["blockedBy"], json!([]));
+}
+
+#[tokio::test]
+async fn dependency_edits_reject_cycles_self_references_and_non_siblings() {
+    let hub = start().await;
+    let root = queued_task(&hub, "root-1", "Root 1").await;
+    let other_root = queued_task(&hub, "root-2", "Root 2").await;
+    let a = child_task(&hub, "a", &root).await;
+    let b = child_task(&hub, "b", &root).await;
+    let c = child_task(&hub, "c", &root).await;
+    let other_child = child_task(&hub, "other-child", &other_root).await;
+
+    // Build the chain b -> a and c -> b.
+    for (key, task_id, dependency) in [
+        ("dep-b", b.as_str(), a.as_str()),
+        ("dep-c", c.as_str(), b.as_str()),
+    ] {
+        let update = hub
+            .request(
+                "PATCH",
+                &format!("/v1/tasks/{task_id}"),
+                Some(ADMIN),
+                Some(key),
+                Some(&json!({ "dependencies": [{ "taskId": dependency }] }).to_string()),
+            )
+            .await;
+        assert_eq!(update.0, 200, "{}", update.1);
+        assert_eq!(update.1["status"], "held");
+    }
+
+    // a depending on c would close a three-node cycle and must not mutate a.
+    let cycle = hub
+        .request(
+            "PATCH",
+            &format!("/v1/tasks/{a}"),
+            Some(ADMIN),
+            Some("dep-a-cycle"),
+            Some(&json!({ "dependencies": [{ "taskId": c }] }).to_string()),
+        )
+        .await;
+    assert_eq!(cycle.0, 400, "{}", cycle.1);
+    assert_eq!(cycle.1["error"], "InvalidInput");
+    assert_eq!(cycle.1["message"], "dependencies must not form a cycle");
+    let unchanged = hub.get_admin(&format!("/v1/tasks/{a}")).await;
+    assert_eq!(unchanged.1["task"]["status"], "queued");
+    assert_eq!(unchanged.1["task"]["task"]["dependencies"], json!([]));
+
+    // Self-reference and cross-parent dependencies are refused on edit and submission.
+    let self_reference = hub
+        .request(
+            "PATCH",
+            &format!("/v1/tasks/{a}"),
+            Some(ADMIN),
+            Some("dep-a-self"),
+            Some(&json!({ "dependencies": [{ "taskId": a }] }).to_string()),
+        )
+        .await;
+    assert_eq!(self_reference.0, 400, "{}", self_reference.1);
+    assert_eq!(
+        self_reference.1["message"],
+        "a task cannot depend on itself"
+    );
+    let non_sibling = hub
+        .request(
+            "PATCH",
+            &format!("/v1/tasks/{a}"),
+            Some(ADMIN),
+            Some("dep-a-other-child"),
+            Some(&json!({ "dependencies": [{ "taskId": other_child }] }).to_string()),
+        )
+        .await;
+    assert_eq!(non_sibling.0, 400, "{}", non_sibling.1);
+    assert_eq!(non_sibling.1["message"], "dependencies must be siblings");
+    let parent_on_child = hub
+        .request(
+            "PATCH",
+            &format!("/v1/tasks/{root}"),
+            Some(ADMIN),
+            Some("dep-root-child"),
+            Some(&json!({ "dependencies": [{ "taskId": a }] }).to_string()),
+        )
+        .await;
+    assert_eq!(parent_on_child.0, 400, "{}", parent_on_child.1);
+    assert_eq!(
+        parent_on_child.1["message"],
+        "dependencies must be siblings"
+    );
+    let new_cross_parent = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("cross-parent"),
+            Some(
+                &json!({
+                    "title": "Cross parent",
+                    "prompt": "p",
+                    "parentTaskId": other_root,
+                    "dependencies": [{ "taskId": a }],
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(new_cross_parent.0, 400, "{}", new_cross_parent.1);
+    assert_eq!(
+        new_cross_parent.1["message"],
+        "dependencies must be siblings"
+    );
+
+    // A Bundle cycle resolved through @handles is rejected before any Task is written.
+    let bundle = hub
+        .post_admin(
+            "/v1/task-bundles/import",
+            Some("bundle-cycle"),
+            Some(
+                &json!({
+                    "tasks": [
+                        { "clientRef": "x", "handle": "x", "title": "X", "prompt": "p",
+                          "dependencies": [{ "taskId": "@z" }] },
+                        { "clientRef": "y", "handle": "y", "title": "Y", "prompt": "p",
+                          "dependencies": [{ "taskId": "@x" }] },
+                        { "clientRef": "z", "handle": "z", "title": "Z", "prompt": "p",
+                          "dependencies": [{ "taskId": "@y" }] }
+                    ]
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(bundle.0, 400, "{}", bundle.1);
+    assert_eq!(bundle.1["error"], "InvalidInput");
+    assert!(
+        bundle.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("dependency cycle"),
+        "{}",
+        bundle.1
+    );
+    let listed = hub.get_admin("/v1/tasks?limit=200").await;
+    assert_eq!(listed.1["totalTasks"], 6);
 }
 
 #[tokio::test]
@@ -698,4 +1032,12 @@ async fn next_wakeup_task(socket: &mut Socket) -> String {
             return frame["payload"]["taskId"].as_str().unwrap().to_string();
         }
     }
+}
+
+/// Submit one Task under an explicit parent and return its id.
+async fn child_task(hub: &Hub, key: &str, parent: &str) -> String {
+    let body = json!({ "title": key, "prompt": "p", "parentTaskId": parent }).to_string();
+    let created = hub.post_admin("/v1/tasks", Some(key), Some(&body)).await;
+    assert_eq!(created.0, 201, "{key}: {}", created.1);
+    created.1["task"]["id"].as_str().unwrap().to_string()
 }

@@ -36,7 +36,7 @@ async fn unified_dispatcher_delivers_dynamic_standard_webhook_and_records_receip
     let test = test_state(fast_timing()).await;
     let secret = signing_secret(3);
     let response = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params("worker.offline", json!({}), mock.url(), &secret),
@@ -95,7 +95,7 @@ async fn static_and_dynamic_targets_share_one_dispatcher_and_event_id() {
     let static_webhook = validate(vec![static_entry]).unwrap();
     let test = test_state_with(static_webhook, fast_timing(), Duration::from_millis(150)).await;
     let response = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params(
@@ -144,7 +144,7 @@ async fn task_failed_delivery_carries_no_diagnostics() {
     let (_worker_id, _credential, task_id) =
         claimed_task(&test.state.store, "failed-task", "Fail").await;
     let response = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params(

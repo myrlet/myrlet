@@ -24,15 +24,24 @@ pub struct PrometheusCounts {
     pub tokens: Usage,
 }
 
+/// The Prometheus Round aggregate projects only usage counters, matching the covering
+/// `idx_task_rounds_usage` index instead of reading wide Round rows.
+const PROMETHEUS_ROUNDS_SQL: &str =
+    "SELECT usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
+     usage_cache_write_tokens, usage_reasoning_tokens FROM task_rounds";
+
+/// `EXPLAIN QUERY PLAN` for the Prometheus Round aggregate.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_prometheus_rounds(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {PROMETHEUS_ROUNDS_SQL}"))
+}
+
 /// Aggregate Task statuses, Round count, and reported tokens for `/metrics`.
 pub fn prometheus_counts(conn: &Connection) -> Result<PrometheusCounts, StoreError> {
     let tasks = task_status_counts(conn)?;
     let mut rounds = 0;
     let mut tokens = Usage::default();
-    let mut stmt = conn.prepare(
-        "SELECT usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
-         usage_cache_write_tokens, usage_reasoning_tokens FROM task_rounds",
-    )?;
+    let mut stmt = conn.prepare(PROMETHEUS_ROUNDS_SQL)?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         rounds += 1;
@@ -149,4 +158,57 @@ fn queued_stats(conn: &Connection, now_ms: i64, count: u64) -> Result<QueuedStat
             .map(|created| u64::try_from(now_ms.saturating_sub(created).max(0)).unwrap_or(0)),
         dependency_ready: dependency_ready as u64,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::prometheus_counts;
+
+    #[test]
+    fn prometheus_counts_accumulate_rounds_and_preserve_unsigned_token_totals() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+                 status, created_at_ms, updated_at_ms) \
+             VALUES ('0000000000000001', '0000000000000001', 1, 'general', 't', '{}', \
+                 'running', 1, 1); \
+             INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, has_usage, \
+                 usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
+                 usage_cache_write_tokens, usage_reasoning_tokens) VALUES \
+                 ('0000000000000001', 1, 1, 2, 1, 100, 20, 300, 5, NULL), \
+                 ('0000000000000001', 2, 3, 4, 1, 0, 0, NULL, NULL, 7), \
+                 ('0000000000000001', 3, 5, 6, 0, NULL, NULL, NULL, NULL, NULL);",
+        )
+        .unwrap();
+
+        let counts = prometheus_counts(&conn).unwrap();
+        assert_eq!(counts.rounds, 3);
+        assert_eq!(counts.tokens.input_tokens, Some(100));
+        assert_eq!(counts.tokens.output_tokens, Some(20));
+        assert_eq!(counts.tokens.cache_read_tokens, Some(300));
+        assert_eq!(counts.tokens.cache_write_tokens, Some(5));
+        assert_eq!(counts.tokens.reasoning_tokens, Some(7));
+
+        // SQLite stores u64 bit patterns in signed INTEGER columns; aggregation must decode
+        // them as unsigned values and saturate instead of overflowing signed SQL arithmetic.
+        conn.execute_batch(
+            "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, has_usage, \
+                 usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
+                 usage_cache_write_tokens, usage_reasoning_tokens) VALUES \
+                 ('0000000000000001', 4, 7, 8, 1, -1, -1, -1, -1, -1), \
+                 ('0000000000000001', 5, 9, 10, 1, -1, -1, -1, -1, -1);",
+        )
+        .unwrap();
+
+        let counts = prometheus_counts(&conn).unwrap();
+        assert_eq!(counts.rounds, 5);
+        assert_eq!(counts.tokens.input_tokens, Some(u64::MAX));
+        assert_eq!(counts.tokens.output_tokens, Some(u64::MAX));
+        assert_eq!(counts.tokens.cache_read_tokens, Some(u64::MAX));
+        assert_eq!(counts.tokens.cache_write_tokens, Some(u64::MAX));
+        assert_eq!(counts.tokens.reasoning_tokens, Some(u64::MAX));
+    }
 }

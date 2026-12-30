@@ -5,8 +5,8 @@
 use protocol::{
     inbox_answer_request_id, AnswerMessageRequest, ControlOperation, CreateMessageRequest,
     HubEventEnvelope, InboxAnswer, InboxCursor, InboxMessage, InboxPage, InboxResponder,
-    InboxSummaryCursor, InboxSummaryPage, InboxTaskSummary, TaskControlReply, UpdateMessageRequest,
-    MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
+    InboxSummaryCursor, InboxSummaryPage, InboxTaskSummary, SpaceId, TaskControlReply,
+    UpdateMessageRequest, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -33,9 +33,13 @@ fn load_message(conn: &Connection, id: &str) -> Result<InboxMessage, StoreError>
 /// return the durable responder attribution for this authorized operation.
 fn shared_responder(conn: &Connection, caller: &Coordinator) -> Result<InboxResponder, StoreError> {
     match caller.verified_worker(conn)? {
-        Some((worker_id, tier)) if tier.is_global() => Ok(InboxResponder::Worker {
-            worker_id: worker_id.clone(),
-        }),
+        Some((worker_id, tier, approval))
+            if approval == protocol::WorkerApprovalStatus::Approved && tier.is_global() =>
+        {
+            Ok(InboxResponder::Worker {
+                worker_id: worker_id.clone(),
+            })
+        }
         Some(_) => Err(StoreError::OwnerTierRequired),
         None => Ok(InboxResponder::Admin),
     }
@@ -55,6 +59,8 @@ pub(crate) fn get_message(
     load_message(conn, id)
 }
 
+pub(crate) const INBOX_MESSAGE_FILTER: &str = "m.in_inbox = 1";
+
 pub(crate) fn list_messages(
     conn: &Connection,
     caller: &Coordinator,
@@ -67,7 +73,7 @@ pub(crate) fn list_messages(
     }
     let (messages, next_cursor) = message_page(
         conn,
-        "m.in_inbox = 1",
+        INBOX_MESSAGE_FILTER,
         Vec::new(),
         limit,
         cursor.map(|cursor| (cursor.created_at_ms, cursor.id)),
@@ -86,6 +92,15 @@ pub(crate) fn list_messages(
     })
 }
 
+pub(crate) fn message_page_sql(filter: &str, with_cursor: bool) -> String {
+    let mut sql = format!("{} WHERE {filter}", crate::messages::MESSAGE_SELECT);
+    if with_cursor {
+        sql.push_str(" AND (m.created_at_ms, m.id) < (?, ?)");
+    }
+    sql.push_str(" ORDER BY m.created_at_ms DESC, m.id DESC LIMIT ?");
+    sql
+}
+
 pub(crate) fn message_page<Item: serde::Serialize>(
     conn: &Connection,
     filter: &'static str,
@@ -95,13 +110,12 @@ pub(crate) fn message_page<Item: serde::Serialize>(
     project: impl Fn(crate::messages::StoredMessage) -> Result<Item, StoreError>,
     encode_cursor: impl FnOnce(&Item) -> String,
 ) -> Result<(Vec<Item>, Option<String>), StoreError> {
-    let mut sql = format!("{} WHERE {filter}", crate::messages::MESSAGE_SELECT);
+    let with_cursor = before.is_some();
     if let Some((created_at_ms, id)) = before {
-        sql.push_str(" AND (m.created_at_ms, m.id) < (?, ?)");
         values.push(Value::Integer(created_at_ms));
         values.push(Value::Text(id));
     }
-    sql.push_str(" ORDER BY m.created_at_ms DESC, m.id DESC LIMIT ?");
+    let sql = message_page_sql(filter, with_cursor);
     values.push(Value::Integer((limit + 1) as i64));
     let mut stmt = conn.prepare(&sql)?;
     let mut messages = Vec::new();
@@ -121,19 +135,7 @@ pub(crate) fn message_page<Item: serde::Serialize>(
     Ok((messages, None))
 }
 
-/// Bounded per-Task aggregation over all Inbox messages, never one page only.
-pub(crate) fn summary(
-    conn: &Connection,
-    caller: &Coordinator,
-    limit: usize,
-    cursor: Option<InboxSummaryCursor>,
-) -> Result<InboxSummaryPage, StoreError> {
-    require_shared_reader(conn, caller)?;
-    if !(1..=MAX_INBOX_SUMMARY_LIMIT).contains(&limit) {
-        return Err(StoreError::invalid("invalid Inbox summary page size"));
-    }
-    let mut stmt = conn.prepare(
-        "SELECT m.task_id, \
+const INBOX_SUMMARY_SQL: &str = "SELECT m.task_id, \
                 COUNT(*) FILTER (WHERE m.decision_json IS NOT NULL \
                                  AND a.message_id IS NULL \
                                  AND m.withdrawn_at_ms IS NULL) AS pending_decision_count, \
@@ -141,14 +143,85 @@ pub(crate) fn summary(
                                  AND m.read_at_ms IS NULL) AS unread_notice_count \
          FROM messages m \
          LEFT JOIN inbox_answers a ON a.message_id = m.id \
-         WHERE m.in_inbox = 1 AND (?1 IS NULL OR m.task_id > ?1) \
+         WHERE m.in_inbox = 1 AND m.task_id > COALESCE(?1, '') \
          GROUP BY m.task_id \
          HAVING pending_decision_count > 0 OR unread_notice_count > 0 \
-         ORDER BY m.task_id ASC LIMIT ?2",
-    )?;
+         ORDER BY m.task_id ASC LIMIT ?2";
+
+fn inbox_summary_sql(space_filter: bool) -> &'static str {
+    const SPACE_FILTERED: &str = "SELECT m.task_id, \
+                COUNT(*) FILTER (WHERE m.decision_json IS NOT NULL \
+                                 AND a.message_id IS NULL \
+                                 AND m.withdrawn_at_ms IS NULL) AS pending_decision_count, \
+                COUNT(*) FILTER (WHERE m.decision_json IS NULL \
+                                 AND m.read_at_ms IS NULL) AS unread_notice_count \
+         FROM messages m \
+         LEFT JOIN inbox_answers a ON a.message_id = m.id \
+         WHERE m.in_inbox = 1 AND m.task_id > COALESCE(?1, '') AND m.space_id = ?2 \
+         GROUP BY m.task_id \
+         HAVING pending_decision_count > 0 OR unread_notice_count > 0 \
+         ORDER BY m.task_id ASC LIMIT ?3";
+    if space_filter {
+        SPACE_FILTERED
+    } else {
+        INBOX_SUMMARY_SQL
+    }
+}
+
+/// `EXPLAIN QUERY PLAN` for the per-Task Inbox summary.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_inbox_summary(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {INBOX_SUMMARY_SQL}"))
+}
+
+/// `EXPLAIN QUERY PLAN` for the Space-filtered per-Task Inbox summary.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_inbox_summary_for_space(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(
+        conn,
+        &format!("EXPLAIN QUERY PLAN {}", inbox_summary_sql(true)),
+    )
+}
+
+/// Bounded per-Task aggregation over all Inbox messages, never one page only.
+pub(crate) fn summary(
+    conn: &Connection,
+    caller: &Coordinator,
+    limit: usize,
+    cursor: Option<InboxSummaryCursor>,
+) -> Result<InboxSummaryPage, StoreError> {
+    summary_filtered(conn, caller, limit, cursor, None)
+}
+
+/// Space-filtered per-Task Inbox aggregation.
+pub(crate) fn summary_for_space(
+    conn: &Connection,
+    caller: &Coordinator,
+    limit: usize,
+    cursor: Option<InboxSummaryCursor>,
+    space_id: &SpaceId,
+) -> Result<InboxSummaryPage, StoreError> {
+    summary_filtered(conn, caller, limit, cursor, Some(space_id))
+}
+
+fn summary_filtered(
+    conn: &Connection,
+    caller: &Coordinator,
+    limit: usize,
+    cursor: Option<InboxSummaryCursor>,
+    space_id: Option<&SpaceId>,
+) -> Result<InboxSummaryPage, StoreError> {
+    require_shared_reader(conn, caller)?;
+    if !(1..=MAX_INBOX_SUMMARY_LIMIT).contains(&limit) {
+        return Err(StoreError::invalid("invalid Inbox summary page size"));
+    }
+    let mut stmt = conn.prepare(inbox_summary_sql(space_id.is_some()))?;
     let after = cursor.map(|cursor| cursor.task_id.to_string());
     let mut tasks = Vec::new();
-    let mut rows = stmt.query(params![after, (limit + 1) as i64])?;
+    let mut rows = match space_id {
+        Some(space_id) => stmt.query(params![after, space_id.as_str(), (limit + 1) as i64])?,
+        None => stmt.query(params![after, (limit + 1) as i64])?,
+    };
     while let Some(row) = rows.next()? {
         let task_id: String = row.get(0)?;
         tasks.push(InboxTaskSummary {
@@ -199,7 +272,7 @@ pub(crate) fn create_message(
         .map_err(|e| StoreError::invalid(e.to_string()))?;
     let digest = digest_request(request)?;
     let tx = conn.transaction()?;
-    let (sender, _tier) = caller.verified_worker(&tx)?.ok_or(StoreError::Forbidden)?;
+    let (sender, _tier, _approval) = caller.verified_worker(&tx)?.ok_or(StoreError::Forbidden)?;
     let worker = crate::access::require_active_worker(&tx, sender)?;
     if !crate::access::approved_claimant(&tx, &worker, &request.task_id)? {
         return Err(StoreError::NotFound);
@@ -309,15 +382,20 @@ pub(crate) fn update_message(
             Ok((message, changed.then(|| changed_event(now_ms)), false))
         }
         UpdateMessageRequest::Withdraw(_) => {
-            let Some((worker_id, tier)) = caller.verified_worker(&tx)? else {
+            let Some((worker_id, tier, approval)) = caller.verified_worker(&tx)? else {
                 return Err(StoreError::Forbidden);
             };
             if message.sender_worker_id != *worker_id {
-                return Err(if tier.is_global() {
+                let is_global =
+                    approval == protocol::WorkerApprovalStatus::Approved && tier.is_global();
+                return Err(if is_global {
                     StoreError::Forbidden
                 } else {
                     StoreError::NotFound
                 });
+            }
+            if approval != protocol::WorkerApprovalStatus::Approved {
+                return Err(StoreError::Forbidden);
             }
             let scope = IdempotencyScope::new("inbox.update", caller.idempotency_caller(), key);
             if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {

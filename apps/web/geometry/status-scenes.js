@@ -1,5 +1,5 @@
 // Stress the real controls with long names and short, local-only Inbox pages.
-await flow('status', 'files inline missing noOutput', async check => {
+await flow('status', 'files preview missing noOutput', async check => {
   await load('status');
   await openTask('job0', 'Overview');
   const first = '.output-files li:first-child';
@@ -14,10 +14,11 @@ await flow('status', 'files inline missing noOutput', async check => {
   }, 'missing files, clipped extension or missing full download name');
   await key('Enter');
   await wait(() => document.querySelector('.artifact-preview img')?.naturalWidth === 288);
-  await check('inline', { panel: `${first} figure`, hit: 'figcaption button', focus: preview }, () =>
-    document.querySelector('figure img').getBoundingClientRect().bottom <= document.querySelector('.bench-reader[aria-label=Overview]').getBoundingClientRect().bottom + 1,
-  'preview opened below the reader');
-  await btn('Close image preview');
+  await check('preview', { panel: '.artifact-preview', hit: '.artifact-preview header button', focus: button('Close preview') }, () =>
+    document.querySelector('.artifact-preview img').getBoundingClientRect().bottom <= innerHeight &&
+    document.querySelector('.artifact-preview h2').textContent === document.querySelector('.bench-filename').textContent,
+  'preview clipped the image or lost the full filename');
+  await key('Escape');
   await wait(selector => document.activeElement.matches(selector), preview);
   await click('.output-files li:nth-child(3) .bench-file');
   await ready('.output-files [role=alert]');
@@ -59,21 +60,37 @@ await flow('status', 'choices quickRetry lastPage', async check => {
   await load('status');
   await btn('Inbox');
   await ready('.inbox-row');
-  await btn('All');
+  for (const name of ['Notices', 'History', 'Pending Decisions', 'Shared Unread']) {
+    await btn(name);
+    await wait(label => {
+      const rail = document.querySelector('.inbox-triage');
+      const active = rail.querySelector('button[aria-pressed=true]');
+      const r = active.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+      return active.ariaLabel === label && r.left >= bounds.left && r.right <= bounds.right &&
+        active.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }, name);
+  }
+  // Toggling the last filter off must reveal All without a manual scroll.
+  await btn('Shared Unread');
+  await wait(() => document.activeElement.matches('.inbox-triage button:first-of-type[aria-pressed=true]'));
   const row = '.inbox-item:first-child .inbox-row';
   await click(row);
   await ready('.inbox-choice-btn');
   await key('2');
-  await check('choices', { panel: ['.inbox-triage', '.inbox-choice-btn'], hit: ['.inbox-triage button', '.inbox-decision-actions button'],
-    focus: '.inbox-choice-btn input:checked' });
+  await check('choices', { panel: [drawer, '.inbox-choice-btn'], hit: ['.inbox-triage button[aria-pressed=true]', '.inbox-decision-actions button'],
+    focus: '.inbox-choice-btn input:checked' }, () => {
+    const rail = document.querySelector('.inbox-triage');
+    const filters = [...rail.querySelectorAll('button')];
+    return filters.length === 5 && rail.scrollLeft === 0 && filters.every(b =>
+      b.offsetTop === 0 && b.offsetHeight === rail.clientHeight && b.offsetHeight >= (innerWidth < 640 ? 48 : 32));
+  }, 'Inbox filters must occupy one row and reveal the active filter');
   await click(row);
-  await act('hover', row);
   await click('.inbox-item:first-child .inbox-quick-read');
   await ready('.inbox-marker-error');
   await check('quickRetry', { panel: '.inbox-marker-error', hit: '.inbox-marker-error button', focus: '.inbox-quick-read' });
   await click('.inbox-more');
   await gone('.inbox-more');
   await check('lastPage', { panel: '.inbox-list', focus: '.inbox-item:last-child .inbox-row', hit: '.inbox-item:last-child .inbox-row' }, () =>
-    document.querySelectorAll('.inbox-row').length === 5 && document.querySelector('.inbox-triage [aria-label=Unread] span').textContent === '5',
+    document.querySelectorAll('.inbox-row').length === 5 && document.querySelector('.inbox-triage [aria-label="Shared Unread"] [aria-hidden]').textContent === '5',
   'wrong final page or loaded unread count');
 });

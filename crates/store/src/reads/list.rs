@@ -133,7 +133,7 @@ fn page_rows(
     filter: (Vec<String>, Vec<Value>),
 ) -> Result<(Vec<TaskRow>, bool), StoreError> {
     let limit = query.limit.unwrap_or(usize::MAX);
-    let (sql, values) = page_query(query, filter);
+    let (sql, values) = page_query(query, filter)?;
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(values), summary_row)?;
     let mut tasks = Vec::new();
@@ -154,8 +154,10 @@ fn count_query(clauses: &[String]) -> String {
 fn page_query(
     query: &TaskListQuery,
     (mut clauses, mut values): (Vec<String>, Vec<Value>),
-) -> (String, Vec<Value>) {
-    if let Some(cursor) = query.cursor.as_deref().and_then(TaskCursor::decode) {
+) -> Result<(String, Vec<Value>), StoreError> {
+    if let Some(raw) = query.cursor.as_deref() {
+        let cursor = TaskCursor::decode(raw)
+            .ok_or_else(|| StoreError::invalid("cursor is not a cursor this Hub issued"))?;
         clauses.push(CURSOR_CLAUSE.to_string());
         values.push(cursor.created_at_ms.into());
         values.push(Value::Text(cursor.id.as_str().to_owned()));
@@ -170,7 +172,7 @@ fn page_query(
         summary_select(),
         where_clause(&clauses)
     );
-    (sql, values)
+    Ok((sql, values))
 }
 
 /// `EXPLAIN QUERY PLAN` for the unfiltered global Task List, the Snapshot read shape.
@@ -187,7 +189,7 @@ pub fn explain_task_list(
     conn: &Connection,
     query: &TaskListQuery,
 ) -> Result<Vec<String>, StoreError> {
-    let (sql, _) = page_query(query, base_filter(query, None));
+    let (sql, _) = page_query(query, base_filter(query, None))?;
     crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
 }
 
@@ -199,7 +201,7 @@ pub(super) fn explain_task_list_for_worker(
     worker: &WorkerId,
 ) -> Result<Vec<String>, StoreError> {
     let scope = WorkerScope::resolve(conn, Some(worker))?;
-    let (sql, _) = page_query(query, base_filter(query, scope.as_ref()));
+    let (sql, _) = page_query(query, base_filter(query, scope.as_ref()))?;
     crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
 }
 

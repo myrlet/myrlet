@@ -34,8 +34,8 @@ pub fn control_target(
 ) -> Result<ControlTarget, StoreError> {
     let verified = credential.verified_worker(conn)?;
     let row = load_task(conn, task_id)?;
-    if let Some((worker_id, tier)) = verified {
-        if !tier.is_global() {
+    if let Some((worker_id, tier, approval)) = verified {
+        if approval != protocol::WorkerApprovalStatus::Approved || !tier.is_global() {
             if !crate::scoped::can_read_task(conn, worker_id, task_id)? {
                 return Err(StoreError::NotFound);
             }

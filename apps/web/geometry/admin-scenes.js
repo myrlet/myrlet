@@ -1,6 +1,6 @@
 // Settings, document history and inline Worker tools, using only the in-memory client.
 
-await flow('admin', 'picker blueprint schedule spaces access webhooks capabilities refused restricted', async check => {
+await flow('admin', 'picker blueprint schedule spaces access webhooks capabilities confirm cancel refused restricted', async check => {
   await load('admin');
   await click('.space-picker-trigger');
   await ready('.space-picker-menu');
@@ -28,17 +28,22 @@ await flow('admin', 'picker blueprint schedule spaces access webhooks capabiliti
     ['access', 'Admin access', '[aria-label="Issue CLI credential"]'], ['webhooks', 'Webhooks', '.webhook-body'],
     ['capabilities', 'Capabilities', '[data-capability]'],
   ]) {
-    await click(`loc=role:button[name="${item}"]`);
+    await chooseSetting(item);
     await ready(target);
-    await check(scene, { panel: '.settings-workbench-pane', hit: '.settings-workbench-nav-item[aria-current]',
+    await check(scene, { panel: '.settings-workbench-pane', hit: '.settings-workbench-nav-item[aria-current], .settings-workbench-nav select',
       text: '.dialog-description' }, () => {
-      const item = document.querySelector('.settings-workbench-nav-item[aria-current]').getBoundingClientRect();
+      const item = document.querySelector('.settings-workbench-nav-item[aria-current], .settings-workbench-nav select').getBoundingClientRect();
       const nav = document.querySelector('.settings-workbench-nav').getBoundingClientRect();
       return item.left >= nav.left - 1 && item.right <= nav.right + 1;
     }, 'current settings section clipped');
   }
   const row = '[data-capability]:last-child';
-  await click(`${row} button`);
+  const remove = `${row} button[aria-label^="Remove capability"]`;
+  await click(remove);
+  await check('confirm', { panel: '.settings-row-confirm', hit: '.settings-row-confirm button', focus: '.settings-row-confirm button:first-child' });
+  await dismiss('.settings-row-confirm');
+  await check('cancel', { panel: '.settings-rows', hit: remove, focus: remove });
+  await click(remove);
   await click('.settings-row-confirm button >> nth=1');
   await ready(`${row} [role=alert]`);
   await check('refused', { panel: ['.settings-rows', row], text: `${row} [role=alert]`, hit: `${row} button` }, () =>

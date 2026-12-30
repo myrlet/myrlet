@@ -2,6 +2,25 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { searchChatHits, type ChatRow } from "./chatModel";
 
+function revealHit(row: HTMLElement, term: string) {
+  const log = row.closest<HTMLElement>('[role="log"]');
+  // Centering a long, unfolded message can leave the matched line offscreen.
+  if (log && row.offsetHeight > log.clientHeight) {
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent!;
+      const index = text.toLowerCase().indexOf(term);
+      if (index < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, Math.min(index, text.length));
+      range.setEnd(node, Math.min(index + term.length, text.length));
+      log.scrollTop += range.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 2;
+      return;
+    }
+  }
+  row.scrollIntoView?.({ block: "center" });
+}
+
 /**
  * Loaded-message search state for Space Chat: matching, the active hit,
  * cycling, focus and keeping the reading position still while results arrive.
@@ -25,7 +44,7 @@ export function useChatSearch(visible: readonly ChatRow[], initial?: { query: st
   useLayoutEffect(() => {
     // A new match arriving during search must not move the reading position.
     if (activeHit) setHitId(activeHit);
-    if (seek.current) hit.current?.scrollIntoView?.({ block: "center" });
+    if (seek.current && hit.current && term) revealHit(hit.current, term);
     seek.current = false;
   }, [activeHit, query]);
 
@@ -66,17 +85,12 @@ export function useChatAutoScroll(
 ) {
   const tail = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(0);
-  const savedScroll = useRef<number | null>(null);
   const filterKeyRef = useRef(`${filter}|${participant ?? ""}`);
 
   useLayoutEffect(() => {
     const node = log.current;
     if (!node) return;
     if (searching) return;
-    if (savedScroll.current !== null) {
-      if (!follow.current) node.scrollTop = savedScroll.current;
-      savedScroll.current = null;
-    }
     const nextFilterKey = `${filter}|${participant ?? ""}`;
     const nextTail = visible.at(-1)?.msg.id;
     const previousTail = tail.current;
@@ -103,7 +117,6 @@ export function useChatAutoScroll(
   return {
     pending,
     resetPending: () => setPending(0),
-    savedScroll,
   };
 }
 

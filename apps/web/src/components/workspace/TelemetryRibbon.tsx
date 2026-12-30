@@ -1,6 +1,7 @@
 import { ArrowUpRight, ChartNoAxesColumn, Server } from "lucide-react";
+import { useRef } from "react";
 import { Button } from "../../shared/ui/Button";
-import { Popover } from "../../shared/ui/Popover";
+import { Popover, PopoverClose } from "../../shared/ui/Popover";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
@@ -58,6 +59,7 @@ interface TelemetryProps {
 }
 
 export function TelemetryRibbon(props: TelemetryProps) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const { mix, stale, workerSummary, workerAriaSummary, workerState, workerTooltip } = props;
   const slots = mix.slots ? `${mix.occupied}/${mix.slots} slots` : "Slots —";
   const ariaWorker = workerAriaSummary ?? workerSummary;
@@ -66,7 +68,7 @@ export function TelemetryRibbon(props: TelemetryProps) {
     : `Workspace statistics · ${slots}${stale ? " · Last reported" : ""}`;
   return (
     <Popover label="Workspace statistics" className="telemetry-panel" trigger={
-      <button type="button" className="telemetry-trigger tabular" title={workerTooltip ?? "Workspace statistics"}
+      <button ref={trigger} type="button" className="telemetry-trigger tabular" title={workerTooltip ?? "Workspace statistics"}
         aria-label={ariaLabel}>
         {workerSummary ? (
           <>
@@ -83,7 +85,11 @@ export function TelemetryRibbon(props: TelemetryProps) {
         )}
       </button>
     }>
-      <TelemetryDetails {...props} />
+      <TelemetryDetails {...props} onManageWorkers={props.onManageWorkers && (() => {
+        // The workbench must capture a stable opener, not the disappearing action.
+        trigger.current?.focus({ preventScroll: true });
+        props.onManageWorkers?.();
+      })} />
     </Popover>
   );
 }
@@ -98,9 +104,9 @@ function TelemetryDetails({ mix, tasks, scope, stale, onManageWorkers }: Telemet
       <div className="flex items-center justify-between gap-2">
         <h2>All schedulable Workers</h2>
         {onManageWorkers && (
-          <Button size="sm" variant="ghost" onClick={onManageWorkers}>
+          <PopoverClose render={<Button size="sm" variant="ghost" />} onClick={onManageWorkers}>
             Manage workers <ArrowUpRight size={12} aria-hidden />
-          </Button>
+          </PopoverClose>
         )}
       </div>
       {mix.slots ? <>

@@ -9,6 +9,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cursor::decode_canonical_decimal;
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::inbox::{InboxAnswer, InboxDecision, InboxValidationError, MAX_INBOX_MARKDOWN_BYTES};
 use crate::role::RoleName;
@@ -230,8 +231,9 @@ impl SpaceMessageCursor {
         if !crate::inbox::is_message_id(id) {
             return None;
         }
+        let created_at_ms = decode_canonical_decimal(created)?;
         Some(Self {
-            created_at_ms: created.parse::<i64>().ok()?,
+            created_at_ms,
             id: id.to_owned(),
         })
     }

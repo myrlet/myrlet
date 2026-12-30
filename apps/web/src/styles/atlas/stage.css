@@ -46,7 +46,19 @@
 /* The empty board is the stage's only in-flow child, so it takes the whole
    visible canvas: its icon and copy centre on the stage instead of sitting at
    the left edge of a content-width flex item. */
-.atlas-empty { flex: 1 1 auto; min-width: 0; }
+.atlas-empty {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding-block: var(--dock-clear) var(--space-3);
+  cursor: default;
+}
+/* Keep the recovery button still when a stale snapshot hides the illustration. */
+.atlas-empty-mark { height: 98px; min-height: 0; }
+.atlas-empty-mark svg { height: 100%; }
+.atlas-empty-mark, .atlas-empty > svg { color: var(--text-muted); }
+.atlas-empty > span { flex: none; }
+.atlas-empty code { font-family: var(--font-mono); line-height: 1; user-select: text; }
 
 .atlas-world {
   /* AtlasCanvas supplies the live scale inline. */
@@ -55,21 +67,23 @@
   top: 0;
   left: 0;
   transform-origin: 0 0;
-  will-change: transform;
+  --edge-scale: max(.25, var(--atlas-zoom));
 }
 
 .atlas-world[data-animating="true"] { transition: transform var(--duration-base) var(--ease-settle); }
+/* Cancel an in-flight pan before keyboard reveal measures the destination. */
+.atlas-world[data-animating="true"]:has(:focus-visible) { transition: none; }
 
 .atlas-edges { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 
 .atlas-edge {
   fill: none;
   stroke-linecap: round;
-  opacity: 0.9;
-  transition: stroke var(--duration-fast) var(--ease-out), stroke-width var(--duration-fast) var(--ease-out),
-    opacity var(--duration-base) var(--ease-settle);
+  transition: stroke var(--duration-paint) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 
+.atlas-edge-label { pointer-events: none; }
+.atlas-stage[data-low-zoom] .atlas-edge-label { display: none; }
 .atlas-edge-label text {
   fill: var(--text-secondary);
   font-family: var(--font-mono);
@@ -87,4 +101,4 @@
 .atlas-edge-pill { fill: var(--bg-surface); stroke: var(--border-default); stroke-width: 1; }
 
 .atlas-port-dot { stroke: var(--bg-canvas); stroke-width: 1; }
-.atlas-port-dot, .atlas-edges [marker-end] { transition: fill var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out); }
+.atlas-port-dot, .atlas-edges [marker-end] { transition: fill var(--duration-paint) var(--ease-out), opacity var(--duration-fast) var(--ease-out); }

@@ -1,30 +1,77 @@
 use super::*;
 
 #[test]
-fn failed_task_ids_includes_archived_rows_across_pages_in_one_indexed_read() {
+fn failed_task_watermark_and_keyset_include_archived_rows_and_ignore_legacy_nulls() {
     let conn = initialized_connection();
-    let count = protocol::MAX_TASK_LIST_LIMIT + 1;
-    seed(&conn, 0, count, 1);
-    conn.execute("UPDATE tasks SET status = 'failed'", [])
-        .unwrap();
-    conn.execute(
-        "UPDATE tasks SET archived_at_ms = 2 WHERE id = ?1",
-        [seed_id(0, 0).as_str()],
-    )
+    seed(&conn, 0, 4, 1);
+    let ids: Vec<TaskId> = (0..4).map(|index| seed_id(0, index)).collect();
+    conn.execute_batch(&format!(
+        "UPDATE tasks SET status = 'failed', terminal_at_ms = 100, archived_at_ms = 101 WHERE id = '{}';
+         UPDATE tasks SET status = 'failed', terminal_at_ms = 100 WHERE id = '{}';
+         UPDATE tasks SET status = 'failed', terminal_at_ms = NULL WHERE id = '{}';
+         UPDATE tasks SET status = 'cancelled', terminal_at_ms = 999 WHERE id = '{}';",
+        ids[0].as_str(),
+        ids[1].as_str(),
+        ids[2].as_str(),
+        ids[3].as_str(),
+    ))
     .unwrap();
-    seed(&conn, 1, 1, 3);
 
-    let (ids, statements) = count_statements(&conn, failed_task_ids).unwrap();
-    assert_eq!(statements, 1);
-    assert_eq!(ids, (0..count).map(|i| seed_id(0, i)).collect());
-    let plan =
-        crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {FAILED_TASK_IDS_SQL}"))
-            .unwrap();
-    assert!(
-        plan.iter()
-            .any(|step| step.contains("SEARCH tasks") && step.contains("status=?")),
-        "{plan:?}"
+    let watermark = failed_task_watermark(&conn).unwrap();
+    assert_eq!(
+        watermark,
+        Some(FailedTaskCursor {
+            terminal_at_ms: 100,
+            id: ids[1].clone(),
+        }),
+        "archived rows count and the ID breaks same-millisecond ties"
     );
+
+    let (first, statements) =
+        count_statements(&conn, |conn| failed_tasks_after(conn, None, 1)).unwrap();
+    assert_eq!(statements, 1);
+    assert_eq!(
+        first,
+        vec![FailedTaskCursor {
+            terminal_at_ms: 100,
+            id: ids[0].clone(),
+        }]
+    );
+    assert!(
+        failed_tasks_after(&conn, watermark.as_ref(), 10)
+            .unwrap()
+            .is_empty(),
+        "the watermark covers every non-legacy failed row"
+    );
+    assert_eq!(
+        failed_tasks_after(
+            &conn,
+            Some(&FailedTaskCursor {
+                terminal_at_ms: 100,
+                id: ids[0].clone(),
+            }),
+            10,
+        )
+        .unwrap(),
+        vec![FailedTaskCursor {
+            terminal_at_ms: 100,
+            id: ids[1].clone(),
+        }],
+        "same-millisecond rows resume by ID tie-break and skip the legacy NULL stamp"
+    );
+
+    for sql in [
+        FAILED_TASK_WATERMARK_SQL,
+        FAILED_TASKS_FIRST_SQL,
+        FAILED_TASKS_AFTER_SQL,
+    ] {
+        let plan = crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("idx_tasks_failed_terminal")),
+            "{sql}: {plan:?}"
+        );
+    }
 }
 
 /// A Snapshot issues the same fixed number of statements whatever the Task count is;
@@ -163,7 +210,11 @@ fn summary_reads_select_only_the_narrow_projection() {
     let conn = initialized_connection();
     seed(&conn, 0, 2, 1);
     let ids = vec![seed_id(0, 0), seed_id(0, 1)];
-    for needle in ["definition_json", "run_json", "deliverable_result_markdown"] {
+    for needle in [
+        "t.definition_json, t.deliverable_result_markdown",
+        "run_json",
+        "deliverable_result_markdown",
+    ] {
         let (snapshot, count) = count_statements_containing(&conn, needle, |conn| {
             list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
         })
@@ -184,12 +235,66 @@ fn summary_reads_select_only_the_narrow_projection() {
         assert_eq!(related.len(), 2);
         assert_eq!(count, 0, "related summaries must not select {needle}");
     }
+    const ROLE_COLUMN: &str = "json_extract(t.definition_json, '$.role') AS role";
+    for (label, count, expected) in [
+        (
+            "Snapshot",
+            count_statements_containing(&conn, ROLE_COLUMN, |conn| {
+                list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
+            })
+            .unwrap()
+            .1,
+            1,
+        ),
+        (
+            "Task List",
+            count_statements_containing(&conn, ROLE_COLUMN, |conn| {
+                list_tasks(conn, &TaskListQuery::default())
+            })
+            .unwrap()
+            .1,
+            1,
+        ),
+        (
+            "related summaries",
+            count_statements_containing(&conn, ROLE_COLUMN, |conn| related_summaries(conn, &ids))
+                .unwrap()
+                .1,
+            0,
+        ),
+    ] {
+        assert_eq!(
+            count, expected,
+            "{label} must extract only the role fields its output needs"
+        );
+    }
 
     let (record, count) =
         count_statements_containing(&conn, "definition_json", |conn| get_task(conn, &ids[0]))
             .unwrap();
     assert_eq!(count, 1, "a full record still selects its definition");
+    let (_, role_count) =
+        count_statements_containing(&conn, ROLE_COLUMN, |conn| get_task(conn, &ids[0])).unwrap();
+    assert_eq!(
+        role_count, 0,
+        "a full record decodes role with its definition instead of extracting it twice"
+    );
     assert_eq!(record.task.title, "seeded");
+}
+
+#[test]
+fn json_byte_counter_matches_serialized_bytes() {
+    for value in [
+        serde_json::json!(null),
+        serde_json::json!({"id":"0000000000000001","title":"plain"}),
+        serde_json::json!({"escaped":"quote=\" slash=\\ newline=\n unicode=雪"}),
+    ] {
+        assert_eq!(
+            super::super::serialized_len(&value).unwrap(),
+            serde_json::to_vec(&value).unwrap().len(),
+            "page accounting must count the exact JSON bytes"
+        );
+    }
 }
 
 /// The three wire projections share one derived Task view: common fields, ordering, and
@@ -203,6 +308,7 @@ fn snapshot_record_and_related_projections_agree_on_shared_fields() {
     let mut child_definition = definition("child");
     child_definition.parent_task_id = Some(root.clone());
     child_definition.dependencies = vec![protocol::Dependency::finished(root.clone())];
+    child_definition.role = Some(RoleName::new("reviewer").unwrap());
     for (id, depth, def) in [
         (&root, 1, definition("root")),
         (&child, 2, child_definition),
@@ -233,6 +339,11 @@ fn snapshot_record_and_related_projections_agree_on_shared_fields() {
     assert_eq!(summary.status, record.status);
     assert_eq!(summary.dependencies, record.task.dependencies);
     assert_eq!(summary.blocked_by, record.blocked_by);
+    assert_eq!(summary.role, record.task.role);
+    assert_eq!(
+        summary.role.as_ref().map(RoleName::as_str),
+        Some("reviewer")
+    );
     assert_eq!(summary.created_at_ms, record.created_at_ms);
     assert_eq!(summary.updated_at_ms, record.updated_at_ms);
 

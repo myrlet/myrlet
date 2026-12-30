@@ -119,6 +119,44 @@ fn task_list_reads(hub: &Hub) -> usize {
         .count()
 }
 
+fn seed_inbox(hub: &Hub, count: usize) -> Vec<String> {
+    let ids: Vec<String> = (1..=count).map(|n| format!("msg_{n:032x}")).collect();
+    // Return IDs in creation order, but serve the newest message first.
+    let messages = ids
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
+        .collect();
+    set_inbox_messages(hub, messages);
+    ids
+}
+
+fn message_ids(decision: &Value) -> Vec<&str> {
+    decision["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect()
+}
+
+async fn watch_after(url: &str, until: &str, cursor: &str, timeout: &str) -> Value {
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        until,
+        "--after",
+        cursor,
+        "--timeout",
+        timeout,
+    ];
+    let (out, err) = ok(&args, url).await;
+    assert_eq!(err, "");
+    parse_decision(&out)
+}
+
 fn set_inbox_messages(hub: &Hub, messages: Vec<Value>) {
     *hub.inbox_messages.lock().unwrap() = messages;
 }

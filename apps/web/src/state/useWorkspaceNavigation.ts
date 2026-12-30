@@ -48,9 +48,9 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
   }, [clear, openInbox, openWorkers, reading?.origin, reading?.inbox, selectOnce]);
 
   // The labelled Back button returns to the finder. Dismiss still exits to
-  // the canvas and restores focus to the List trigger.
+  // the canvas and restores focus to the Search trigger.
   function returnToOrigin() {
-    if (reading?.origin !== "List") return clearSelection();
+    if (reading?.origin !== "Finder") return clearSelection();
     openOverlay("list");
     selectOnce(null);
   }

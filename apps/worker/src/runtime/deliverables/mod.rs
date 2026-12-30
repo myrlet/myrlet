@@ -141,10 +141,11 @@ impl RuntimeCore {
             .put_link(Some(connection_id), task_id, &link.link_id, &request)
             .await
         {
-            Ok(_) => {
+            Ok(receipt) if receipt.task_id == *task_id && receipt.link_id == link.link_id => {
                 self.confirm_link(task_id, &link.link_id).await;
                 Flow::Confirmed
             }
+            Ok(_) => Flow::Retry,
             Err(error) => {
                 let flow =
                     self.upload_flow(task_id, connection_id, link.source_round_number, &error);
@@ -380,8 +381,107 @@ async fn staged_state(path: &std::path::Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::{is_permanent_response, is_unresolved_source_round, sync_result, Flow};
-    use protocol::DeliverableOutcome;
+    use std::sync::Arc;
+
+    use axum::{extract::Path, routing::put, Json, Router};
+    use execution::{LocalTaskRecord, PendingLink, WorkerConfig};
+    use protocol::{
+        ensure_private_dir, write_private_file_atomic, DeliverableOutcome, ExecutorKind,
+        MyrletHome, SlotId, TaskId, WorkerId,
+    };
+    use serde_json::{json, Value};
+    use worker_sdk::credentials::WorkerCredentials;
     use worker_sdk::reporting::ReportError;
+
+    use crate::runtime::WorkerRuntime;
+
+    async fn mismatched_link_receipt(
+        Path((task_id, link_id)): Path<(String, String)>,
+        Json(_): Json<Value>,
+    ) -> Json<Value> {
+        let (task_id, link_id) = match link_id.as_str() {
+            "lnk_wrong_task" => ("0000000000000002".to_owned(), link_id),
+            "lnk_wrong_id" => (task_id, "lnk_other".to_owned()),
+            _ => (task_id, link_id),
+        };
+        Json(json!({ "taskId": task_id, "linkId": link_id }))
+    }
+
+    #[tokio::test]
+    async fn link_receipts_must_match_the_submitted_task_and_link_ids() {
+        let app = Router::new().route(
+            "/v1/worker/tasks/:task_id/deliverable/links/:link_id",
+            put(mismatched_link_receipt),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind stub Hub");
+        let hub_url = format!("http://{}", listener.local_addr().expect("stub address"));
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve stub Hub");
+        });
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+        ensure_private_dir(&home.worker_dir()).expect("worker dir");
+        let yaml = format!(
+            "hub: {hub_url}\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/true\n"
+        );
+        write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("config");
+        let config = WorkerConfig::load(&home.worker_config()).expect("load config");
+        let credentials = WorkerCredentials {
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
+            credential: "credential".to_owned(),
+        };
+        let runtime = WorkerRuntime::new(home.clone(), config, credentials).expect("runtime");
+        let core = Arc::clone(&runtime.core);
+
+        let task_id = TaskId::new("0000000000000001").unwrap();
+        let task_dir = home.worker_tasks_dir().join(task_id.as_str());
+        ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+        ensure_private_dir(&task_dir).expect("task dir");
+        let mut record = LocalTaskRecord::new(
+            task_id.clone(),
+            SlotId::new("slot-1"),
+            ExecutorKind::Process,
+            task_dir,
+        );
+        record.deliverable_links = ["lnk_wrong_task", "lnk_wrong_id"]
+            .into_iter()
+            .map(|link_id| PendingLink {
+                link_id: link_id.to_owned(),
+                title: None,
+                url: "https://example.com/report".to_owned(),
+                source_round_number: None,
+                registered: false,
+                remove_pending: false,
+            })
+            .collect();
+        core.store
+            .register_if_absent(record)
+            .expect("register task");
+
+        for link in &core
+            .store
+            .get(&task_id)
+            .expect("stored Task")
+            .deliverable_links
+        {
+            let flow = core.sync_link(&task_id, link, "connection").await;
+            assert!(
+                matches!(flow, Flow::Retry),
+                "a mismatched receipt must not confirm {}",
+                link.link_id
+            );
+        }
+        let stored = core.store.get(&task_id).expect("stored Task");
+        assert!(
+            stored.deliverable_links.iter().all(|link| !link.registered),
+            "no mismatched Link receipt may mark the local intent registered"
+        );
+
+        server.abort();
+    }
 
     #[test]
     fn only_hub_acknowledgement_confirms_a_local_operation() {

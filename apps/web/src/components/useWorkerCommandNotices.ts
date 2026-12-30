@@ -1,16 +1,5 @@
-/**
- * Operator-facing Worker command wrappers for the workspace.
- *
- * The Hub session already owns the mutations; this hook adds only what the workspace
- * adds on top of them — a toast once a command succeeds, and an inline busy/error pair
- * for the Security & Trust settings edit. Keeping it out of `AuthenticatedWorkspace`
- * leaves that component to the view shell.
- */
-
-import { useCallback, useState } from "react";
-
-import { describeHubError } from "../api/errors";
-import type { UpdateSecurityTrustRequest } from "../api/types";
+/** Add confirmation notices only after the Hub accepts a Worker command. */
+import { useCallback } from "react";
 import type {
   RotateWorkerResponse,
   WorkerUpdateRequest,
@@ -18,7 +7,6 @@ import type {
 } from "../api/types";
 
 interface WorkerCommandSource {
-  readonly refresh: () => Promise<void>;
   readonly rotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly revokeWorker: (workerId: string) => Promise<void>;
   readonly approveWorker: (workerId: string) => Promise<void>;
@@ -26,22 +14,12 @@ interface WorkerCommandSource {
     workerId: string,
     request: WorkerUpdateRequest,
   ) => Promise<WorkerUpdateResponse>;
-  readonly updateSecurityTrust: (
-    request: UpdateSecurityTrustRequest,
-  ) => Promise<unknown>;
 }
 
 export function useWorkerCommandNotices(
   hub: WorkerCommandSource,
   notify: (message: string, tone?: "neutral" | "error") => void,
 ) {
-  const [settingsBusy, setSettingsBusy] = useState(false);
-  const [settingsError, setSettingsError] = useState<string | null>(null);
-
-  const refresh = useCallback(() => {
-    void hub.refresh();
-  }, [hub.refresh]);
-
   const rotateWorker = useCallback(
     async (workerId: string) => {
       const response = await hub.rotateWorker(workerId);
@@ -79,30 +57,5 @@ export function useWorkerCommandNotices(
     [hub.updateWorker, notify],
   );
 
-  const changeSecurityTrust = useCallback(
-    async (request: UpdateSecurityTrustRequest): Promise<void> => {
-      setSettingsBusy(true);
-      setSettingsError(null);
-      try {
-        await hub.updateSecurityTrust(request);
-      } catch (trustError) {
-        setSettingsError(describeHubError(trustError));
-        throw trustError;
-      } finally {
-        setSettingsBusy(false);
-      }
-    },
-    [hub.updateSecurityTrust],
-  );
-
-  return {
-    refresh,
-    rotateWorker,
-    revokeWorker,
-    approveWorker,
-    updateWorker,
-    changeSecurityTrust,
-    settingsBusy,
-    settingsError,
-  };
+  return { rotateWorker, revokeWorker, approveWorker, updateWorker };
 }

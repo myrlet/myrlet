@@ -325,7 +325,8 @@ async fn shim_natural_exit_with_live_group_stays_unresolved_without_handling_end
         "a live process group must not report Ended"
     );
     let outcome = rx
-        .try_recv()
+        .recv()
+        .await
         .expect("the unresolved watcher hands ownership back");
     assert!(!outcome.group_gone);
     // SAFETY: negative pid targets only the isolated process group this test spawned.

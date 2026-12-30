@@ -204,8 +204,8 @@ export function selectTaskPresentation(
     priority: ("task" in task ? task.task.priority : task.priority ?? facts?.priority) ?? "normal",
     title: sourceTitle(task),
     status: task.status,
-    statusLabel: taskStateMeta(task.status).label,
-    statusTone: taskStateMeta(task.status).tone,
+    statusLabel: taskStateMeta(task.status)?.label ?? "Unknown",
+    statusTone: taskStateMeta(task.status)?.tone ?? task.status,
     signal,
     stateFacts: roundStateFacts(task, {
       workerOnline: availability.workerOnline,

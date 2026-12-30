@@ -17,7 +17,13 @@ import { MAX_STANDALONE_COLUMNS } from "../spatialLayout";
 
 export const MIN_SCALE = 0.25;
 export const MAX_SCALE = 1.65;
-export const ZOOM_FACTOR = 1.15;
+// Predictable button stops; wheel and pinch remain continuous.
+const ZOOM_STOPS = [.05, .1, .15, .2, MIN_SCALE, .3, .35, .4, .45, .5, .55, .65, .75, .9, 1, 1.15, 1.3, 1.5, MAX_SCALE];
+export function stepZoom(scale: number, direction: 1 | -1) {
+  if (direction === 1) return ZOOM_STOPS.find(stop => stop > scale) ?? MAX_SCALE;
+  for (let i = ZOOM_STOPS.length - 1; i >= 0; i--) if (ZOOM_STOPS[i] < scale) return ZOOM_STOPS[i];
+  return scale;
+}
 const WHEEL_ZOOM_FACTOR = 1.12;
 export const DRAG_THRESHOLD = 5;
 const SNAP_STEP = 12;
@@ -52,8 +58,8 @@ const READING_SCALE = 0.85;
 export const MIN_FIT_SCALE = 0.05;
 /** Equal horizontal/vertical gutters between standalone grid cards. */
 const STANDALONE_GAP_PX = 12;
-/** Below this stage width a scrollable list replaces an unreadably small atlas. */
-const NARROW_STAGE_WIDTH = 800;
+/** Prefer one readable card over a miniature overview on narrow stages. */
+export const NARROW_STAGE_WIDTH = 800;
 const MOBILE_ROOT_SCALE = 1;
 const MOBILE_ROOT_TOP = 56;
 
@@ -258,6 +264,23 @@ export const panBy = (view: AtlasView, dx: number, dy: number): AtlasView => ({
   panY: view.panY + dy,
 });
 
+type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
+
+/** Reveal the card when it fits, otherwise its focused control. All bounds are screen pixels. */
+export function focusPan(area: Box, card: Box, control: Box, map?: Box) {
+  const top = area.top + 8;
+  const bottom = area.bottom - 8;
+  const rect = card.bottom - card.top > bottom - top ? control : card;
+  const dx = Math.max(area.left + 8 - rect.left, Math.min(0, area.right - 8 - rect.right));
+  const dy = Math.max(top - rect.top, Math.min(0, bottom - rect.bottom));
+  if (map && rect.left + dx < map.right + 8 && rect.bottom + dy > map.top - 8) {
+    const beside = map.right + 8 - rect.left;
+    if (rect.right + beside <= area.right - 8) return { dx: beside, dy };
+    return { dx, dy: Math.max(top - rect.top, map.top - 8 - rect.bottom) };
+  }
+  return { dx, dy };
+}
+
 /**
  * Nudge a camera so at least a clearance-wide slice of the board stays on
  * screen. Used after a stage resize (for example an expanded History ledger)
@@ -313,6 +336,12 @@ export function visibleWorldRect(view: AtlasView, viewport: AtlasViewportSize, r
     width: Math.max(0, viewport.width - rightInset) / view.scale,
     height: viewport.height / view.scale,
   };
+}
+
+/** Include panned-off edges, even when the whole graph could fit at this zoom. */
+export function extendsBeyondView(bounds: AtlasFramingBounds, view: ReturnType<typeof visibleWorldRect>) {
+  return bounds.minX < view.x || bounds.minY < view.y ||
+    bounds.minX + bounds.width > view.x + view.width || bounds.minY + bounds.height > view.y + view.height;
 }
 
 function minimapOffset(size: number, extent: number, scale: number) {

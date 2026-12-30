@@ -38,6 +38,40 @@ fn loads_a_credential_from_a_private_parent_and_file() {
 }
 
 #[test]
+fn binds_credentials_to_the_canonical_hub_origin() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = private_parent(directory.path()).join("credentials.json");
+    write_credentials(&path, 0o600);
+
+    assert!(load_worker_credentials(&path, "HTTPS://Example.Test:443/ignored?q=1").is_ok());
+    for other in [
+        "https://other.test",
+        "http://example.test",
+        "example.test",
+        "https://user@example.test",
+        "wss://example.test",
+    ] {
+        assert!(
+            matches!(
+                load_worker_credentials(&path, other),
+                Err(CredentialsError::Origin)
+            ),
+            "{other}"
+        );
+    }
+
+    fs::write(
+        &path,
+        r#"{"hubOrigin":"HTTPS://Example.Test:443/","credentials":{"workerId":"0000000000000000","credential":"secret-token"}}"#,
+    )
+    .expect("write noncanonical origin");
+    assert!(matches!(
+        load_worker_credentials(&path, "https://example.test"),
+        Err(CredentialsError::Origin)
+    ));
+}
+
+#[test]
 fn an_absent_credential_is_reported_as_missing() {
     let directory = tempfile::tempdir().expect("temp dir");
     let parent = private_parent(directory.path());

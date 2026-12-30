@@ -63,6 +63,10 @@ pub struct LocalTaskRecord {
     /// Task-local Rounds the Worker observed, ordered by number.
     #[serde(default)]
     pub rounds: Vec<LocalRound>,
+    /// Compact native-codec state captured at the most recent Round boundary. Legacy records
+    /// omit it and take the byte-zero recovery scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_checkpoint: Option<crate::RecoveryCheckpoint>,
     /// Whether the Hub verified and confirmed the exact Harness stdout archive. The local
     /// directory is retained until this becomes true.
     pub archive_confirmed: bool,
@@ -116,6 +120,7 @@ impl LocalTaskRecord {
             round_progress: Vec::new(),
             cancel: None,
             rounds: Vec::new(),
+            recovery_checkpoint: None,
             archive_confirmed: false,
             deliverable_artifacts: Vec::new(),
             deliverable_links: Vec::new(),
@@ -133,7 +138,17 @@ impl LocalTaskRecord {
     /// committed fresh reservation permits dispatch to the native driver.
     pub fn register_control(&mut self, request: &TaskControlPayload) -> Option<ControlAnswer> {
         let open_round = self.open_round().map(|round| round.number);
-        self.lifecycle.recent.reserve(request, open_round)
+        let next_round = open_round.map_or_else(
+            || {
+                self.rounds
+                    .last()
+                    .map_or(1, |round| round.number.saturating_add(1))
+            },
+            |round| round.saturating_add(1),
+        );
+        self.lifecycle
+            .recent
+            .reserve(request, open_round, next_round)
     }
 
     pub fn record_control(&mut self, request_id: &str, answer: ControlAnswer) {

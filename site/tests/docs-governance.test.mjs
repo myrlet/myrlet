@@ -301,7 +301,7 @@ test('a broken Chinese guide anchor fails the build', async () => {
   assert.match(buildFailure(root), /missing anchor #不存在/);
 });
 
-test('Chinese headings get Unicode anchors with repetition suffixes', async () => {
+test('Chinese outline headings get focusable Unicode anchors with repetition suffixes', async () => {
   const root = await fixture(
     [
       {
@@ -323,13 +323,14 @@ test('Chinese headings get Unicode anchors with repetition suffixes', async () =
     {
       'docs/guides/getting-started.md': '# Start\n',
       'docs/guides/zh/getting-started.md':
-        '# 开始\n\n## 安装\n\n[一](#安装)\n\n## 安装\n\n[二](#安装-1)\n',
+        '# 开始\n\n## 安装\n\n[一](#安装)\n\n## 安装\n\n[二](#安装-1)\n\n### 配置\n\n#### 选项\n',
     }
   );
   build(root);
   const html = await readFile(path.join(root, 'site/docs/zh/index.html'), 'utf8');
-  assert.match(html, /<h2 id="安装">/);
-  assert.match(html, /<h2 id="安装-1">/);
+  assert.match(html, /<h2 id="安装" tabindex="-1">/);
+  assert.match(html, /<h2 id="安装-1" tabindex="-1">/);
+  assert.match(html, /<h4 id="选项" tabindex="-1">/);
   assert.match(html, /href="#安装-1"/);
 });
 
@@ -619,8 +620,8 @@ test('MCP initialize guidance to read Space memory and board is documented', asy
   ]) {
     const text = await readFile(path.join(repoRoot, doc), 'utf8');
     assert.match(text, /initialize/i, `${doc}: missing initialize guidance`);
-    assert.match(text, /doc:space:<space>:memory/, `${doc}: missing Space memory guidance`);
-    assert.match(text, /doc:space:<space>:board/, `${doc}: missing Space board guidance`);
+    assert.match(text, /doc:space:<id>:memory/, `${doc}: missing Space memory guidance`);
+    assert.match(text, /doc:space:<id>:board/, `${doc}: missing Space board guidance`);
   }
 });
 

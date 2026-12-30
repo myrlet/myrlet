@@ -6,9 +6,11 @@
 mod admin_auth;
 mod archive;
 mod auth;
+mod capabilities;
 mod chat;
 #[path = "../common/mod.rs"]
 mod common;
+mod concurrency;
 mod context;
 mod control;
 mod deliverable;
@@ -25,12 +27,15 @@ mod metrics;
 mod prometheus;
 mod pull_worker;
 mod reads;
+mod recovery;
 mod reports;
 mod roles;
 mod rounds;
 mod scoped_credentials;
 mod sessions;
+mod snapshot;
 mod spaces;
 mod trust;
 mod ui;
 mod usage_stats;
+mod ws_admission;

@@ -261,4 +261,45 @@ mod tests {
             Some("req_9")
         );
     }
+
+    #[test]
+    fn client_retry_classification_matches_the_command_transport_contract() {
+        let http = |status| ClientError::Http {
+            status,
+            code: String::new(),
+            message: String::new(),
+            detail: None,
+        };
+        for status in [408, 429, 502, 503, 504] {
+            assert!(http(status).is_retryable(), "status {status}");
+        }
+        for status in [400, 401, 403, 404, 409, 410, 413, 500, 501] {
+            assert!(!http(status).is_retryable(), "status {status}");
+        }
+        assert!(ClientError::Transport("connection reset".into()).is_retryable());
+        for error in [
+            ClientError::Decode("bad body".into()),
+            ClientError::Write("disk full".into()),
+            ClientError::InvalidUrl("bad url".into()),
+            ClientError::InvalidArgument("bad argument".into()),
+            ClientError::StreamOverflow,
+            ClientError::Unauthorized(None),
+        ] {
+            assert!(!error.is_retryable(), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn malformed_and_extended_error_bodies_do_not_leak_unrecognized_values() {
+        let malformed = ClientError::from_http_response(400, b"private-marker is not JSON");
+        assert!(matches!(&malformed, ClientError::Http { status: 400, .. }));
+        assert!(!format!("{malformed:?} {malformed}").contains("private-marker"));
+
+        let extended = ClientError::from_http_response(
+            400,
+            br#"{"error":"InvalidInput","message":"safe message","privateMarker":"private-marker"}"#,
+        );
+        assert!(format!("{extended}").contains("safe message"));
+        assert!(!format!("{extended:?} {extended}").contains("private-marker"));
+    }
 }

@@ -297,6 +297,21 @@ fn task_cursor_round_trips_and_rejects_malformed_values() {
 }
 
 #[test]
+fn task_list_page_serializes_a_trailing_null_cursor_and_rejects_wrong_types() {
+    let last_page = TaskListResponse {
+        tasks: Vec::new(),
+        total_tasks: 0,
+        truncated: false,
+        next_cursor: None,
+    };
+    let wire = serde_json::to_value(&last_page).unwrap();
+    assert_eq!(wire["nextCursor"], serde_json::Value::Null);
+
+    let malformed = r#"{"tasks":[],"totalTasks":0,"truncated":false,"nextCursor":42}"#;
+    assert!(serde_json::from_str::<TaskListResponse>(malformed).is_err());
+}
+
+#[test]
 fn archive_filter_and_tree_direction_use_canonical_wire_tokens() {
     for (filter, token) in [
         (TaskArchiveFilter::Include, "include"),

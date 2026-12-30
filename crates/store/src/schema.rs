@@ -19,7 +19,90 @@ const MESSAGING: &str = include_str!("schema/messaging.sql");
 // page order, including multiple Tasks created in the same millisecond.
 const PAGE_INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS idx_tasks_space_created ON tasks(space_id, created_at_ms, id);
-    CREATE INDEX IF NOT EXISTS idx_tasks_status_created_id ON tasks(status, created_at_ms, id);";
+    CREATE INDEX IF NOT EXISTS idx_tasks_status_created_id ON tasks(status, created_at_ms, id);
+    CREATE INDEX IF NOT EXISTS idx_tasks_parent_created ON tasks(parent_task_id, created_at_ms, id);
+    CREATE INDEX IF NOT EXISTS idx_tasks_owner_created ON tasks(owner_worker_id, created_at_ms, id);";
+
+// Mention routing and Space deletion probe JSON fields and Space references without
+// loading the full catalog. The partial Role index matches its only live statuses and
+// supplies the complete newest-first tie-breaking order.
+const REFERENCE_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_tasks_space_live_role
+        ON tasks(
+            space_id,
+            json_extract(definition_json, '$.role'),
+            updated_at_ms DESC,
+            created_at_ms DESC,
+            id DESC
+        )
+        WHERE status IN ('running', 'idle');
+    CREATE INDEX IF NOT EXISTS idx_roles_space_id ON roles(space_id);
+    CREATE INDEX IF NOT EXISTS idx_schedules_definition_space_id
+        ON schedules(json_extract(definition_json, '$.spaceId'));";
+
+// The Prometheus metrics query aggregates only Round usage counters. This covering index
+// keeps it off the wide task_rounds rows while preserving exact row-level accumulation.
+const ROUND_USAGE_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_task_rounds_usage
+        ON task_rounds(
+            usage_input_tokens,
+            usage_output_tokens,
+            usage_cache_read_tokens,
+            usage_cache_write_tokens,
+            usage_reasoning_tokens
+        );";
+
+// Derived Task-wide Round statistics read only typed summary columns. This covering index
+// keeps the batched aggregate off the wide task_rounds rows.
+const ROUND_STATS_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_task_rounds_stats
+        ON task_rounds(
+            task_id,
+            number,
+            started_at_ms,
+            ended_at_ms,
+            settled_received_at_ms,
+            progress_known_steps,
+            progress_completed_steps,
+            has_usage,
+            usage_input_tokens,
+            usage_output_tokens,
+            usage_cache_read_tokens,
+            usage_cache_write_tokens,
+            usage_reasoning_tokens
+        );";
+
+// Partial indexes serve archive retention, archive-filtered Task pages, the per-Task and
+// per-Space Inbox summaries, and attention failure watermarks.
+const PARTIAL_QUERY_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_task_archives_unpruned_confirmed
+        ON task_archives(confirmed_at_ms)
+        WHERE pruned_at_ms IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_messages_inbox_task
+        ON messages(task_id)
+        WHERE in_inbox = 1;
+    CREATE INDEX IF NOT EXISTS idx_messages_inbox_space_task
+        ON messages(space_id, task_id)
+        WHERE in_inbox = 1;
+    CREATE INDEX IF NOT EXISTS idx_tasks_failed_terminal
+        ON tasks(terminal_at_ms, id)
+        WHERE status = 'failed' AND terminal_at_ms IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tasks_unarchived_created
+        ON tasks(created_at_ms, id)
+        WHERE archived_at_ms IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_tasks_archived_created
+        ON tasks(created_at_ms, id)
+        WHERE archived_at_ms IS NOT NULL;";
+
+// Worker bearer authentication looks up a unique credential verifier, and enrollment
+// redemption and retention pruning seek a pairing code's primary key, expiry, or consumption.
+const AUTH_INDEXES: &str = "
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_workers_token_sha256 ON workers(token_sha256);
+    CREATE INDEX IF NOT EXISTS idx_enrollment_codes_expires_at
+        ON enrollment_codes(expires_at_ms);
+    CREATE INDEX IF NOT EXISTS idx_enrollment_codes_consumed_at
+        ON enrollment_codes(consumed_at_ms)
+        WHERE consumed_at_ms IS NOT NULL;";
 
 /// Apply the connection pragmas and create the current schema on an empty database.
 ///
@@ -53,6 +136,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> rusqlite::Result<
         in_transaction(conn, migrate::migrate)?;
         apply(conn, "PRAGMA journal_mode = WAL")?;
     }
+    crate::usage_stats::register_u64_sum(conn)?;
     Ok(())
 }
 
@@ -70,6 +154,11 @@ fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Resu
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(MESSAGING)?;
     tx.execute_batch(PAGE_INDEXES)?;
+    tx.execute_batch(REFERENCE_INDEXES)?;
+    tx.execute_batch(ROUND_USAGE_INDEXES)?;
+    tx.execute_batch(ROUND_STATS_INDEXES)?;
+    tx.execute_batch(PARTIAL_QUERY_INDEXES)?;
+    tx.execute_batch(AUTH_INDEXES)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.

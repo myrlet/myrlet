@@ -1,8 +1,6 @@
 //! Async `HubStore` facade for Worker enrollment, inventory, attributes, and reporting.
 
-use std::collections::HashSet;
-
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use protocol::{
     CreateEnrollmentCodeResponse, HubEventEnvelope, PairWorkerRequest, ProgressReceipt,
@@ -117,7 +115,7 @@ store_facade! {
     {
         reports::record_cancellation_report(conn, &worker_id, &payload, now_ms)
     }
-    unacknowledged_cancels(worker_id: WorkerId, retained_task_ids: Vec<TaskId>)
+    unacknowledged_cancels(worker_id: WorkerId, retained_task_ids: HashSet<TaskId>)
         -> Vec<(TaskId, Option<String>)>
     {
         reports::unacknowledged_cancels(conn, &worker_id, &retained_task_ids)

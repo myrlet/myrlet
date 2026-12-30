@@ -146,17 +146,17 @@
     </section>
     <section class="principle" id="native" aria-labelledby="growth" tabindex="-1">
       <span class="caption">Native execution</span>
-      <h2 id="growth">Room to grow.</h2>
-      <p>We believe agent harnesses are already powerful and will keep getting better. When yours learns a smarter way to plan or delegate, it can use it on your next task.</p>
-      <p>Your agent keeps its tools, skills and subagents. Myrlet reads the harness’s own output without injecting hooks or proxying model calls.</p>
+      <h2 id="growth">Keep your tools.</h2>
+      <p>The <code>worker</code> daemon launches Claude Code, Codex, Pi or an ACP agent in a fresh session. Your agent keeps the tools, skills and subagents configured on that machine.</p>
+      <p>Myrlet reads the harness’s structured output to show progress. It doesn’t inject hooks or proxy model calls.</p>
       <a class="text-link" href="#machines">How it works <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
     <section class="principle" id="machines" aria-labelledby="handoff" tabindex="-1">
       <span class="routes" aria-hidden="true"><svg viewBox="0 0 100 100"><use href="#art-machines"/></svg></span>
-      <h2 id="handoff">Your agents decide.</h2>
-      <p>Your agent sets the requirements. Eligible Workers claim tasks. A preferred machine is a hint, not an assignment.</p>
-      <p>Run Claude Code, Codex, Pi or ACP through the <code>worker</code> daemon. Pull Workers need approved credentials to claim via CLI or Worker MCP. Remote MCP supports optional OAuth 2.1 and directs coordinators to read Space Memory and Board first.</p>
-      <p>Use the CLI for diagnostics (<code>doctor</code>, <code>version</code>) and maintenance (<code>prune</code>, <code>restore</code>). The Web UI is a read-only Task and Schedule monitor.</p>
+      <h2 id="handoff">Who runs the task?</h2>
+      <p>Your agent sets the requirements. One eligible Worker claims the task. A preferred machine is a hint, not an assignment.</p>
+      <p>Cloud agents with approved Worker credentials can claim tasks via the CLI or Worker MCP. Remote MCP supports optional OAuth 2.1 and directs coordinators to read Space Memory and Board first.</p>
+      <p>Use the Web UI as a read-only Task and Schedule monitor. Use the CLI for diagnostics (<code>doctor</code>, <code>version</code>) and maintenance (<code>prune</code>, <code>restore</code>).</p>
       <a class="text-link" href="#away">Beyond the chat <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
     <section class="principle" id="away" aria-labelledby="continuity" tabindex="-1">

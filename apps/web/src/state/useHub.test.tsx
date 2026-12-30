@@ -211,6 +211,17 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(result.current.restoreFailed).toBe(false);
   });
 
+  it("does not carry a restore failure into a new sign-in attempt", async () => {
+    control.snapshot.mockRejectedValueOnce(new Error("Snapshot unavailable"));
+    const { result } = renderHook(() => useHub());
+    await act(async () => {});
+    expect(result.current.restoreFailed).toBe(true);
+    act(() => result.current.showSignIn());
+    expect(result.current.restoreFailed).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.session).toBeNull();
+  });
+
   it("keeps the replacement session when an old capability write returns 401", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);
@@ -265,6 +276,12 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(result.current.session).not.toBeNull();
     expect(result.current.spaces).toBeNull();
     expect(result.current.spacesError).toContain("catalog temporarily unavailable");
+    const previous = result.current.snapshot;
+    await act(() => result.current.reloadSpaces());
+    expect(result.current.spacesError).toBeNull();
+    expect(result.current.spaces).not.toBeNull();
+    expect(result.current.snapshot).toBe(previous);
+    expect(control.spaces).toHaveBeenCalledTimes(2);
   });
 
   it("loads the Space catalog after login and reloads it on a stream resync", async () => {
@@ -319,7 +336,7 @@ describe("useHub Snapshot refresh recovery", () => {
     control.snapshot.mockResolvedValue(snapshot(1));
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     const stream = control.openEvents.mock.calls[0][1];
-    for (const layout of ["workers", "topology", "workers"] as const) {
+    for (const layout of ["list", "topology", "list"] as const) {
       act(() => hook.result.current.view.setLayoutMode(layout));
       for (const kind of ["chat", "documents", "inbox"] as const) act(() => hook.result.current.view.openOverlay(kind));
     }
@@ -352,6 +369,20 @@ describe("useHub Snapshot refresh recovery", () => {
 
     expect(result.current.connection).toBe("connected");
     expect(result.current.snapshot?.generatedAtMs).toBe(2);
+  });
+
+  it("does not call a restore read live if the stream reopened while it was pending", async () => {
+    const initial = deferred<GlobalSnapshot>();
+    control.snapshot.mockReturnValueOnce(initial.promise).mockResolvedValueOnce(snapshot(2));
+    const { result } = renderHook(() => useHub());
+    await act(async () => {});
+    await act(async () => resolveOpenOutcome("ended"));
+    await act(async () => vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS));
+    await act(async () => initial.resolve(snapshot(1)));
+    expect(result.current.connection).toBe("reconnecting");
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    expect(result.current.snapshot?.generatedAtMs).toBe(2);
+    expect(result.current.connection).toBe("connected");
   });
 
   it("re-reads the Snapshot when the SSE stream reconnects", async () => {
@@ -720,18 +751,29 @@ describe("useHub Snapshot freshness", () => {
   });
 
   it("coalesces a reconnect during a read and refreshes visible resources on return", async () => {
+    const loaded = { ...snapshot(1), tasks: [makeSnapshot("task-1")], totalTasks: 1 };
+    control.snapshot.mockResolvedValueOnce(loaded);
     const { result } = renderHook(() => useHub());
-    await connect(result);
+    await act(async () => {});
     await act(async () => result.current.selectTask("task-1"));
     const older = deferred<GlobalSnapshot>();
-    control.snapshot.mockClear().mockReturnValueOnce(older.promise).mockResolvedValue(snapshot(9));
+    const resumed = deferred<GlobalSnapshot>();
+    control.snapshot.mockClear().mockReturnValueOnce(older.promise).mockReturnValueOnce(resumed.promise)
+      .mockResolvedValue(snapshot(9));
     let done!: Promise<void>;
     act(() => { done = result.current.refresh(); });
     await act(async () => resolveOpenOutcome("ended"));
+    expect(control.snapshot.mock.calls[0][1].aborted).toBe(true);
     await act(async () => vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS));
     expect(control.snapshot).toHaveBeenCalledTimes(1);
-    await act(async () => { older.resolve(snapshot(2)); await done; });
+    // Even a transport that finishes the old empty read after abort must not
+    // unmount the canvas or enable writes while the new Snapshot is pending.
+    await act(async () => older.resolve(snapshot(2)));
     expect(control.snapshot).toHaveBeenCalledTimes(2);
+    expect(result.current.snapshot).toBe(loaded);
+    expect(result.current.selectedTask?.id).toBe("task-1");
+    expect(result.current.connection).toBe("reconnecting");
+    await act(async () => { resumed.resolve({ ...loaded, generatedAtMs: 9 }); await done; });
     expect(result.current.snapshot?.generatedAtMs).toBe(9);
     expect(result.current.connection).toBe("connected");
     const revision = result.current.refreshRevision;
@@ -943,6 +985,83 @@ describe("useHub SSE invalidation scope", () => {
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(control.task).toHaveBeenCalledTimes(2);
+  });
+
+  it("coalesces another Task's Activity burst into at most one Snapshot refresh per second", async () => {
+    await selectTaskForHints();
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    for (let index = 0; index < 25; index += 1) {
+      act(() => {
+        streamHandlers?.onEvent({
+          ...envelope(100 + index, "task.activity"),
+          payload: { taskId: "task-2" },
+        });
+      });
+      await act(() => vi.advanceTimersByTimeAsync(100));
+    }
+
+    // The first burst refreshes at 150 ms, then at most once per second.
+    expect(control.snapshot).toHaveBeenCalledTimes(3);
+    expect(control.task).not.toHaveBeenCalled();
+
+    // The final burst still gets a trailing read so its count settles.
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(control.snapshot).toHaveBeenCalledTimes(4);
+    expect(control.task).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selected Task's Activity prompt inside a background throttle window", async () => {
+    await selectTaskForHints();
+    control.snapshot.mockClear();
+    control.task.mockClear();
+
+    await emitEvent({ ...envelope(20, "task.activity"), payload: { taskId: "task-2" } });
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    control.snapshot.mockClear();
+    control.task.mockClear();
+
+    act(() => {
+      streamHandlers?.onEvent(envelope(21, "task.activity"));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(150));
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps lifecycle and terminal transitions prompt inside a background throttle window", async () => {
+    await selectTaskForHints();
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    await emitEvent({ ...envelope(30, "task.activity"), payload: { taskId: "task-2" } });
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    act(() => {
+      streamHandlers?.onEvent({
+        ...envelope(31, "task.lifecycle"),
+        payload: { taskId: "task-2", roundNumber: 1 },
+      });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).not.toHaveBeenCalled();
+
+    control.snapshot.mockClear();
+    act(() => {
+      streamHandlers?.onEvent({ ...envelope(32, "task.finished"), payload: { taskId: "task-2" } });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+    expect(control.tree).toHaveBeenCalledTimes(1);
   });
 
   it("skips a detail hint for another known Task and reads without an ID", async () => {

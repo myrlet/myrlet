@@ -19,6 +19,7 @@ import { allEligibleSlotsFull, matchCapabilities } from "../taskRouting";
 import type { TaskTreeSource } from "../taskIndex";
 
 export type TaskSignalTone =
+  | "unknown"
   | "checking"
   | "missing-capability"
   | "blocked"
@@ -87,7 +88,7 @@ function blockedSignal(blockers: readonly DependencyRow[]): TaskSignal {
   const text = blockers.length === 1
     ? `Blocked by ${first.title === shortId(first.id) ? "1 task" : first.title}`
     : `Blocked by ${blockers.length} tasks`;
-  const details = blockers.slice(0, 2).map(row => `${shortId(row.id)} (${taskStateMeta(row.status).label})`);
+  const details = blockers.slice(0, 2).map(row => `${shortId(row.id)} (${taskStateMeta(row.status)?.label ?? "Unknown"})`);
   const conditions = blockers.slice(0, 2).map(row => DEPENDENCY_LABELS[row.condition]);
   return simpleSignal(text, `${text} · ${details.join(", ")} · Requires ${conditions.join(", ")}`, "blocked");
 }
@@ -243,4 +244,5 @@ export function buildSignal(
     case "cancelled":
       return cancelledSignal(task);
   }
+  return simpleSignal("Unknown status", "Unknown status", "unknown");
 }

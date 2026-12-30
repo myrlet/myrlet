@@ -256,6 +256,148 @@ async fn a_repeating_schedule_advances_to_the_first_whole_interval_after_now() {
 }
 
 #[tokio::test]
+async fn a_recurring_schedule_fires_each_successive_occurrence_once() {
+    let store = HubStore::open_in_memory().unwrap();
+    let interval_ms = 60_000;
+    let first = T0 + interval_ms;
+    let schedule = create(&store, schedule_request("recurring", first, Some(60))).await;
+
+    assert!(!store
+        .fire_schedule(schedule.id.clone(), first)
+        .await
+        .unwrap()
+        .is_empty());
+    let first_task = store
+        .occurrence_task(schedule.id.clone(), first)
+        .await
+        .unwrap()
+        .unwrap();
+    let after_first = store
+        .get_schedule(schedule.id.clone(), Coordinator::admin())
+        .await
+        .unwrap();
+    assert_eq!(after_first.next_trigger_at_ms, Some(first + interval_ms));
+
+    let second = first + interval_ms;
+    assert_eq!(
+        store.due_schedule_ids(second, None).await.unwrap().ids,
+        vec![schedule.id.clone()]
+    );
+    assert!(!store
+        .fire_schedule(schedule.id.clone(), second)
+        .await
+        .unwrap()
+        .is_empty());
+    let second_task = store
+        .occurrence_task(schedule.id.clone(), second)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(first_task, second_task);
+
+    let after_second = store
+        .get_schedule(schedule.id.clone(), Coordinator::admin())
+        .await
+        .unwrap();
+    assert_eq!(after_second.next_trigger_at_ms, Some(second + interval_ms));
+    assert!(store
+        .due_schedule_ids(second, None)
+        .await
+        .unwrap()
+        .ids
+        .is_empty());
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        2
+    );
+}
+
+#[tokio::test]
+async fn pause_skips_missed_occurrences_and_resume_coalesces_them() {
+    let store = HubStore::open_in_memory().unwrap();
+    let interval_ms = 60_000;
+    let first = T0 + interval_ms;
+    let schedule = create(&store, schedule_request("paused", first, Some(60))).await;
+
+    let (paused, _) = store
+        .update_schedule(
+            "pause".into(),
+            schedule.id.clone(),
+            UpdateScheduleRequest {
+                enabled: Some(false),
+                ..Default::default()
+            },
+            Coordinator::admin(),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert!(!paused.enabled);
+    for at in [first, first + interval_ms, first + 2 * interval_ms] {
+        assert!(store
+            .due_schedule_ids(at, None)
+            .await
+            .unwrap()
+            .ids
+            .is_empty());
+    }
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        0
+    );
+
+    let resumed_at = first + 2 * interval_ms + 500;
+    let (resumed, _) = store
+        .update_schedule(
+            "resume".into(),
+            schedule.id.clone(),
+            UpdateScheduleRequest {
+                enabled: Some(true),
+                ..Default::default()
+            },
+            Coordinator::admin(),
+            resumed_at,
+        )
+        .await
+        .unwrap();
+    assert!(resumed.enabled);
+    assert_eq!(resumed.next_trigger_at_ms, Some(first));
+    assert_eq!(
+        store.due_schedule_ids(resumed_at, None).await.unwrap().ids,
+        vec![schedule.id.clone()]
+    );
+
+    assert!(!store
+        .fire_schedule(schedule.id.clone(), resumed_at)
+        .await
+        .unwrap()
+        .is_empty());
+    let after_catch_up = store
+        .get_schedule(schedule.id.clone(), Coordinator::admin())
+        .await
+        .unwrap();
+    assert_eq!(
+        after_catch_up.next_trigger_at_ms,
+        Some(first + 3 * interval_ms)
+    );
+    assert!(store
+        .occurrence_task(schedule.id.clone(), first)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(store
+        .due_schedule_ids(resumed_at, None)
+        .await
+        .unwrap()
+        .ids
+        .is_empty());
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        1
+    );
+}
+
+#[tokio::test]
 async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_record() {
     let store = HubStore::open_in_memory().unwrap();
     let schedule = create(&store, schedule_request("editable", T0 + 10_000, Some(60))).await;
@@ -325,6 +467,62 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
         store.get_schedule(schedule.id, Coordinator::admin()).await,
         Err(StoreError::NotFound)
     ));
+}
+
+#[tokio::test]
+async fn schedule_templates_reject_static_handles() {
+    let store = HubStore::open_in_memory().unwrap();
+    let handle = protocol::TaskHandle::new("scheduled-work").unwrap();
+
+    let mut create_request = schedule_request("handle-create", T0 + 10_000, None);
+    create_request.definition.handle = Some(handle.clone());
+    let rejected = store
+        .create_schedule(
+            "handle-create".into(),
+            create_request,
+            Coordinator::admin(),
+            T0,
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(StoreError::InvalidInput(message))
+            if message == "handle applies only to Task submission, not Schedule capture"
+    ));
+    assert!(store
+        .list_schedules(Coordinator::admin())
+        .await
+        .unwrap()
+        .schedules
+        .is_empty());
+
+    let schedule = create(&store, schedule_request("handle-update", T0 + 20_000, None)).await;
+    let mut updated_definition = schedule.definition.clone();
+    updated_definition.handle = Some(handle);
+    let rejected = store
+        .update_schedule(
+            "handle-update".into(),
+            schedule.id.clone(),
+            UpdateScheduleRequest {
+                definition: Some(updated_definition),
+                ..Default::default()
+            },
+            Coordinator::admin(),
+            T0 + 1,
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(StoreError::InvalidInput(message))
+            if message == "handle applies only to Task submission, not Schedule capture"
+    ));
+    assert_eq!(
+        store
+            .get_schedule(schedule.id.clone(), Coordinator::admin())
+            .await
+            .unwrap(),
+        schedule
+    );
 }
 
 #[tokio::test]

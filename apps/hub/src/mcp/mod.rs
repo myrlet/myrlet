@@ -13,14 +13,15 @@ mod tools;
 
 use axum::http::HeaderMap;
 use protocol::{
-    error_response, initialize_result_with_capabilities, logging_set_level, message_id,
-    success_response, tool_call_parameters, tool_result, ApiCredentialTier, McpMode,
-    RuntimeSettings, MCP_NOTIFICATION_DISCLOSURE,
+    error_response, initialize_result_with_capabilities, logging_set_level,
+    mcp_initialization_instructions, message_id, success_response, tool_call_parameters,
+    tool_result, ApiCredentialTier, McpMode, McpTool, RuntimeSettings,
 };
 use serde_json::{json, Value};
 
 use crate::auth::extract_bearer;
 use crate::error::ApiError;
+use crate::http::run_bounded;
 use crate::state::HubState;
 
 /// The authenticated Remote MCP caller identity.
@@ -146,8 +147,16 @@ pub(crate) async fn authenticate(
             &runtime.mcp_oauth_allowed_emails.value,
         )
         .await
-        .map_err(|_| ApiError::unauthorized())?;
+        .map_err(oauth_authentication_error)?;
     Ok(McpCaller::OAuth(subject))
+}
+
+fn oauth_authentication_error(error: oauth::VerifyError) -> ApiError {
+    if error.is_overloaded() {
+        ApiError::service_unavailable()
+    } else {
+        ApiError::unauthorized()
+    }
 }
 
 /// Refusal for Worker-execution MCP while that Worker has a live WSS connection.
@@ -186,10 +195,10 @@ pub(crate) async fn handle_message(
     caller: &McpCaller,
     mode: McpMode,
     message: Value,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, ApiError> {
     let (batch, entries) = match message {
         Value::Array(entries) if entries.len() > protocol::MCP_MAX_BATCH_ITEMS => {
-            return protocol::reject_mcp_batch(&entries);
+            return Ok(protocol::reject_mcp_batch(&entries));
         }
         Value::Array(entries) if !entries.is_empty() => (true, entries),
         other => (false, vec![other]),
@@ -217,15 +226,45 @@ pub(crate) async fn handle_message(
                 }
             }
         };
-        if let Some(response) = handle_single(state, caller, effective, entry).await {
+        let response = if has_own_command_admission(&entry) {
+            handle_single(state, headers, caller, effective, entry).await
+        } else {
+            run_bounded(state.clone(), async {
+                Ok(handle_single(state, headers, caller, effective, entry).await)
+            })
+            .await?
+        };
+        if let Some(response) = response {
             responses.push(response);
         }
     }
-    responses.finish()
+    Ok(responses.finish())
+}
+
+/// Watches, live controls and detached relays acquire their own permits.
+fn has_own_command_admission(entry: &Value) -> bool {
+    match entry.get("method").and_then(Value::as_str) {
+        Some("tools/call") => entry
+            .pointer("/params/name")
+            .and_then(Value::as_str)
+            .and_then(McpTool::parse)
+            .is_some_and(|tool| {
+                matches!(
+                    tool,
+                    McpTool::AppendTask
+                        | McpTool::CloseTask
+                        | McpTool::WatchAttention
+                        | McpTool::AnswerMessage
+                        | McpTool::ChatPost
+                )
+            }),
+        _ => false,
+    }
 }
 
 async fn handle_single(
     state: &HubState,
+    headers: &HeaderMap,
     caller: &McpCaller,
     mode: McpMode,
     message: Value,
@@ -255,10 +294,8 @@ async fn handle_single(
         ));
     };
     let params = object.get("params");
-    let Some(id) = id else {
-        // Notifications never receive a JSON-RPC response.
-        return None;
-    };
+    // Notifications never receive a JSON-RPC response.
+    let id = id?;
     match method {
         "initialize" => match initialize(params, caller.is_worker()) {
             Ok(result) => Some(success_response(id, result)),
@@ -278,16 +315,14 @@ async fn handle_single(
         )),
         "tools/call" => Some(tool_call(state, caller, mode, id, params).await),
         "events/list" | "events/subscribe" | "events/unsubscribe" => {
-            Some(events::handle(state, caller, id, method, params).await)
+            Some(events::handle(state, headers, caller, mode, id, method, params).await)
         }
         _ => Some(error_response(id, -32601, "Method not found")),
     }
 }
 
 fn initialize(params: Option<&Value>, worker: bool) -> Result<Value, (i64, String)> {
-    let instructions = format!(
-        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. The Hub executes these tools in-process under the configured mcp.mode. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state). {MCP_NOTIFICATION_DISCLOSURE}"
-    );
+    let instructions = mcp_initialization_instructions();
     // Worker-only callers neither receive live notifications nor create event subscriptions.
     let advertise_notifications = !worker;
     initialize_result_with_capabilities(

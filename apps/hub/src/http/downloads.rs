@@ -144,7 +144,10 @@ async fn artifact_response(
             .map_err(|_| ApiError::internal())?,
     );
     Ok(Download {
-        body: DownloadBody::Bytes(artifact.bytes),
+        body: DownloadBody::File {
+            file: artifact.file,
+            length: artifact.size_bytes,
+        },
         headers,
     })
 }

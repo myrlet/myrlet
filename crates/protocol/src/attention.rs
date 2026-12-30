@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::chat::{MessageSenderKind, SpaceMessage};
 use crate::id::{SpaceId, TaskId, WorkerId};
@@ -143,7 +143,7 @@ impl From<SpaceMessage> for WatchChatMention {
 }
 
 /// The kind of Worker attention event an attention wait observed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchWorkerEventKind {
     Offline,
@@ -160,7 +160,7 @@ impl WatchWorkerEventKind {
 }
 
 /// One Worker connectivity or approval event observed by an attention wait.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchWorkerEvent {
     pub worker_id: WorkerId,
@@ -197,6 +197,10 @@ pub struct WatchDecision {
     /// Cursor of the newest Inbox message in this decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_cursor: Option<String>,
+    /// Opaque continuation for an attention scan that stopped at its fixed budget;
+    /// pass it back to the next `myrlet_watch_attention` call to resume the same scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<String>,
     /// Why the condition can no longer occur; present only for `unavailable`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -225,6 +229,7 @@ impl WatchDecision {
             chat_mentions: Vec::new(),
             workers: Vec::new(),
             inbox_cursor: None,
+            continuation: None,
             reason: None,
             event_seq: None,
             epoch_id: None,
@@ -316,6 +321,12 @@ impl WatchDecision {
         self
     }
 
+    /// Attach an opaque continuation for a budget-bounded attention scan.
+    pub fn with_continuation(mut self, continuation: Option<String>) -> Self {
+        self.continuation = continuation;
+        self
+    }
+
     pub fn timed_out(&self) -> bool {
         self.outcome == WatchOutcome::Timeout
     }
@@ -398,6 +409,20 @@ pub struct WatchWorkerTracker {
 impl WatchWorkerTracker {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The compact connectivity and approval baseline for every known Worker.
+    pub fn baselines(&self) -> HashMap<WorkerId, WatchWorkerBaseline> {
+        self.known.clone()
+    }
+
+    /// Restore an armed baseline captured by a continuation cursor.
+    pub fn restore(
+        &mut self,
+        baselines: impl IntoIterator<Item = (WorkerId, WatchWorkerBaseline)>,
+    ) {
+        self.known = baselines.into_iter().collect();
+        self.armed = true;
     }
 
     /// Establish the initial baseline without emitting events.

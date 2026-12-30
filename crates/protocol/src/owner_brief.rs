@@ -6,6 +6,7 @@
 
 mod build;
 mod inbox;
+mod mentions;
 mod types;
 
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod tests;
 
 pub use build::*;
 pub use inbox::*;
+pub use mentions::*;
 pub use types::*;
 
 /// Maximum recent `@owner`/`@admin` Space Chat messages carried by one brief.
@@ -27,3 +29,13 @@ pub const OWNER_BRIEF_INBOX_PAGE_LIMIT: usize = 10;
 pub const OWNER_BRIEF_INBOX_RECORD_LIMIT: usize = 500;
 /// Wall-clock budget between Inbox page reads before returning a truncated brief.
 pub const OWNER_BRIEF_INBOX_TIME_BUDGET_MS: u64 = 10_000;
+/// Maximum distinct Spaces scanned for recent Owner mentions by one brief.
+pub const OWNER_BRIEF_MENTION_SPACE_LIMIT: usize = 10;
+/// Maximum Space Chat pages read for recent Owner mentions by one brief.
+pub const OWNER_BRIEF_MENTION_PAGE_LIMIT: usize = 10;
+/// Maximum Space Chat messages inspected for recent Owner mentions by one brief.
+pub const OWNER_BRIEF_MENTION_RECORD_LIMIT: usize = 500;
+/// Approximate byte budget for recent Owner mention input and retained output.
+pub const OWNER_BRIEF_RECENT_MENTION_BYTE_LIMIT: usize = 64 * 1024;
+/// Wall-clock budget between Space Chat page reads before returning a truncated brief.
+pub const OWNER_BRIEF_MENTION_TIME_BUDGET_MS: u64 = 10_000;

@@ -48,7 +48,7 @@ export const countStatuses = (
     cancelled: 0,
   };
   for (const task of tasks) {
-    counts[task.status] += 1;
+    if (Object.hasOwn(counts, task.status)) counts[task.status] += 1;
   }
   return counts;
 };

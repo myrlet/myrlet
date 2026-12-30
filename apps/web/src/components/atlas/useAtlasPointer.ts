@@ -11,7 +11,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import type { AtlasPosition, AtlasView } from "../workAtlasLayout";
 import type { AtlasOffsets } from "./atlasOffsets";
-import { DRAG_THRESHOLD, panBy, settleOffset } from "./atlasViewport";
+import { DRAG_THRESHOLD, panBy, scaleAroundPoint, settleOffset } from "./atlasViewport";
 
 type DragState =
   | {
@@ -71,8 +71,28 @@ export function useAtlasPointer({
   const [nodeDragId, setNodeDragId] = useState<string | null>(null);
   const dragRef = useRef<DragState | null>(null);
 
+  // Two contacts take over an uncommitted card drag. Use incremental
+  // midpoints so lifting either finger continues as an ordinary pan.
+  const touches = useRef(new Map<number, AtlasPosition>());
   const handlePointerDown = (event: ReactPointerEvent<HTMLElement>): void => {
-    if (event.button !== 0 || event.isPrimary === false) return;
+    if (event.button !== 0) return;
+    if (event.pointerType === "touch" && touches.current.size === 1) {
+      const [first] = touches.current.keys();
+      const drag = dragRef.current;
+      if (drag?.mode === "node") {
+        if (drag.frame !== null) cancelAnimationFrame(drag.frame);
+        if (drag.active) setOffsets(drag.initial);
+        setNodeDragId(null);
+      }
+      touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      event.currentTarget.setPointerCapture(first);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      dragRef.current = { mode: "canvas", pointerId: first, startX: 0, startY: 0,
+        startPanX: view.panX, startPanY: view.panY, moved: true };
+      setPanning(true);
+      return;
+    }
+    if (event.isPrimary === false) return;
     const target = event.target as HTMLElement;
     if (
       target.closest(
@@ -81,6 +101,7 @@ export function useAtlasPointer({
     ) {
       return;
     }
+    if (event.pointerType === "touch") touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const nodeElement = target.closest<HTMLElement>(".atlas-node");
     const taskId = nodeElement?.dataset.taskId;
     if (taskId) {
@@ -134,6 +155,24 @@ export function useAtlasPointer({
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLElement>): void => {
+    const points = touches.current;
+    const point = points.get(event.pointerId);
+    if (point) {
+      const dx = event.clientX - point.x, dy = event.clientY - point.y;
+      if (points.size === 2) {
+        const [a, b] = points.values();
+        const rect = event.currentTarget.getBoundingClientRect();
+        const x = (a.x + b.x) / 2 - rect.left, y = (a.y + b.y) / 2 - rect.top;
+        const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        point.x = event.clientX;
+        point.y = event.clientY;
+        const ratio = Math.hypot(a.x - b.x, a.y - b.y) / distance;
+        setView(previous => panBy(scaleAroundPoint(previous, x, y, previous.scale * ratio), dx / 2, dy / 2));
+        return;
+      }
+      point.x = event.clientX;
+      point.y = event.clientY;
+    }
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const rawX = event.clientX - drag.startX;
@@ -166,6 +205,7 @@ export function useAtlasPointer({
   };
 
   const cancelDrag = useCallback(() => {
+    touches.current.clear();
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
@@ -199,6 +239,12 @@ export function useAtlasPointer({
 
   const finishDrag = (event: ReactPointerEvent<HTMLElement>, commit: boolean): void => {
     const drag = dragRef.current;
+    if (touches.current.delete(event.pointerId) && touches.current.size && drag?.mode === "canvas") {
+      const [[pointerId, point]] = touches.current;
+      dragRef.current = { ...drag, pointerId, startX: point.x, startY: point.y,
+        startPanX: view.panX, startPanY: view.panY };
+      return;
+    }
     if (!drag || drag.pointerId !== event.pointerId) return;
     if (!commit) return cancelDrag();
     // A coalesced stream can deliver the final coordinates only on release.

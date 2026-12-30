@@ -19,7 +19,7 @@ pub use read::{
 };
 pub use tasks::TasksCommand;
 pub use update::{
-    UpdateCommand, WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
+    RoleUpdate, UpdateCommand, WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
 };
 
 /// Shells supported by `myrlet completions`.
@@ -115,6 +115,8 @@ pub enum Command {
     OwnerBrief {
         /// Opaque Inbox cursor to continue scanning older Inbox decisions.
         inbox_cursor: Option<String>,
+        /// Opaque cursor to continue scanning older Space Chat owner mentions.
+        mentions_cursor: Option<String>,
     },
     /// Send one explicit `webhook.test` event to a configured outbound webhook.
     WebhookTest {
@@ -122,6 +124,9 @@ pub enum Command {
     },
     Delete(DeleteCommand),
     Tasks(TasksCommand),
+    Brief {
+        space_id: Option<protocol::SpaceId>,
+    },
     Stats {
         usage: bool,
         space_id: Option<protocol::SpaceId>,
@@ -175,6 +180,7 @@ impl Command {
             | Self::List(_)
             | Self::Show(_)
             | Self::Download(_)
+            | Self::Brief { .. }
             | Self::Stats { .. }
             | Self::Watch { .. }
             | Self::Doctor

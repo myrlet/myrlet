@@ -566,6 +566,174 @@ async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_pri
 }
 
 #[tokio::test]
+async fn task_owner_and_admin_mentions_escalate_into_shared_inbox_and_emit_invalidations() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = claimed_task(
+        &hub,
+        &credential,
+        &connection,
+        "chat-escalation",
+        json!({"title": "Escalation", "prompt": "p"}),
+    )
+    .await;
+    let (owner_worker, owner_credential) = hub.pair().await;
+    hub.set_tier(&owner_worker, "owner").await;
+    hub.approve(&owner_worker).await;
+
+    let mut admin_stream = open_events(&hub, ADMIN).await;
+    let mut owner_stream = open_events(&hub, &owner_credential).await;
+
+    for (key, markdown, target) in [
+        (
+            "chat-owner-escalation",
+            "owner please advise @owner",
+            "owner",
+        ),
+        (
+            "chat-admin-escalation",
+            "admin please advise @admin",
+            "admin",
+        ),
+    ] {
+        let (status, created) = hub
+            .request(
+                "POST",
+                "/v1/spaces/general/messages",
+                Some(&credential),
+                Some(key),
+                Some(&json!({"markdown": markdown, "fromTaskId": task_id}).to_string()),
+            )
+            .await;
+        assert_eq!(status, 201, "{created}");
+        assert_eq!(created["senderKind"], "task");
+        assert_eq!(created["inInbox"], true);
+        assert_eq!(created["mentions"], json!([target]));
+        assert_eq!(
+            created["deliveries"],
+            json!([{"target": target, "outcome": "inbox"}])
+        );
+        // The committed row publishes one invalidation followed by the unified chat and
+        // Inbox attention notifications to both Admin and Owner-tier global readers.
+        for stream in [&mut admin_stream, &mut owner_stream] {
+            let changed = stream
+                .next(Duration::from_secs(2))
+                .await
+                .expect("escalation invalidation")
+                .expect("event frame");
+            assert_eq!(changed["kind"], "inbox.changed");
+            assert_eq!(changed["payload"], json!({}));
+            let chat_notice = stream
+                .next(Duration::from_secs(2))
+                .await
+                .expect("chat owner-mention notification")
+                .expect("event frame");
+            assert_eq!(chat_notice["kind"], "chat.owner_mentioned");
+            assert_eq!(chat_notice["payload"]["data"]["message_id"], created["id"]);
+            assert_eq!(chat_notice["payload"]["data"]["mentions"], json!([target]));
+            let inbox_notice = stream
+                .next(Duration::from_secs(2))
+                .await
+                .expect("inbox attention notification")
+                .expect("event frame");
+            assert_eq!(inbox_notice["kind"], "inbox.attention_required");
+            assert_eq!(inbox_notice["payload"]["data"]["message_id"], created["id"]);
+            assert_eq!(
+                inbox_notice["payload"]["data"]["attention_kind"],
+                "unread_message"
+            );
+        }
+        let detail = hub
+            .get_admin(&format!("/v1/inbox/{}", created["id"].as_str().unwrap()))
+            .await;
+        assert_eq!(detail.0, 200, "{}", detail.1);
+        assert_eq!(detail.1["taskId"], task_id);
+        assert_eq!(detail.1["senderWorkerId"], worker_id);
+        assert_eq!(detail.1["markdown"], markdown);
+        assert!(detail.1["readAtMs"].is_null());
+        assert!(detail.1.get("decision").is_none());
+    }
+    assert_no_control_frame(&mut socket).await;
+
+    // Mentions inside an inline code span are documentation, not escalations.
+    let (status, code_only) = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("chat-code-span-mentions"),
+            Some(
+                &json!({
+                    "markdown": "documentation for `@owner` and `@admin`",
+                    "fromTaskId": task_id,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, 201, "{code_only}");
+    assert_eq!(code_only["inInbox"], false);
+    assert_eq!(code_only["mentions"], json!([]));
+    assert_eq!(code_only["deliveries"], json!([]));
+    for stream in [&mut admin_stream, &mut owner_stream] {
+        assert!(matches!(
+            stream.next(Duration::from_millis(150)).await,
+            Err(SseOutcome::TimedOut)
+        ));
+    }
+
+    // Standalone Admin and Owner posts stay out of the Inbox and emit only the attention hint.
+    for (key, token, sender_kind) in [
+        ("chat-standalone-admin-admin", ADMIN, "admin"),
+        (
+            "chat-standalone-owner-owner",
+            owner_credential.as_str(),
+            "owner",
+        ),
+    ] {
+        let (status, standalone) = hub
+            .request(
+                "POST",
+                "/v1/spaces/general/messages",
+                Some(token),
+                Some(key),
+                Some(r#"{"markdown":"operator note @admin"}"#),
+            )
+            .await;
+        assert_eq!(status, 201, "{standalone}");
+        assert_eq!(standalone["senderKind"], sender_kind);
+        assert_eq!(standalone["inInbox"], false);
+        assert_eq!(
+            standalone["deliveries"],
+            json!([{"target": "admin", "outcome": "attention"}])
+        );
+        for stream in [&mut admin_stream, &mut owner_stream] {
+            let changed = stream
+                .next(Duration::from_secs(2))
+                .await
+                .expect("attention invalidation")
+                .expect("event frame");
+            assert_eq!(changed["kind"], "inbox.changed");
+            let mention = stream
+                .next(Duration::from_secs(2))
+                .await
+                .expect("chat owner-mention notification")
+                .expect("event frame");
+            assert_eq!(mention["kind"], "chat.owner_mentioned");
+            assert_eq!(mention["payload"]["data"]["message_id"], standalone["id"]);
+        }
+    }
+
+    // Shared Inbox holds only the two Task escalations; Space Chat shows every post.
+    let inbox = hub.get_admin("/v1/inbox").await;
+    assert_eq!(inbox.0, 200, "{}", inbox.1);
+    assert_eq!(inbox.1["messages"].as_array().unwrap().len(), 2);
+    let chat = hub.get_as("/v1/spaces/general/messages", &credential).await;
+    assert_eq!(chat.0, 200, "{}", chat.1);
+    assert_eq!(chat.1["messages"].as_array().unwrap().len(), 5);
+}
+
+#[tokio::test]
 async fn role_mentions_route_live_rotations_and_ignore_code_spans() {
     let hub = start().await;
     let put_role = hub
@@ -722,6 +890,156 @@ async fn role_mentions_route_live_rotations_and_ignore_code_spans() {
 }
 
 #[tokio::test]
+async fn mixed_mentions_record_every_target_kind_and_delivery_outcome_in_one_message() {
+    let hub = start().await;
+    let put_role = hub
+        .request(
+            "PUT",
+            "/v1/roles/pr-reviewer",
+            Some(ADMIN),
+            None,
+            Some(r#"{"execution":{"completionPolicy":"manual"}}"#),
+        )
+        .await;
+    assert_eq!(put_role.0, 200, "{}", put_role.1);
+
+    let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =
+        hub.enrolled().await;
+    let (role_worker, role_credential, mut role_socket, role_connection) = hub.enrolled().await;
+    let (handle_worker, handle_credential, mut handle_socket, handle_connection) =
+        hub.enrolled().await;
+
+    let source_task = claimed_task(
+        &hub,
+        &sender_credential,
+        &sender_connection,
+        "mixed-source",
+        json!({"title": "Source", "prompt": "p"}),
+    )
+    .await;
+    let role_task = claimed_task(
+        &hub,
+        &role_credential,
+        &role_connection,
+        "mixed-role",
+        json!({"title": "Role reviewer", "prompt": "p", "role": "pr-reviewer"}),
+    )
+    .await;
+    hub.set_task_status(&role_task, "running").await;
+    let handle_task = claimed_task(
+        &hub,
+        &handle_credential,
+        &handle_connection,
+        "mixed-handle",
+        json!({"title": "Handle reviewer", "prompt": "p", "handle": "review-a"}),
+    )
+    .await;
+
+    let finished = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("mixed-finished"),
+            Some(&json!({"title": "Finished", "prompt": "p"}).to_string()),
+        )
+        .await;
+    assert_eq!(finished.0, 201, "{}", finished.1);
+    let finished_id = finished.1["task"]["id"].as_str().unwrap().to_owned();
+    let cancelled = hub
+        .post_admin(
+            &format!("/v1/tasks/{finished_id}/cancel"),
+            Some("mixed-cancel"),
+            Some(r#"{}"#),
+        )
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+
+    let queued = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("mixed-queued"),
+            Some(&json!({"title": "Queued", "prompt": "p"}).to_string()),
+        )
+        .await;
+    assert_eq!(queued.0, 201, "{}", queued.1);
+    let queued_id = queued.1["task"]["id"].as_str().unwrap().to_owned();
+
+    let body = json!({
+        "markdown": format!(
+            "@task:{queued_id} @role:pr-reviewer @review-a @task:{finished_id} @owner"
+        ),
+        "fromTaskId": source_task,
+    })
+    .to_string();
+    let request = spawn_chat_post(
+        &hub,
+        "general",
+        sender_credential.clone(),
+        "mixed-outcomes".into(),
+        body,
+    );
+
+    let role_frame = next_control(&mut role_socket).await;
+    assert_eq!(role_frame["payload"]["taskId"], role_task);
+    let role_request_id = role_frame["payload"]["requestId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    reply_control(&mut role_socket, &role_worker, &role_frame, "accepted").await;
+
+    let handle_frame = next_control(&mut handle_socket).await;
+    assert_eq!(handle_frame["payload"]["taskId"], handle_task);
+    let handle_request_id = handle_frame["payload"]["requestId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    reply_control(
+        &mut handle_socket,
+        &handle_worker,
+        &handle_frame,
+        "accepted",
+    )
+    .await;
+
+    let (status, message) = request.await.unwrap();
+    assert_eq!(status, 201, "{}", message);
+    assert_eq!(
+        message["mentions"],
+        json!([
+            format!("task:{queued_id}"),
+            "role:pr-reviewer",
+            "review-a",
+            format!("task:{finished_id}"),
+            "owner"
+        ])
+    );
+    assert_eq!(message["inInbox"], true);
+    assert_eq!(
+        message["deliveries"],
+        json!([
+            {"target": format!("task:{queued_id}"), "outcome": "rejected"},
+            {
+                "target": "role:pr-reviewer",
+                "outcome": "appended",
+                "requestId": role_request_id,
+            },
+            {
+                "target": "review-a",
+                "outcome": "appended",
+                "requestId": handle_request_id,
+            },
+            {"target": format!("task:{finished_id}"), "outcome": "skipped_finished"},
+            {"target": "owner", "outcome": "inbox"},
+        ])
+    );
+
+    let inbox = hub.get_admin("/v1/inbox").await;
+    assert_eq!(inbox.0, 200, "{}", inbox.1);
+    assert_eq!(inbox.1["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(inbox.1["messages"][0]["id"], message["id"]);
+    assert_no_control_frame(&mut sender_socket).await;
+}
+
+#[tokio::test]
 async fn chat_decision_answer_via_inbox_round_trips_into_the_space_timeline() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
@@ -786,7 +1104,7 @@ async fn space_chat_authorization_and_rate_guard_hold() {
     let ops = json!({"id": "ops", "name": "Ops"}).to_string();
     assert_eq!(hub.post_admin("/v1/spaces", None, Some(&ops)).await.0, 201);
 
-    let (sender_worker, sender_credential, _sender_socket, sender_connection) =
+    let (sender_worker, sender_credential, mut sender_socket, sender_connection) =
         hub.enrolled().await;
     let (target_worker, target_credential, mut target_socket, target_connection) =
         hub.enrolled().await;
@@ -906,4 +1224,24 @@ async fn space_chat_authorization_and_rate_guard_hold() {
     assert_eq!(limited.1["deliveries"][0]["outcome"], "rate_limited");
     assert!(limited.1["deliveries"][0].get("requestId").is_none());
     assert_no_control_frame(&mut target_socket).await;
+
+    let reverse = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&target_credential),
+            Some("rate-reverse"),
+            Some(
+                &json!({
+                    "markdown": format!("pong @task:{sender_task}"),
+                    "fromTaskId": target_task,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(reverse.0, 201, "{}", reverse.1);
+    assert_eq!(reverse.1["deliveries"][0]["outcome"], "rate_limited");
+    assert!(reverse.1["deliveries"][0].get("requestId").is_none());
+    assert_no_control_frame(&mut sender_socket).await;
 }

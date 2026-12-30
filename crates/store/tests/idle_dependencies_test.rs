@@ -554,3 +554,140 @@ async fn concurrent_idle_settlements_promote_a_dependent_exactly_once() {
     assert_eq!(promoted.status, TaskStatus::Queued);
     assert!(promoted.blocked_by.is_empty());
 }
+
+#[tokio::test]
+async fn a_failed_prerequisite_keeps_earlier_idle_satisfaction_but_blocks_finished_dependents() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+
+    let prereq = submit(&store, "prereq", manual_definition("Prereq")).await;
+    let idle_dep = submit(&store, "idle-dep", {
+        let mut def = definition("Idle dependent");
+        def.dependencies = vec![Dependency::idle(prereq.clone())];
+        def
+    })
+    .await;
+    let finished_dep = submit(&store, "finished-dep", {
+        let mut def = definition("Finished dependent");
+        def.dependencies = vec![Dependency::finished(prereq.clone())];
+        def
+    })
+    .await;
+    claim_as(&store, worker.clone(), &prereq).await;
+    store
+        .report_lifecycle(worker.clone(), prereq.clone(), begin_first(T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker.clone(),
+            prereq.clone(),
+            settle_idle(2, 1, T0 + 2),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(idle_dep.clone()).await.unwrap().status,
+        TaskStatus::Queued
+    );
+    assert_eq!(
+        store.get_task(finished_dep.clone()).await.unwrap().status,
+        TaskStatus::Held
+    );
+
+    // A later Round can fail; the earlier durable idle Round still satisfies `idle`.
+    store
+        .report_lifecycle(
+            worker.clone(),
+            prereq.clone(),
+            report(
+                3,
+                T0 + 3,
+                LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("req_2".into()),
+                },
+            ),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    let (_, failed_events) = store
+        .report_lifecycle(
+            worker.clone(),
+            prereq.clone(),
+            report(
+                4,
+                T0 + 4,
+                LifecycleEvent::Settle {
+                    round_number: 2,
+                    reason: RoundEndReason::Terminated,
+                },
+            ),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(prereq.clone()).await.unwrap().status,
+        TaskStatus::Failed
+    );
+    assert!(!failed_events
+        .iter()
+        .any(|event| event.kind == "task.queued"));
+    assert_eq!(
+        store.get_task(idle_dep.clone()).await.unwrap().status,
+        TaskStatus::Queued
+    );
+    let finished_held = store.get_task(finished_dep.clone()).await.unwrap();
+    assert_eq!(finished_held.status, TaskStatus::Held);
+    assert_eq!(finished_held.blocked_by[0].status, TaskStatus::Failed);
+    assert_eq!(
+        finished_held.blocked_by[0].condition,
+        DependencyCondition::Finished
+    );
+
+    // New dependents evaluated after failure use the same durable facts.
+    let late_idle = submit(&store, "late-idle", {
+        let mut def = definition("Late idle dependent");
+        def.dependencies = vec![Dependency::idle(prereq.clone())];
+        def
+    })
+    .await;
+    let late_finished = submit(&store, "late-finished", {
+        let mut def = definition("Late finished dependent");
+        def.dependencies = vec![Dependency::finished(prereq.clone())];
+        def
+    })
+    .await;
+    assert_eq!(
+        store.get_task(late_idle).await.unwrap().status,
+        TaskStatus::Queued
+    );
+    let late_finished = store.get_task(late_finished).await.unwrap();
+    assert_eq!(late_finished.status, TaskStatus::Held);
+    assert_eq!(late_finished.blocked_by[0].status, TaskStatus::Failed);
+
+    // Finish drains the failed claim without changing either dependency outcome.
+    store
+        .report_lifecycle(
+            worker,
+            prereq.clone(),
+            report(5, T0 + 5, LifecycleEvent::Finish),
+            T0 + 5,
+        )
+        .await
+        .unwrap();
+    let drained = store.get_task(prereq).await.unwrap();
+    assert_eq!(drained.status, TaskStatus::Failed);
+    assert_eq!(drained.claim_released_at_ms, Some(T0 + 5));
+    assert_eq!(
+        store.get_task(idle_dep).await.unwrap().status,
+        TaskStatus::Queued
+    );
+    assert_eq!(
+        store.get_task(finished_dep).await.unwrap().status,
+        TaskStatus::Held
+    );
+}

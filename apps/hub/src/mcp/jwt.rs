@@ -107,8 +107,8 @@ pub fn parse_jwks(value: &Value) -> Result<Vec<Jwk>, String> {
         .ok_or_else(|| "JWKS document has no keys array".to_owned())?;
     Ok(keys
         .iter()
-        .take(MAX_JWKS_KEYS)
         .filter_map(parse_jwk)
+        .take(MAX_JWKS_KEYS)
         .collect())
 }
 
@@ -383,5 +383,40 @@ mod tests {
         assert_eq!(keys.len(), 2);
         assert!(matches!(keys[0].key, JwkKey::Rsa { .. }));
         assert!(matches!(keys[1].key, JwkKey::EcP256 { .. }));
+    }
+
+    #[test]
+    fn jwks_filtering_happens_before_the_key_cap() {
+        let unsupported = json!({"kty": "oct", "k": "AQAB"});
+        let malformed = json!({"kty": "RSA", "n": "", "e": "AQAB"});
+        let mut raw = (0..MAX_JWKS_KEYS)
+            .map(|index| {
+                if index % 2 == 0 {
+                    unsupported.clone()
+                } else {
+                    malformed.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        raw.push(json!({"kty": "RSA", "n": "AQAB", "e": "AQAB"}));
+        raw.push(json!({
+            "kty": "EC",
+            "crv": "P-256",
+            "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "y": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }));
+
+        let keys = parse_jwks(&json!({"keys": raw})).unwrap();
+
+        assert_eq!(keys.len(), 2);
+        assert!(matches!(keys[0].key, JwkKey::Rsa { .. }));
+        assert!(matches!(keys[1].key, JwkKey::EcP256 { .. }));
+    }
+
+    #[test]
+    fn jwks_cap_limits_supported_keys_after_filtering() {
+        let valid = json!({"kty": "RSA", "n": "AQAB", "e": "AQAB"});
+        let keys = parse_jwks(&json!({"keys": vec![valid; MAX_JWKS_KEYS + 1]})).unwrap();
+        assert_eq!(keys.len(), MAX_JWKS_KEYS);
     }
 }

@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import type { PromptSummary, WorkerRecord } from "../../api/types";
 import { workerLabel } from "../../model/workerPresence";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
+import { revealSettingsSelection } from "../../shared/ui/SettingsDialog";
 
 type ScopeKind = "hub" | "space" | "worker" | "named";
 
@@ -72,6 +73,7 @@ function ScopeRow({ target, summary, unsaved, selection, onSelect }: ScopeRowPro
   return (
     <button
       type="button"
+      ref={active ? revealSettingsSelection : undefined}
       className="prompts-scope-row"
       data-active={active ? "true" : undefined}
       aria-current={active ? "true" : undefined}

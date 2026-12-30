@@ -11,7 +11,7 @@ use protocol::PutPromptRequest;
 use crate::auth::{require_admin, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_bounded_json, run_bounded};
+use crate::http::{run_bounded, run_command, run_command_response};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::prompt_changed;
 
@@ -20,7 +20,10 @@ pub async fn list_prompts(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    Ok(Json(state.store.list_prompts().await?).into_response())
+    run_command_response(&state, async {
+        Ok(Json(state.store.list_prompts().await?).into_response())
+    })
+    .await
 }
 
 pub async fn get_prompt(
@@ -29,7 +32,10 @@ pub async fn get_prompt(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    Ok(Json(state.store.get_prompt(id).await?).into_response())
+    run_command_response(&state, async {
+        Ok(Json(state.store.get_prompt(id).await?).into_response())
+    })
+    .await
 }
 
 pub async fn put_prompt(
@@ -39,12 +45,16 @@ pub async fn put_prompt(
     body: Body,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: PutPromptRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let prompt = state.store.put_prompt(id, request, now_ms()).await?;
-        prompt_changed(&state, &prompt.id);
-        Ok(Json(prompt).into_response())
-    })
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: PutPromptRequest| async move {
+            let prompt = state.store.put_prompt(id, request, now_ms()).await?;
+            prompt_changed(&state, &prompt.id);
+            Ok(Json(prompt).into_response())
+        },
+    )
     .await
 }
 

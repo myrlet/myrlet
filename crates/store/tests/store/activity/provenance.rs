@@ -26,15 +26,7 @@ async fn activity_is_task_scoped_and_not_filtered_by_round() {
 async fn activity_round_provenance_is_optional_immutable_and_task_global() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let record = submit(&store, "provenance", manual_definition("provenance")).await;
-    store
-        .claim_task(worker(), claim(&record.id), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(worker(), record.id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
+    let record = claimed(&store, manual_definition("provenance"), "provenance").await;
     let with_round = |seq: u64, text: &str, round: Option<u32>| {
         let mut item = prompt(seq, text);
         item.round_number = round;
@@ -130,31 +122,7 @@ async fn activity_round_provenance_is_optional_immutable_and_task_global() {
 
     // Round 2 starts; a late Round 1 update still keeps Round 1 and the next item takes
     // Round 2, while the Task-global sequence continues without a per-Round reset.
-    store
-        .report_lifecycle(
-            worker(),
-            record.id.clone(),
-            settle_idle(2, 1, T0 + 4),
-            T0 + 4,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            record.id.clone(),
-            report(
-                3,
-                T0 + 5,
-                protocol::LifecycleEvent::Begin {
-                    round_number: 2,
-                    request_id: Some("req-round-2".into()),
-                },
-            ),
-            T0 + 5,
-        )
-        .await
-        .unwrap();
+    begin_second_round(&store, &record.id, T0 + 4).await;
     store
         .record_activity(
             worker(),

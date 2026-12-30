@@ -10,12 +10,14 @@ mod verification;
 
 use std::time::{Duration, Instant};
 
+use axum::http::HeaderMap;
 use protocol::{
     clamp_event_subscription_ttl_ms, error_response, error_response_with_data, format_rfc3339_utc,
     subscription_id, success_response, EventDefinition, EventFilter, EventListResponse, EventName,
     EventPrincipalKind, EventSubscribeParams, EventSubscribeResponse, EventSubscriptionDelivery,
-    EventUnsubscribeParams, WebhookSigningKey, DEFAULT_EVENT_SUBSCRIPTION_TTL_MS,
-    EVENT_ERROR_CALLBACK, EVENT_ERROR_FORBIDDEN, EVENT_ERROR_NOT_FOUND, EVENT_ERROR_UNSUPPORTED,
+    EventUnsubscribeParams, McpMode, WebhookSigningKey, DEFAULT_EVENT_SUBSCRIPTION_TTL_MS,
+    EVENT_ERROR_CALLBACK, EVENT_ERROR_FORBIDDEN, EVENT_ERROR_NOT_FOUND,
+    EVENT_ERROR_RESOURCE_EXHAUSTED, EVENT_ERROR_UNSUPPORTED,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -46,8 +48,8 @@ impl McpEvents {
         }
     }
 
-    #[cfg(test)]
-    fn for_test(attempt_timeout: Duration) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn for_test(attempt_timeout: Duration) -> Self {
         Self {
             callback: CallbackSender::local_http(),
             verification: VerificationCache::new(),
@@ -95,6 +97,14 @@ impl EventRpcError {
         }
     }
 
+    fn resource_exhausted(limit: &'static str, max: usize) -> Self {
+        Self {
+            code: EVENT_ERROR_RESOURCE_EXHAUSTED,
+            message: "ResourceExhausted".to_owned(),
+            data: Some(json!({ "limit": limit, "max": max })),
+        }
+    }
+
     fn callback(error: CallbackError) -> Self {
         Self {
             code: EVENT_ERROR_CALLBACK,
@@ -110,17 +120,41 @@ impl EventRpcError {
             data: None,
         }
     }
+
+    fn revalidation(error: crate::error::ApiError) -> Self {
+        Self {
+            code: -32603,
+            message: error.client_message().to_owned(),
+            data: None,
+        }
+    }
+
+    fn into_response(self, id: Value) -> Value {
+        match self.data {
+            Some(data) => error_response_with_data(id, self.code, self.message, data),
+            None => error_response(id, self.code, self.message),
+        }
+    }
 }
 
 fn store_error(error: store::StoreError) -> EventRpcError {
-    tracing::warn!(%error, "MCP Events store operation failed");
-    EventRpcError::internal()
+    match error {
+        store::StoreError::EventSubscriptionLimitExceeded { max } => {
+            EventRpcError::resource_exhausted("subscriptions", max)
+        }
+        error => {
+            tracing::warn!(%error, "MCP Events store operation failed");
+            EventRpcError::internal()
+        }
+    }
 }
 
 /// Dispatch one JSON-RPC `events/*` method for an authenticated Remote MCP caller.
 pub(crate) async fn handle(
     state: &HubState,
+    headers: &HeaderMap,
     caller: &McpCaller,
+    mode: McpMode,
     id: Value,
     method: &str,
     params: Option<&Value>,
@@ -128,15 +162,11 @@ pub(crate) async fn handle(
     if matches!(caller, McpCaller::AdminBearer { tier, .. } if tier.is_readonly())
         && matches!(method, "events/subscribe" | "events/unsubscribe")
     {
-        let error = EventRpcError::forbidden();
-        return match error.data {
-            Some(data) => error_response_with_data(id, error.code, error.message, data),
-            None => error_response(id, error.code, error.message),
-        };
+        return EventRpcError::forbidden().into_response(id);
     }
     let result = match method {
         "events/list" => list(caller, params),
-        "events/subscribe" => subscribe(state, caller, params).await,
+        "events/subscribe" => subscribe(state, headers, caller, mode, params).await,
         "events/unsubscribe" => unsubscribe(state, caller, params).await,
         _ => Err(EventRpcError {
             code: -32601,
@@ -146,10 +176,7 @@ pub(crate) async fn handle(
     };
     match result {
         Ok(result) => success_response(id, result),
-        Err(error) => match error.data {
-            Some(data) => error_response_with_data(id, error.code, error.message, data),
-            None => error_response(id, error.code, error.message),
-        },
+        Err(error) => error.into_response(id),
     }
 }
 
@@ -193,11 +220,82 @@ fn list(caller: &McpCaller, params: Option<&Value>) -> Result<Value, EventRpcErr
     serde_json::to_value(response).map_err(|_| EventRpcError::internal())
 }
 
+struct SubscriptionPreflight {
+    principal_kind: EventPrincipalKind,
+    principal_id: String,
+    name: EventName,
+    filter: EventFilter,
+    callback_url: String,
+    signing_key: WebhookSigningKey,
+    ttl_ms: i64,
+    id: String,
+    now_ms: i64,
+    existing_active: bool,
+    same_key: bool,
+}
+
 async fn subscribe(
+    state: &HubState,
+    headers: &HeaderMap,
+    caller: &McpCaller,
+    mode: McpMode,
+    params: Option<&Value>,
+) -> Result<Value, EventRpcError> {
+    let preflight = subscription_preflight(state, caller, params).await?;
+    let cache_key = verification_cache_key(&preflight.id, &preflight.signing_key);
+    let needs_verification = !preflight.same_key
+        && !(preflight.existing_active
+            && state
+                .mcp_events
+                .verification
+                .is_verified(&cache_key, Instant::now()));
+    if needs_verification {
+        verify_callback(
+            &state.mcp_events,
+            &preflight.callback_url,
+            &preflight.id,
+            &preflight.signing_key,
+        )
+        .await
+        .map_err(EventRpcError::callback)?;
+        state
+            .mcp_events
+            .verification
+            .remember(cache_key, Instant::now());
+    }
+    let subscription = NewSubscription {
+        id: preflight.id,
+        principal_kind: preflight.principal_kind,
+        principal_id: preflight.principal_id,
+        event_name: preflight.name,
+        filter: preflight.filter,
+        callback_url: preflight.callback_url,
+        signing_key: preflight.signing_key,
+        expires_at_ms: preflight.now_ms.saturating_add(preflight.ttl_ms),
+    };
+    let now_ms = preflight.now_ms;
+    crate::mcp::revalidate_mode(state, headers, caller, mode)
+        .await
+        .map_err(EventRpcError::revalidation)?;
+    let stored = state
+        .store
+        .put_mcp_event_subscription(subscription, now_ms)
+        .await
+        .map_err(store_error)?;
+    let response = EventSubscribeResponse {
+        id: stored.id,
+        refresh_before: format_rfc3339_utc(stored.expires_at_ms),
+        cursor: None,
+        truncated: false,
+    };
+    serde_json::to_value(response).map_err(|_| EventRpcError::internal())
+}
+
+async fn subscription_preflight(
     state: &HubState,
     caller: &McpCaller,
     params: Option<&Value>,
-) -> Result<Value, EventRpcError> {
+) -> Result<SubscriptionPreflight, EventRpcError> {
     let (principal_kind, principal_id) = principal_for(caller)?;
     let parsed: EventSubscribeParams = parse_params(params)?;
     let name = EventName::parse(&parsed.name).ok_or_else(EventRpcError::not_found)?;
@@ -228,11 +326,11 @@ async fn subscribe(
         ));
     }
     let EventSubscriptionDelivery {
-        mode,
+        mode: delivery_mode,
         url: callback_url,
         secret,
     } = parsed.delivery;
-    if mode != "webhook" {
+    if delivery_mode != "webhook" {
         return Err(EventRpcError::invalid_params(
             "delivery.mode must be webhook",
         ));
@@ -245,11 +343,12 @@ async fn subscribe(
             "delivery.secret must be whsec_ followed by Base64 decoding to 24-64 bytes",
         )
     })?;
-    state
+    let callback_url = state
         .mcp_events
         .callback
         .validate_url(&callback_url)
-        .map_err(EventRpcError::callback)?;
+        .map_err(EventRpcError::callback)?
+        .to_string();
     // `ttlMs` omitted uses the server default. `ttlMs: null` requests an unbounded
     // subscription; this first release grants a finite default instead and returns a
     // finite `refreshBefore`, as the MCP Events guide permits when it does not grant an
@@ -279,58 +378,38 @@ async fn subscribe(
         .mcp_event_subscription(id.clone())
         .await
         .map_err(store_error)?;
-    let same_key = match existing.as_ref() {
-        Some(subscription) if subscription.is_active(now_ms) => state
+    let existing_active = existing
+        .as_ref()
+        .is_some_and(|subscription| subscription.is_active(now_ms));
+    if !existing_active {
+        state
+            .store
+            .check_mcp_event_subscription_capacity(principal_kind, principal_id.clone(), now_ms)
+            .await
+            .map_err(store_error)?;
+    }
+    let same_key = if existing_active {
+        state
             .store
             .mcp_event_subscription_secret_matches(id.clone(), signing_key.clone(), now_ms)
             .await
-            .map_err(store_error)?,
-        _ => false,
+            .map_err(store_error)?
+    } else {
+        false
     };
-    let cache_key =
-        verification_cache_key(principal_kind, &principal_id, &callback_url, &signing_key);
-    let cache_allowed = existing
-        .as_ref()
-        .is_none_or(|subscription| subscription.is_active(now_ms));
-    if !same_key
-        && !(cache_allowed
-            && state
-                .mcp_events
-                .verification
-                .is_verified(&cache_key, Instant::now()))
-    {
-        verify_callback(&state.mcp_events, &callback_url, &id, &signing_key)
-            .await
-            .map_err(EventRpcError::callback)?;
-        state
-            .mcp_events
-            .verification
-            .remember(cache_key, Instant::now());
-    }
-    let stored = state
-        .store
-        .put_mcp_event_subscription(
-            NewSubscription {
-                id,
-                principal_kind,
-                principal_id,
-                event_name: name,
-                filter,
-                callback_url,
-                signing_key,
-                expires_at_ms: now_ms.saturating_add(ttl_ms),
-            },
-            now_ms,
-        )
-        .await
-        .map_err(store_error)?;
-    let response = EventSubscribeResponse {
-        id: stored.id,
-        refresh_before: format_rfc3339_utc(stored.expires_at_ms),
-        cursor: None,
-        truncated: false,
-    };
-    serde_json::to_value(response).map_err(|_| EventRpcError::internal())
+    Ok(SubscriptionPreflight {
+        principal_kind,
+        principal_id,
+        name,
+        filter,
+        callback_url,
+        signing_key,
+        ttl_ms,
+        id,
+        now_ms,
+        existing_active,
+        same_key,
+    })
 }
 
 async fn unsubscribe(
@@ -353,20 +432,15 @@ async fn unsubscribe(
             "delivery.mode must be webhook",
         ));
     }
-    state
+    let callback_url = state
         .mcp_events
         .callback
         .validate_url(&parsed.delivery.url)
         .map_err(|error| {
             EventRpcError::invalid_params(format!("invalid callback URL: {}", error.reason()))
-        })?;
-    let id = subscription_id(
-        principal_kind,
-        &principal_id,
-        name,
-        &filter,
-        &parsed.delivery.url,
-    );
+        })?
+        .to_string();
+    let id = subscription_id(principal_kind, &principal_id, name, &filter, &callback_url);
     let _ = state
         .store
         .revoke_mcp_event_subscription(principal_kind, principal_id, id, protocol::now_ms())

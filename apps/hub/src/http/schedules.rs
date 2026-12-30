@@ -11,7 +11,7 @@ use store::access::Coordinator;
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_bounded_json, run_bounded};
+use crate::http::{run_bounded, run_command};
 use crate::state::{now_ms, HubState};
 
 async fn caller(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
@@ -54,15 +54,19 @@ pub async fn create_schedule(
     body: Body,
 ) -> Result<Response, ApiError> {
     let (key, caller) = crate::http::authorize_command(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: CreateScheduleRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (schedule, event) = state
-            .store
-            .create_schedule(key, request, caller, now_ms())
-            .await?;
-        state.publish_event(event);
-        Ok((StatusCode::CREATED, Json(schedule)).into_response())
-    })
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: CreateScheduleRequest| async move {
+            let (schedule, event) = state
+                .store
+                .create_schedule(key, request, caller, now_ms())
+                .await?;
+            state.publish_event(event);
+            Ok((StatusCode::CREATED, Json(schedule)).into_response())
+        },
+    )
     .await
 }
 
@@ -75,15 +79,19 @@ pub async fn update_schedule(
 ) -> Result<Response, ApiError> {
     let (key, caller) = crate::http::authorize_command(&state, &headers).await?;
     let id = super::ids::schedule_id(id)?;
-    run_bounded(state.clone(), async move {
-        let request: UpdateScheduleRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (schedule, event) = state
-            .store
-            .update_schedule(key, id, request, caller, now_ms())
-            .await?;
-        state.publish_event(event);
-        Ok(Json(schedule).into_response())
-    })
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: UpdateScheduleRequest| async move {
+            let (schedule, event) = state
+                .store
+                .update_schedule(key, id, request, caller, now_ms())
+                .await?;
+            state.publish_event(event);
+            Ok(Json(schedule).into_response())
+        },
+    )
     .await
 }
 

@@ -8,6 +8,8 @@
 //! reuse it. The tailer owns `seq` assignment and restart state; the parsers own Harness
 //! native fields and correlation keys.
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value};
 
 pub use protocol::{ActivityStatus, RunEndOutcome};
@@ -15,8 +17,13 @@ pub use protocol::{ActivityStatus, RunEndOutcome};
 use crate::HarnessKind;
 
 pub(crate) mod category;
+mod recent;
 pub(crate) mod tail;
+#[cfg(test)]
+mod tests;
 pub(crate) mod time;
+
+pub(crate) use recent::RecentKeys;
 
 /// One Round's accumulated completed tool-call observations: observed duration sum,
 /// completed call count, and completed error count. Unknown durations contribute nothing;
@@ -241,11 +248,14 @@ pub(crate) fn value_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 /// Content blocks of a `user`/`assistant` record whose `message.content` is either an array of
 /// typed blocks or a bare string (a replayed user message).
-pub(crate) fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {
+pub(crate) fn content_blocks(obj: &Map<String, Value>) -> Option<Cow<'_, [Value]>> {
     let content = obj.get("message")?.as_object()?.get("content")?;
     match content {
-        Value::Array(blocks) => Some(blocks.clone()),
-        Value::String(text) => Some(vec![serde_json::json!({ "type": "text", "text": text })]),
+        Value::Array(blocks) => Some(Cow::Borrowed(blocks)),
+        Value::String(text) => Some(Cow::Owned(vec![serde_json::json!({
+            "type": "text",
+            "text": text,
+        })])),
         _ => None,
     }
 }
@@ -276,9 +286,12 @@ pub(crate) fn text_content(value: &Value) -> Option<String> {
 }
 
 /// First present string among several aliases.
+pub(crate) fn first_str<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| string_field(obj, key))
+}
+
 pub(crate) fn first_string(obj: &Map<String, Value>, keys: &[&str]) -> Option<String> {
-    keys.iter()
-        .find_map(|key| string_field(obj, key).map(str::to_owned))
+    first_str(obj, keys).map(str::to_owned)
 }
 
 /// First present integer among several aliases.

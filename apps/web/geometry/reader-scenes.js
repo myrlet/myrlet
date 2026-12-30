@@ -55,7 +55,7 @@ await flow('micro', 'escapeReset searchReset clearQuery escLayers copyDenied cop
     'wrong payload or missing success notice');
   await key('Escape');
   await gone('.task-workbench');
-  await check('returnCurrent', { panel: stage, hit: card('job0'), focus: compact ? card('job0') : `${card('job0')} .triage-open` });
+  await check('returnCurrent', { panel: stage, hit: card('job0'), focus: card('job0') });
   await click(card('job0'));
   await click(overviewTab);
   await ready('.bench-result .bench-copy');
@@ -78,7 +78,7 @@ await flow('micro', 'escapeReset searchReset clearQuery escLayers copyDenied cop
     !document.querySelector('.activity-io-copy').innerText.includes('Copied'), 'stream payload or notice changed');
 });
 
-await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll diffLine', async check => {
+await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll tableEnd diffLine', async check => {
   await load('long');
   await check('groupTitle', { panel: stage, cards: 6, hit: card('job0') }, () => {
     const name = document.querySelector('[data-task-id=job0] :is(.triage-title,.atlas-compact-title)');
@@ -151,7 +151,9 @@ await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll
   });
   await openBoardMemory();
   await ready('.docs-reader table');
-  await check('boardScroll', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), button('Back')] }, () => {
+  await check('boardScroll', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), close] }, () => {
+    const pane = document.querySelector('.docs-pane');
+    if (pane.scrollHeight > pane.clientHeight + 1) return false;
     const scroll = document.querySelector('.docs-reader .result-table-scroll');
     if (innerWidth <= 768 && !(window.documentEntryWidth <= innerWidth + 1 && Math.abs(window.documentEntryLeft) <= 1)) return false;
     const wide = document.querySelector('.docs-reader .result-wide-table').parentElement;
@@ -163,9 +165,23 @@ await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll
         : getComputedStyle(wide.querySelector('table')).display === 'table' &&
           (wide.scrollWidth <= wide.clientWidth + 2 || (wide.tabIndex === 0 && getComputedStyle(wide).overflowX === 'auto')));
   }, 'document overflow during entry or missing cards or local scroll');
+  if (width <= 480) await text('Show table');
+  const tablePort = '.docs-reader .result-table-scroll:has(.result-wide-table)';
+  await ready(`${tablePort}[data-scroll-end=false]`);
+  await act('focus', tablePort);
+  await page.evaluate(() => {
+    const port = document.querySelector('.docs-reader .result-wide-table').parentElement;
+    port.scrollLeft = port.scrollWidth;
+  });
+  await check('tableEnd', { panel: ['.docs-pane', '.docs-reader'], hit: button('Revisions'), focus: tablePort }, () => {
+    const port = document.activeElement;
+    const last = port.querySelector('td:last-child');
+    return port.scrollLeft > 0 && port.dataset.scrollEnd === 'true' && getComputedStyle(port).overflowX === 'auto' &&
+      last.dataset.column === '平台 16' && last.getBoundingClientRect().right <= port.getBoundingClientRect().right;
+  }, 'last Board column not reachable by local scrolling');
   await btn('Revisions');
   await ready('.docs-diff');
-  await check('diffLine', { panel: ['.docs-pane', '.docs-diff', '.docs-diff [data-change]'], hit: button('Back') }, () =>
+  await check('diffLine', { panel: ['.docs-pane', '.docs-diff', '.docs-diff [data-change]'], hit: close }, () =>
     [...document.querySelectorAll('.docs-diff [data-change=added]')].some(line => /\S{4096}/.test(line.textContent)),
     'unbroken code line missing from revision diff');
 });

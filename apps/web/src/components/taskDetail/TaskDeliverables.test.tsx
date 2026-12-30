@@ -90,7 +90,7 @@ describe("ResultAndArtifacts Task Result presence", () => {
   });
 });
 
-it("keeps attachments download-only, without reading their bytes on render", () => {
+it("offers previews only for supported attachments and never fetches before an action", () => {
   const client = { getTaskArtifact: vi.fn() } as unknown as import("../../api/client").HubClient;
   const artifacts = ["first.png", "second.png", "data.json", "paper.pdf"].map((name, i) => ({
     name,
@@ -102,44 +102,59 @@ it("keeps attachments download-only, without reading their bytes on render", () 
   const task = makeTaskRecord("gallery", { deliverable: makeDeliverable({ artifacts }) });
   const view = render(<ResultAndArtifacts task={task} clientRef={{ current: client }} />);
   expect(screen.getAllByRole("button", { name: /Download/ })).toHaveLength(4);
+  expect(screen.getAllByRole("button", { name: /Preview/ })).toHaveLength(3);
+  expect(screen.queryByRole("button", { name: "Preview paper.pdf" })).toBeNull();
   expect(view.container.querySelector("img,iframe,object")).toBeNull();
   expect(client.getTaskArtifact).not.toHaveBeenCalled();
 });
 
-describe("image preview ownership", () => {
+describe("artifact preview ownership", () => {
+  function bytes(text: string) {
+    return Object.assign(new Blob([text]), {
+      arrayBuffer: async () => new TextEncoder().encode(text).buffer,
+      text: async () => text,
+    });
+  }
+
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
   });
 
-  function gallery(sha256 = "") {
-    const createObjectURL = vi.fn(() => "blob:preview");
+  function gallery(sha256 = "00".repeat(32), name = "a.png", sizeBytes = 1) {
+    vi.stubGlobal("crypto", { subtle: { digest: vi.fn(async () => new ArrayBuffer(32)) } });
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:preview");
     const revokeObjectURL = vi.fn();
     vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
     const getTaskArtifact = vi.fn<HubClient["getTaskArtifact"]>();
     const client: Pick<HubClient, "getTaskArtifact"> = { getTaskArtifact };
     const clientRef = { current: client as HubClient };
-    const artifacts = ["a", "b"].map(id => ({ id, name: `${id}.png`, sizeBytes: 1, mediaType: "image/png", sha256 }));
+    const artifacts = [
+      { id: "a", name, sizeBytes, mediaType: "application/octet-stream", sha256 },
+      { id: "b", name: "b.png", sizeBytes: 1, mediaType: "image/png", sha256 },
+    ];
     const element = (id: string, files = artifacts) => (
       <ResultAndArtifacts task={makeTaskRecord(id, { deliverable: makeDeliverable({ artifacts: files }) })} clientRef={clientRef} />
     );
     const view = render(element("first"));
-    const preview = (id: string) => fireEvent.click(screen.getByRole("button", { name: `Preview ${id}.png` }));
-    return { ...view, element, artifacts, preview, getTaskArtifact, createObjectURL, revokeObjectURL };
+    const preview = (id = "a") => fireEvent.click(screen.getByRole("button", { name: `Preview ${id === "a" ? name : "b.png"}` }));
+    return { ...view, element, artifacts, preview, clientRef, getTaskArtifact, createObjectURL, revokeObjectURL };
   }
 
-  it("keeps preview and keyboard return next to the initiating file", async () => {
+  it("opens a focused dialog and returns to the initiating file on Escape", async () => {
     const view = gallery();
-    view.getTaskArtifact.mockResolvedValue(new Blob(["a"]));
+    view.getTaskArtifact.mockResolvedValue(bytes("a"));
     const trigger = screen.getByRole("button", { name: "Preview a.png" });
     trigger.focus();
     view.preview("a");
     const image = await screen.findByRole("img", { name: "a.png" });
-    expect(image.closest("li")).toBe(trigger.closest("li"));
-    const close = screen.getByRole("button", { name: "Close image preview" });
-    close.focus();
-    fireEvent.click(close);
-    expect(document.activeElement).toBe(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Preview a.png" });
+    expect(dialog.contains(image)).toBe(true);
+    const close = screen.getByRole("button", { name: "Close preview" });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    fireEvent.keyDown(close, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(view.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:preview");
   });
 
   it("does not save a late download after replacement or leave another file busy", async () => {
@@ -162,58 +177,134 @@ describe("image preview ownership", () => {
     const view = gallery();
     const first = deferred<Blob>();
     const second = deferred<Blob>();
-    const third = deferred<Blob>();
-    view.getTaskArtifact.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
-    view.preview("a");
+    view.getTaskArtifact.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockResolvedValue(bytes("a"));
+    view.preview();
+    fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
     view.preview("b");
     expect(view.getTaskArtifact.mock.calls[0][2]?.aborted).toBe(true);
     await act(async () => first.reject(new Error("stale preview")));
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "Preview b.png" }).textContent).toContain("Loading");
-
+    expect(screen.getByText("Loading preview…")).toBeTruthy();
     view.rerender(view.element("next"));
     expect(view.getTaskArtifact.mock.calls[1][2]?.aborted).toBe(true);
-    view.preview("a");
-    await act(async () => third.resolve(new Blob(["a"])));
-    await act(async () => second.resolve(new Blob(["b"])));
-    expect(screen.getByRole("img", { name: "a.png" }).getAttribute("src")).toBe("blob:preview");
-    expect(view.createObjectURL).toHaveBeenCalledTimes(1);
-    expect(view.revokeObjectURL).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Close image preview" }));
-    view.unmount();
-    expect(view.revokeObjectURL).toHaveBeenCalledTimes(1);
-    expect(view.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
-  });
-
-  it("revokes a detached preview but keeps a different loading image on the same Task", async () => {
-    const view = gallery();
-    const next = deferred<Blob>();
-    view.getTaskArtifact.mockResolvedValueOnce(new Blob(["a"])).mockReturnValueOnce(next.promise);
-    view.preview("a");
+    view.preview();
     await screen.findByRole("img", { name: "a.png" });
-    view.preview("b");
-    view.rerender(view.element("first", [view.artifacts[1]]));
-    expect(screen.queryByRole("img")).toBeNull();
-    expect(view.revokeObjectURL).toHaveBeenCalledTimes(1);
-    expect(view.getTaskArtifact.mock.calls[1][2]?.aborted).toBe(false);
-    await act(async () => next.resolve(new Blob(["b"])));
-    expect(screen.getByRole("img", { name: "b.png" })).toBeTruthy();
-  });
-
-  it.each(["removed", "replaced"])("aborts a %s image without losing a retained preview", async change => {
-    const view = gallery();
-    const late = deferred<Blob>();
-    view.getTaskArtifact.mockResolvedValueOnce(new Blob(["b"])).mockReturnValueOnce(late.promise);
-    view.preview("b");
-    await screen.findByRole("img", { name: "b.png" });
-    view.preview("a");
-    const [a, b] = view.artifacts;
-    view.rerender(view.element("first", change === "removed" ? [b] : [{ ...a, sha256: "ff".repeat(32) }, b]));
-    expect(view.getTaskArtifact.mock.calls[1][2]?.aborted).toBe(true);
-    await act(async () => late.resolve(new Blob(["a"])));
+    await act(async () => second.resolve(bytes("b")));
     expect(view.createObjectURL).toHaveBeenCalledTimes(1);
     expect(view.revokeObjectURL).not.toHaveBeenCalled();
-    expect(screen.getByRole("img", { name: "b.png" })).toBeTruthy();
+    view.unmount();
+    expect(view.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:preview");
+  });
+
+  it.each(["removed", "replaced", "session"])("discards a %s preview but keeps an unchanged file", async change => {
+    const view = gallery();
+    view.getTaskArtifact.mockResolvedValue(bytes("a"));
+    view.preview();
+    await screen.findByRole("img", { name: "a.png" });
+    const [a, b] = view.artifacts;
+    view.rerender(view.element("first", [{ ...a }, b]));
+    expect(view.getTaskArtifact).toHaveBeenCalledTimes(1);
+    expect(view.revokeObjectURL).not.toHaveBeenCalled();
+    if (change === "session") view.clientRef.current = { getTaskArtifact: vi.fn() } as unknown as HubClient;
+    view.rerender(view.element("first", change === "removed" ? [b] : change === "session" ? [a, b] : [{ ...a, sha256: "f".repeat(64) }, b]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(view.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:preview");
+  });
+
+  it.each(["notes.md", "document.html", "data.csv", "trace.log", "data.json", "notes.txt", "review.png"])(
+    "does not request oversized %s and still offers a download", async name => {
+      const view = gallery(undefined, name, (name.endsWith(".png") ? 10 : 2) * 1024 * 1024 + 1);
+      view.preview();
+      expect((await screen.findByRole("alert")).textContent).toContain("too large");
+      expect(view.getTaskArtifact).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+    },
+  );
+
+  it.each(["size", "digest", "unavailable"])("blocks unverified bytes on %s failure", async reason => {
+    const view = gallery(reason === "digest" ? "f".repeat(64) : undefined);
+    view.getTaskArtifact.mockResolvedValue(bytes(reason === "size" ? "two" : "a"));
+    if (reason === "unavailable") vi.stubGlobal("crypto", {});
+    view.preview();
+    await screen.findByRole("alert");
+    expect(view.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it.each(["report.json", "report.txt", "report.log", "report.csv"])("keeps %s literal", async name => {
+    const source = '<img src="/not-loaded">';
+    const view = gallery(undefined, name, source.length);
+    view.getTaskArtifact.mockResolvedValue(bytes(source));
+    view.preview();
+    expect((await screen.findByText(source)).tagName).toBe("CODE");
+    expect(document.querySelector("img,iframe")).toBeNull();
+  });
+
+  it("reuses safe Markdown without raw HTML or remote images", async () => {
+    const source = "# Notes\n\n![Sample](https://example.invalid/image.png)\n\n<script>bad()</script>";
+    const view = gallery(undefined, "report.md", source.length);
+    view.getTaskArtifact.mockResolvedValue(bytes(source));
+    view.preview();
+    await screen.findByRole("heading", { name: "Notes" });
+    expect(screen.getByRole("dialog").querySelector("img,script,iframe")).toBeNull();
+  });
+
+  it("uses the verified SVG only as an image object URL", async () => {
+    const source = "<svg><script>bad()</script></svg>";
+    const view = gallery(undefined, "diagram.svg", source.length);
+    view.getTaskArtifact.mockResolvedValue(bytes(source));
+    view.preview();
+    expect((await screen.findByRole("img")).getAttribute("src")).toBe("blob:preview");
+    expect(view.createObjectURL.mock.calls[0][0]?.type).toBe("image/svg+xml");
+    expect(document.querySelector(".artifact-image svg,object,iframe")).toBeNull();
+  });
+
+  it("isolates HTML in a scripts-only srcdoc with no network or parent privileges", async () => {
+    const source = "<button>Local</button><script>void 0</script>";
+    const view = gallery(undefined, "demo.html", source.length);
+    view.getTaskArtifact.mockResolvedValue(bytes(source));
+    view.preview();
+    const frame = await screen.findByTitle("Sandboxed preview of demo.html") as HTMLIFrameElement;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.hasAttribute("src")).toBe(false);
+    expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(frame.srcdoc).toContain("connect-src 'none'");
+    expect(frame.srcdoc).toContain("default-src 'none'");
+    expect(frame.srcdoc.endsWith(source)).toBe(true);
+    expect(screen.queryByText("Local")).toBeNull();
+    expect(view.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("does not promote an unrelated message into a preview dismissal", async () => {
+    const view = gallery(undefined, "demo.html");
+    view.getTaskArtifact.mockResolvedValue(bytes("a"));
+    view.preview();
+    const frame = await screen.findByTitle("Sandboxed preview of demo.html");
+    frame.focus();
+    fireEvent(window, new MessageEvent("message", { origin: "null", data: "artifact:escape", source: window }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("shows verified empty content distinctly from a missing file", async () => {
+    const view = gallery(undefined, "empty.log", 0);
+    view.getTaskArtifact.mockResolvedValueOnce(bytes(""))
+      .mockRejectedValueOnce(new HubApiError(404, "NotFound", "missing"));
+    view.preview();
+    await screen.findByText("This file is empty.");
+    fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
+    view.preview();
+    expect((await screen.findByRole("alert")).textContent).toContain("empty.log is unavailable");
+  });
+
+  it("rechecks metadata on a download from the modal", async () => {
+    const view = gallery(undefined, "report.txt");
+    view.getTaskArtifact.mockResolvedValueOnce(bytes("a")).mockResolvedValueOnce(bytes("bad"));
+    view.preview();
+    await screen.findByText("a");
+    const modal = within(screen.getByRole("dialog"));
+    fireEvent.click(modal.getByRole("button", { name: "Download" }));
+    expect((await modal.findByRole("alert")).textContent).toContain("report.txt is unavailable");
+    expect(view.createObjectURL).not.toHaveBeenCalled();
   });
 
   it("never allocates a URL after unmount during digest verification", async () => {
@@ -329,9 +420,10 @@ describe("Artifact downloads the Hub cannot serve", () => {
   });
 });
 
-it("shows each current Deliverable entry's own source Round", () => {
+it("puts links and artifacts with their source rounds before the Task Result", () => {
   const task = makeTaskRecord("deliverable-rounds", {
     deliverable: makeDeliverable({
+      ...withResult("Full report"),
       artifacts: [
         {
           id: "art_1",
@@ -353,6 +445,8 @@ it("shows each current Deliverable entry's own source Round", () => {
     }),
   });
   render(<ResultAndArtifacts task={task} onCopyText={vi.fn()} />);
+  expect(screen.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent))
+    .toEqual(["Links", "Artifacts (1)", "Task Result"]);
   expect(screen.getByRole("button", { name: "Download report.md" }).getAttribute("aria-description")).toBe("Registered in Round 1");
   expect(screen.getByRole("link").getAttribute("aria-description")).toBe("Registered in Round 2");
   expect(screen.queryByText(/^Round \d+$/)).toBeNull();

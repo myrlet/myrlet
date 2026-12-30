@@ -2,7 +2,7 @@
 
 本指南跟随一个任务从创建到留下结果的全过程。你会创建草稿、释放它、让 Worker 领取并执行、跟踪它的各个 Round、读取每个 Round Result 和 Task Result，然后决定接受结果、追加指导开启下一个 Round，还是重试。后面的章节再介绍 bundle、编辑、取消、实时控制以及如何读取状态。
 
-Myrlet 以 CLI 为主：这些命令通常由你自己的编码 Harness 以 Owner Agent 身份运行，Web UI 则是只读的任务监控器。规范的 Task 与 Round 模型见[任务模型](../../architecture/task-model.md)；完整的命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
+Myrlet 以 CLI 为主：这些命令通常由你自己的编码 Harness 以 Owner Agent 身份运行，Web 界面中的任务工作区只供查看。规范的 Task 与 Round 模型见[任务模型](../../architecture/task-model.md)；完整的命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
 
 **Task 是工作单位；Round 是交互单位；Idle 分隔 Round。** 一个 Task 在多个 Round 之间保留其 ID、所有权、依赖、claim、Slot 和实时原生执行。Round 是一段连续的实际工作时间，从 1 开始编号。相邻两个 Round 之间必须有 Worker 实际观测到的 Idle 边界；没有 Idle 分隔的连续跟进输入属于同一个 Round。被拒绝的输入不会创建 Round。
 
@@ -33,6 +33,8 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 ## 使用独立 Schedule 安排工作
 
 Schedule 是独立记录，不是草稿或 Task。全局读者可列出并查看，`owner` 或 `admin` 可创建、编辑、暂停、恢复及删除；Task 的 owner 分配不是授权边界。到期的 Schedule 会在单个事务中根据其 Task Definition 模板创建普通 Task（不设 Task owner），并记录 occurrence 身份，使重启或重复扫描不会为同一个 occurrence 创建第二个 Task。重复 Schedule 会推进到触发时间之后的第一个完整间隔；一次性 Schedule 在触发后清除其触发时间。Web UI 只对独立 Schedule 提供只读监控；创建、编辑、暂停/恢复和删除请通过 CLI 或 Owner Agent 完成。
+
+Schedule 的 Task Definition 模板不能设置 `role` 或 `handle`：两者只用于 Task 提交，Hub 会以 `400 InvalidInput` 拒绝其中任一项。
 
 ```bash
 # 从五分钟后开始，然后每 24 小时重复。
@@ -132,7 +134,7 @@ myrlet --json submit \
 条目可以使用 Hub 上已存储的
 [Role](../../architecture/collaboration.md#roles-and-readable-handles) 提供默认值、设置可读
 `handle`，并用 `dependsOn`（`finished`）或 `dependsOnIdle`（`idle`）声明 bundle 内依赖。
-依赖值可以是同一文件内的 `clientRef` 或 `@handle`：
+bundle 内的 `parentTaskId` 与依赖值可以是同一文件内的 `clientRef` 或 `@handle`：
 
 ```yaml
 tasks:
@@ -174,8 +176,9 @@ myrlet import --file release.yaml --var version=1.4.0 --dry-run
 ```
 
 `--var` 可重复使用，并替换字符串值中的 `{key}` 和 `{{key}}`。缺少变量时，命令会在提交前
-停止。实际导入时，CLI 会把前置任务排在依赖任务之前，拒绝未解析的本地引用和环，并原子地
-发送 Bundle：
+停止。在 `--dry-run` 与实际导入中，CLI 都会把 bundle 内的父任务和前置任务排在子任务或依赖
+方之前，并拒绝未解析的本地引用、解析后重复的依赖、以自身为父任务的情况，以及父级或依赖
+环。实际导入随后会原子地发送 Bundle：
 
 ```bash
 myrlet --json import --file release.yaml \
@@ -269,7 +272,7 @@ myrlet --json retry '<task-id>'
 
 **目标：** 引导正在执行的工作，或在 Idle 边界之后开启下一个 Round。
 
-处于 `running` 或 `idle` 的 `claude`、`codex`、`pi` 或 `acp` 执行会通过其领取 Worker 接受来自 CLI 的实时控制。`acp` 没有 Steer，因此运行中的 `append` 返回 `unsupported`；`pause`（`session/cancel`）和空闲 `append` 可用。`process` Executor 没有交互式控制。Web UI 不提供任何实时控制界面；追加的消息会被动出现在 Activity 时间线中。
+处于 `running` 或 `idle` 的 `claude`、`codex`、`pi` 或 `acp` 执行会通过其领取 Worker 接受来自 CLI 的实时控制。`acp` 没有 Steer，因此运行中的 `append` 返回 `unsupported`；`pause`（`session/cancel`）和空闲 `append` 可用。`process` Executor 没有交互式控制。任务工作区在 **Activity** 中显示追加的消息，不提供直接控制 Harness 的操作。在 [Space Chat](operations.md#space-chat-空间聊天) 中显式提及活动任务也可通过 `append` 向它发送消息。
 
 ```bash
 # 引导活动轮次（或在 idle 时开启下一个 Round）

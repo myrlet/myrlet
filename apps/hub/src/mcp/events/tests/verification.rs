@@ -23,7 +23,7 @@ async fn callback_challenge_verifies_signature_headers_body_and_subscription_ide
         &secret,
     );
     params["ttlMs"] = json!(60_000);
-    let response = call(&test.state, &test.admin, "events/subscribe", params).await;
+    let response = call(&test, &test.admin, "events/subscribe", params).await;
     assert!(response.get("error").is_none(), "{response}");
     let result = &response["result"];
     let expected_id = admin_subscription_id(
@@ -136,7 +136,7 @@ async fn callback_failures_report_reasons_and_never_activate_a_subscription() {
     for (behavior, reason) in scenarios {
         mock.set_behavior(behavior);
         let response = call(
-            &test.state,
+            &test,
             &test.admin,
             "events/subscribe",
             subscribe_params(
@@ -173,7 +173,7 @@ async fn callback_failures_report_reasons_and_never_activate_a_subscription() {
         ("not-a-url", "invalid_url"),
     ] {
         let response = call(
-            &test.state,
+            &test,
             &test.admin,
             "events/subscribe",
             subscribe_params("inbox.attention_required", arguments.clone(), url, &secret),
@@ -209,51 +209,271 @@ fn verification_cache_expires_and_evicts_the_oldest_entry() {
     assert!(cache.is_verified("c", base + Duration::from_millis(2)));
 }
 
+fn cache_key(
+    principal_kind: EventPrincipalKind,
+    principal_id: &str,
+    name: EventName,
+    arguments: &Value,
+    url: &str,
+    secret_byte: u8,
+) -> String {
+    let filter = EventFilter::parse(name, arguments).unwrap();
+    let id = subscription_id(principal_kind, principal_id, name, &filter, url);
+    verification_cache_key(&id, &signing_key(secret_byte))
+}
+
 #[test]
-fn verification_cache_key_includes_principal_callback_url_and_secret_digest() {
-    let base = verification_cache_key(
+fn verification_cache_key_scopes_to_exact_subscription_identity_and_secret_digest() {
+    let general = json!({ "space_id": "general" });
+    let base = cache_key(
         EventPrincipalKind::Admin,
         "adm_1",
+        EventName::InboxAttentionRequired,
+        &general,
         "https://callback.example.test/hook",
-        &signing_key(1),
+        1,
     );
     assert_eq!(
         base,
-        verification_cache_key(
+        cache_key(
             EventPrincipalKind::Admin,
             "adm_1",
+            EventName::InboxAttentionRequired,
+            &general,
             "https://callback.example.test/hook",
-            &signing_key(1),
+            1,
         )
     );
     for other in [
-        verification_cache_key(
+        cache_key(
             EventPrincipalKind::OAuth,
             "adm_1",
+            EventName::InboxAttentionRequired,
+            &general,
             "https://callback.example.test/hook",
-            &signing_key(1),
+            1,
         ),
-        verification_cache_key(
+        cache_key(
             EventPrincipalKind::Admin,
             "adm_2",
+            EventName::InboxAttentionRequired,
+            &general,
             "https://callback.example.test/hook",
-            &signing_key(1),
+            1,
         ),
-        verification_cache_key(
+        cache_key(
             EventPrincipalKind::Admin,
             "adm_1",
+            EventName::TaskFinished,
+            &general,
+            "https://callback.example.test/hook",
+            1,
+        ),
+        cache_key(
+            EventPrincipalKind::Admin,
+            "adm_1",
+            EventName::InboxAttentionRequired,
+            &json!({ "space_id": "other" }),
+            "https://callback.example.test/hook",
+            1,
+        ),
+        cache_key(
+            EventPrincipalKind::Admin,
+            "adm_1",
+            EventName::InboxAttentionRequired,
+            &general,
             "https://other.example.test/hook",
-            &signing_key(1),
+            1,
         ),
-        verification_cache_key(
+        cache_key(
             EventPrincipalKind::Admin,
             "adm_1",
+            EventName::InboxAttentionRequired,
+            &general,
             "https://callback.example.test/hook",
-            &signing_key(2),
+            2,
         ),
     ] {
         assert_ne!(base, other);
     }
+}
+
+#[tokio::test]
+async fn verification_cache_is_scoped_to_exact_active_subscription_identity() {
+    let mock = MockCallback::start().await;
+    let test = test_state(fast_timing()).await;
+    let secret = signing_secret(3);
+
+    let first = call(
+        &test,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params("worker.offline", json!({}), mock.url(), &secret),
+    )
+    .await;
+    assert!(first.get("error").is_none(), "{first}");
+    let id = first["result"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(mock.hits(), 1);
+
+    let refresh = call(
+        &test,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params("worker.offline", json!({}), mock.url(), &secret),
+    )
+    .await;
+    assert!(refresh.get("error").is_none(), "{refresh}");
+    assert_eq!(
+        mock.hits(),
+        1,
+        "refreshing the active subscription reuses its verification"
+    );
+
+    let other_event = call(
+        &test,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "task.finished",
+            json!({ "space_id": "general" }),
+            mock.url(),
+            &secret,
+        ),
+    )
+    .await;
+    assert!(other_event.get("error").is_none(), "{other_event}");
+    assert_eq!(
+        mock.hits(),
+        2,
+        "a new event name requires its own challenge"
+    );
+
+    enroll_worker(&test.state.store, ADMIN_WORKER_ID).await;
+    let other_filter = call(
+        &test,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "worker.offline",
+            json!({ "worker_id": ADMIN_WORKER_ID }),
+            mock.url(),
+            &secret,
+        ),
+    )
+    .await;
+    assert!(other_filter.get("error").is_none(), "{other_filter}");
+    assert_eq!(mock.hits(), 3, "a new filter requires its own challenge");
+
+    test.state
+        .store
+        .revoke_mcp_event_subscription(
+            EventPrincipalKind::Admin,
+            test.admin_credential_id.clone(),
+            id,
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    let reactivated = call(
+        &test,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params("worker.offline", json!({}), mock.url(), &secret),
+    )
+    .await;
+    assert!(reactivated.get("error").is_none(), "{reactivated}");
+    assert_eq!(mock.hits(), 4, "a revoked subscription must re-verify");
+}
+
+async fn pending_challenge_subscription() -> (
+    MockCallback,
+    TestState,
+    Arc<Notify>,
+    String,
+    tokio::task::JoinHandle<Value>,
+) {
+    let mock = MockCallback::start().await;
+    let release = Arc::new(Notify::new());
+    mock.set_behavior(CallbackBehavior::EchoWhenReleased(release.clone()));
+    let test = test_state(fast_timing()).await;
+    let arguments = json!({ "space_id": "general" });
+    let secret = signing_secret(12);
+    let id = admin_subscription_id(
+        &test.admin_credential_id,
+        EventName::InboxAttentionRequired,
+        &arguments,
+        mock.url(),
+    );
+    let state = test.state.clone();
+    let headers = authorization_header(&test.admin_token);
+    let admin = test.admin.clone();
+    let params = subscribe_params("inbox.attention_required", arguments, mock.url(), &secret);
+    let pending = tokio::spawn(async move {
+        handle(
+            &state,
+            &headers,
+            &admin,
+            protocol::McpMode::Full,
+            json!(1),
+            "events/subscribe",
+            Some(&params),
+        )
+        .await
+    });
+    (mock, test, release, id, pending)
+}
+
+#[tokio::test]
+async fn subscribe_revalidates_caller_authority_after_the_callback_challenge() {
+    let (mock, test, release, id, pending) = pending_challenge_subscription().await;
+    wait_for_hits(&mock, 1).await;
+    test.state
+        .store
+        .revoke_admin_credential(test.admin_credential_id.clone(), None, now_ms())
+        .await
+        .unwrap();
+    release.notify_one();
+    let response = pending.await.unwrap();
+    assert_eq!(response["error"]["code"], -32603, "{response}");
+    assert!(
+        test.state
+            .store
+            .mcp_event_subscription(id)
+            .await
+            .unwrap()
+            .is_none(),
+        "a revoked caller must not activate the subscription"
+    );
+}
+
+#[tokio::test]
+async fn subscribe_revalidates_current_mcp_policy_after_the_callback_challenge() {
+    let (mock, test, release, id, pending) = pending_challenge_subscription().await;
+    wait_for_hits(&mock, 1).await;
+    test.state
+        .store
+        .update_runtime_settings(
+            protocol::UpdateRuntimeSettingsRequest {
+                mcp_allow_admin_token: protocol::RuntimeSettingUpdate::Set(false),
+                ..Default::default()
+            },
+            test.state.runtime_defaults(),
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    release.notify_one();
+    let response = pending.await.unwrap();
+    assert_eq!(response["error"]["code"], -32603, "{response}");
+    assert!(
+        test.state
+            .store
+            .mcp_event_subscription(id)
+            .await
+            .unwrap()
+            .is_none(),
+        "a policy change must prevent subscription activation"
+    );
 }
 
 #[tokio::test]
@@ -267,20 +487,14 @@ async fn verification_cache_reuses_active_same_key_and_rechallenges_rotation_or_
         mock.url(),
         &signing_secret(1),
     );
-    let first = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        base_params.clone(),
-    )
-    .await;
+    let first = call(&test, &test.admin, "events/subscribe", base_params.clone()).await;
     assert!(first.get("error").is_none(), "{first}");
     let id = first["result"]["id"].as_str().unwrap().to_owned();
     assert_eq!(mock.hits(), 1);
 
     let mut refreshed = base_params.clone();
     refreshed["ttlMs"] = json!(120_000);
-    let second = call(&test.state, &test.admin, "events/subscribe", refreshed).await;
+    let second = call(&test, &test.admin, "events/subscribe", refreshed).await;
     assert!(second.get("error").is_none(), "{second}");
     assert_eq!(mock.hits(), 1, "same key skips a new challenge");
     let rotated = subscribe_params(
@@ -289,7 +503,7 @@ async fn verification_cache_reuses_active_same_key_and_rechallenges_rotation_or_
         mock.url(),
         &signing_secret(2),
     );
-    let third = call(&test.state, &test.admin, "events/subscribe", rotated).await;
+    let third = call(&test, &test.admin, "events/subscribe", rotated).await;
     assert!(third.get("error").is_none(), "{third}");
     assert_eq!(third["result"]["id"], id);
     assert_eq!(mock.hits(), 2);
@@ -319,7 +533,7 @@ async fn verification_cache_reuses_active_same_key_and_rechallenges_rotation_or_
         .await
         .unwrap();
     let reactivation = call(
-        &test.state,
+        &test,
         &test.admin,
         "events/subscribe",
         subscribe_params(

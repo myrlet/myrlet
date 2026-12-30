@@ -30,6 +30,10 @@ export function TaskContext({
   onOpenPlan,
   onSelectRound,
   overviewRounds,
+  selectedRound = null,
+  hasMoreRounds = false,
+  loadingMoreRounds = false,
+  onLoadMoreRounds,
   blockersInReader,
   queueInReader,
   cancellationInReader,
@@ -45,6 +49,10 @@ export function TaskContext({
   onOpenPlan?: () => void;
   onSelectRound?: (roundNumber: number) => void;
   overviewRounds?: readonly RoundSummary[];
+  selectedRound?: number | null;
+  hasMoreRounds?: boolean;
+  loadingMoreRounds?: boolean;
+  onLoadMoreRounds?: () => void;
   blockersInReader: boolean;
   queueInReader: boolean;
   cancellationInReader: boolean;
@@ -60,6 +68,11 @@ export function TaskContext({
   const preferredHarness = Boolean(executor && !task.executorKind && !task.run?.executorKind);
   const runModel = task.run?.model?.trim();
   const plan = m.lastRound ?? (connected && task.workerOnline ? m.currentPlan : null);
+  const loadedRounds = overviewRounds?.length ?? 0;
+  const partialRounds = loadedRounds > 0 && loadedRounds < task.rounds.observed;
+  const roundCount = partialRounds
+    ? `${loadedRounds} of ${task.rounds.observed} rounds loaded`
+    : `${task.rounds.observed} rounds`;
   const timing = overviewRounds && taskTiming(task, overviewRounds, m.nowMs);
   const live = isLiveStatus(task.status);
   // Share the displayed value only at the current precision, never while the
@@ -122,22 +135,22 @@ export function TaskContext({
         {overviewRounds && !plan?.knownSteps && task.rounds.knownSteps > 0 && (
           <div className="context-plan context-plan-total">
             <span className="context-plan-head tabular">
-              <span>{task.rounds.observed > 1 ? `${task.rounds.observed} rounds` : "Plan"}</span>
+              <span>{task.rounds.observed > 1 ? roundCount : "Plan"}</span>
               <span>{task.rounds.completedSteps}/{task.rounds.knownSteps} steps</span>
             </span>
             <ProgressMeter completed={task.rounds.completedSteps} known={task.rounds.knownSteps} label="Reported steps across rounds" />
           </div>
         )}
         {task.rounds.observed > 1 && overviewRounds && overviewRounds.length > 0 && (
-          <div className="context-rounds" aria-label="Rounds">
-            {plan?.knownSteps ? (
+          <div className="context-rounds">
+            {plan?.knownSteps || (partialRounds && !task.rounds.knownSteps) ? (
               <span className="context-plan-head tabular">
-                <span>{task.rounds.observed} rounds</span>
+                <span>{roundCount}</span>
                 {task.rounds.knownSteps > 0 && <span>{task.rounds.completedSteps}/{task.rounds.knownSteps} steps</span>}
               </span>
             ) : null}
-            <ul className="context-round-list">
-              {[...overviewRounds].reverse().map(round => {
+            <ol className="context-round-list" aria-label="Round history">
+              {overviewRounds.map(round => {
                 const dur = round.endedAtMs == null ? "Running" : formatDurationMs(round.endedAtMs - round.startedAtMs) ?? "—";
                 const steps = round.knownSteps > 0 ? `${round.completedSteps}/${round.knownSteps}` : null;
                 return (
@@ -145,6 +158,8 @@ export function TaskContext({
                     <button
                       type="button"
                       className="context-round-row tabular"
+                      aria-current={selectedRound === round.number ? "true" : undefined}
+                      data-selected={selectedRound === round.number || undefined}
                       data-open={round.endedAtMs === null || undefined}
                       onClick={() => onSelectRound?.(round.number)}
                     >
@@ -156,7 +171,13 @@ export function TaskContext({
                   </li>
                 );
               })}
-            </ul>
+              {hasMoreRounds && onLoadMoreRounds && <li>
+                <button type="button" className="context-round-row context-round-more"
+                  disabled={loadingMoreRounds} onClick={onLoadMoreRounds}>
+                  {loadingMoreRounds ? "Loading more rounds…" : "Load more rounds"}
+                </button>
+              </li>}
+            </ol>
           </div>
         )}
       </header>

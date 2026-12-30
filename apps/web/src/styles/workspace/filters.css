@@ -21,8 +21,7 @@
   line-height: 1;
   white-space: nowrap;
   touch-action: manipulation;
-  transition: background-color 110ms var(--ease-out),
-    border-color 110ms var(--ease-out), color 110ms var(--ease-out);
+  transition: var(--transition-colors);
 }
 
 .space-picker-trigger[aria-expanded="true"] {
@@ -51,6 +50,8 @@
 
 .space-picker-menu { gap: var(--space-1); width: max-content; max-width: min(30rem, 100vw - var(--space-4)); }
 
+.space-picker-purpose { padding: var(--space-2); color: var(--text-secondary); font-size: var(--type-fact); font-weight: 550; }
+
 /* Every option reserves the leading check and aligns its count on the right. */
 .space-picker-option {
   display: grid;
@@ -74,7 +75,7 @@
 .space-picker-menu .space-picker-option:focus-visible {
   color: var(--text-primary);
   outline: var(--focus-ring-width) solid var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-ring-width));
+  outline-offset: var(--focus-ring-inset);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -155,7 +156,7 @@
 /* One common scale for the visible counts. Selection never changes bar width. */
 .filter-status {
   display: grid;
-  grid-template-columns: calc(16px + var(--space-2)) max-content minmax(0, 1fr) max-content calc(14px + var(--space-2));
+  grid-template-columns: calc(16px + var(--space-2)) max-content max-content calc(14px + var(--space-2));
   column-gap: var(--space-2);
 }
 .filter-status-option {
@@ -179,15 +180,9 @@
 .filter-status-option:disabled > :first-child { opacity: .55; }
 .filter-status-option .tabular { text-align: end; }
 .filter-status-check { color: var(--accent); }
-.filter-status-bar { display: block; height: var(--space-1); }
-.filter-status-bar > span { display: block; height: 100%; border-radius: var(--radius-pill); transform-origin: left; }
 @media (hover: hover) and (pointer: fine) {
   .filter-status-option:hover:enabled { background: var(--bg-hover); color: var(--text-primary); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .filter-status-bar > span { transition: transform var(--duration-base) var(--ease-out); }
-}
-
 @media (pointer: coarse) {
   .perspective-btn, .filter-status-option { height: auto; min-height: calc(2 * var(--space-6)); }
 }

@@ -1,9 +1,5 @@
-#![allow(unused_imports)]
-
 //! Usage and latency aggregation over HTTP: cohort filters, token totals, Round duration
 //! percentiles, per-Worker breakdown, validation, and read authorization.
-
-use std::sync::Arc;
 
 use crate::common::*;
 
@@ -19,13 +15,12 @@ const T0: i64 = 1_764_070_000_000;
 const WORKER_A: &str = "000000000000000A";
 const WORKER_B: &str = "1111111111111111";
 
-async fn submit_at(hub: &Hub, key: &str, space: &str, created_at_ms: i64) -> TaskId {
-    let definition: TaskDefinition = serde_json::from_value(json!({
-        "title": "Task",
-        "prompt": "p",
-        "spaceId": space,
-    }))
-    .unwrap();
+async fn submit_definition_at(
+    hub: &Hub,
+    key: &str,
+    definition: TaskDefinition,
+    created_at_ms: i64,
+) -> TaskId {
     hub.store()
         .create_task(
             key.to_string(),
@@ -37,6 +32,27 @@ async fn submit_at(hub: &Hub, key: &str, space: &str, created_at_ms: i64) -> Tas
         .unwrap()
         .0
         .id
+}
+
+async fn submit_at(hub: &Hub, key: &str, space: &str, created_at_ms: i64) -> TaskId {
+    let definition: TaskDefinition = serde_json::from_value(json!({
+        "title": "Task",
+        "prompt": "p",
+        "spaceId": space,
+    }))
+    .unwrap();
+    submit_definition_at(hub, key, definition, created_at_ms).await
+}
+
+async fn submit_manual_at(hub: &Hub, key: &str, space: &str, created_at_ms: i64) -> TaskId {
+    let definition: TaskDefinition = serde_json::from_value(json!({
+        "title": "Multi-round Task",
+        "prompt": "p",
+        "spaceId": space,
+        "execution": { "completionPolicy": "manual" },
+    }))
+    .unwrap();
+    submit_definition_at(hub, key, definition, created_at_ms).await
 }
 
 async fn claim(store: &HubStore, worker: &WorkerId, task_id: &TaskId, slot: &str, now_ms: i64) {
@@ -105,6 +121,39 @@ async fn usage(
         .unwrap();
 }
 
+fn zero_safe_tokens() -> Value {
+    json!({
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "reasoningTokens": null,
+        "cacheHitRate": null
+    })
+}
+
+fn assert_zero_safe_cohort(body: &Value) {
+    assert_eq!(
+        body["tasks"],
+        json!({"total": 0, "finished": 0, "failed": 0, "cancelled": 0})
+    );
+    assert_eq!(
+        body["rounds"],
+        json!({
+            "total": 0,
+            "durationMs": {"median": null, "p90": null, "max": null},
+            "toolDurationMs": null,
+            "toolCallCount": null,
+            "toolErrorCount": null,
+            "toolLatencyShare": null,
+            "toolErrorRate": null
+        })
+    );
+    assert_eq!(body["tokens"], zero_safe_tokens());
+    assert_eq!(body["workers"], json!([]));
+    assert_eq!(body["models"], json!([]));
+}
+
 /// Seed two Workers and five execution Tasks across two Spaces at controlled timestamps.
 async fn seed_fixture(hub: &Hub) -> (TaskId, TaskId, TaskId, TaskId, TaskId) {
     let created_space = hub
@@ -146,7 +195,7 @@ async fn seed_fixture(hub: &Hub) -> (TaskId, TaskId, TaskId, TaskId, TaskId) {
             .unwrap();
     }
 
-    // T1: finished in general, old, Worker A, two settled Rounds.
+    // T1: finished in general, old, Worker A, one settled Round.
     let t1 = submit_at(hub, "t1", "general", T0).await;
     claim(hub.store(), &worker_a, &t1, "slot-1", T0).await;
     lifecycle(
@@ -345,25 +394,28 @@ async fn empty_database_returns_zero_safe_analytics() {
     let hub = start().await;
     let (status, body) = hub.get_admin("/v1/stats/usage").await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        body["tasks"],
-        json!({"total": 0, "finished": 0, "failed": 0, "cancelled": 0})
-    );
-    assert_eq!(
-        body["rounds"],
-        json!({
-            "total": 0,
-            "durationMs": {"median": null, "p90": null, "max": null},
-            "toolDurationMs": null,
-            "toolCallCount": null,
-            "toolErrorCount": null,
-            "toolLatencyShare": null,
-            "toolErrorRate": null
-        })
-    );
-    assert_eq!(body["tokens"]["inputTokens"], Value::Null);
-    assert_eq!(body["tokens"]["cacheHitRate"], Value::Null);
-    assert_eq!(body["workers"], json!([]));
+    assert_eq!(body["sinceMs"], Value::Null);
+    assert_eq!(body["spaceId"], Value::Null);
+    assert_zero_safe_cohort(&body);
+}
+
+#[tokio::test]
+async fn empty_and_unknown_spaces_return_zero_safe_analytics() {
+    let hub = start().await;
+    let created = hub
+        .post_admin("/v1/spaces", None, Some(r#"{"id":"quiet","name":"Quiet"}"#))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+
+    for space in ["quiet", "not-created"] {
+        let (status, body) = hub
+            .get_admin(&format!("/v1/stats/usage?spaceId={space}"))
+            .await;
+        assert_eq!(status, 200, "{space}: {body}");
+        assert_eq!(body["spaceId"], space);
+        assert_eq!(body["sinceMs"], Value::Null);
+        assert_zero_safe_cohort(&body);
+    }
 }
 
 #[tokio::test]
@@ -451,6 +503,27 @@ async fn space_and_since_filters_select_the_same_task_cohort() {
     assert_eq!(workers[0]["workerId"], WORKER_B);
     assert_eq!(workers[0]["tasks"], 2);
 
+    // One millisecond after T3's creation time excludes T3 while keeping T4 and T5.
+    let (status, after_boundary) = hub
+        .get_admin("/v1/stats/usage?since=2025-11-25T11:26:42.001Z")
+        .await;
+    assert_eq!(status, 200, "{after_boundary}");
+    assert_eq!(after_boundary["sinceMs"], T0 + 2_001);
+    assert_eq!(
+        after_boundary["tasks"],
+        json!({"total": 2, "finished": 1, "failed": 0, "cancelled": 0})
+    );
+    assert_eq!(after_boundary["rounds"]["total"], 0);
+    assert_eq!(
+        after_boundary["rounds"]["durationMs"],
+        json!({"median": null, "p90": null, "max": null})
+    );
+    assert_eq!(after_boundary["tokens"], zero_safe_tokens());
+    let workers = after_boundary["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 1);
+    assert_eq!(workers[0]["workerId"], WORKER_B);
+    assert_eq!(workers[0]["tasks"], 1);
+
     let (status, combined) = hub
         .get_admin("/v1/stats/usage?spaceId=ops&since=2025-11-25T11:26:42Z")
         .await;
@@ -473,6 +546,151 @@ async fn space_and_since_filters_select_the_same_task_cohort() {
 }
 
 #[tokio::test]
+async fn multi_round_task_aggregates_partial_tokens_and_nearest_rank_percentiles() {
+    let hub = start().await;
+    let worker = WorkerId::new(WORKER_A).unwrap();
+    hub.store()
+        .pair_with_credential(worker.clone(), "worker-a-token".into(), T0)
+        .await
+        .unwrap();
+    let inventory: WorkerInventory = serde_json::from_value(json!({
+        "slots": 1,
+        "capabilities": [],
+        "executors": [{ "kind": "claude", "models": [] }],
+    }))
+    .unwrap();
+    hub.store()
+        .record_inventory(worker.clone(), inventory, T0)
+        .await
+        .unwrap();
+    hub.store()
+        .approve_worker(worker.clone(), T0)
+        .await
+        .unwrap();
+
+    let task = submit_manual_at(&hub, "multi-round", "general", T0).await;
+    claim(hub.store(), &worker, &task, "slot-1", T0).await;
+
+    // Sorted durations are 1, 2, 4, ..., 524288 ms. Nearest-rank p50 is 512 and p90 is
+    // 131072; linear interpolation would instead produce 768 and 152043.5.
+    let exponents = [
+        16, 2, 9, 19, 5, 12, 0, 18, 7, 14, 3, 10, 1, 6, 13, 4, 11, 8, 17, 15,
+    ];
+    let mut seq = 0_u64;
+    let mut clock = T0;
+    for (index, exponent) in exponents.iter().enumerate() {
+        let round = index as u32 + 1;
+        let duration_ms = 1_i64 << exponent;
+        clock += 10;
+        seq += 1;
+        lifecycle(
+            hub.store(),
+            &worker,
+            &task,
+            seq,
+            clock,
+            LifecycleEvent::Begin {
+                round_number: round,
+                request_id: (round > 1).then(|| format!("request-{round}")),
+            },
+        )
+        .await;
+        clock += duration_ms;
+        seq += 1;
+        lifecycle(
+            hub.store(),
+            &worker,
+            &task,
+            seq,
+            clock,
+            LifecycleEvent::Settle {
+                round_number: round,
+                reason: RoundEndReason::Idle,
+            },
+        )
+        .await;
+        if round == 1 {
+            usage(
+                hub.store(),
+                &worker,
+                &task,
+                round,
+                clock,
+                Usage {
+                    input_tokens: Some(100),
+                    output_tokens: None,
+                    cache_read_tokens: Some(50),
+                    cache_write_tokens: None,
+                    reasoning_tokens: Some(7),
+                },
+            )
+            .await;
+        } else if round == 2 {
+            usage(
+                hub.store(),
+                &worker,
+                &task,
+                round,
+                clock,
+                Usage {
+                    input_tokens: Some(25),
+                    output_tokens: Some(5),
+                    cache_read_tokens: Some(150),
+                    cache_write_tokens: Some(0),
+                    reasoning_tokens: None,
+                },
+            )
+            .await;
+        }
+        clock += 1;
+    }
+
+    // Leave one additional Round open: it counts toward rounds.total but not percentiles.
+    seq += 1;
+    clock += 10;
+    lifecycle(
+        hub.store(),
+        &worker,
+        &task,
+        seq,
+        clock,
+        LifecycleEvent::Begin {
+            round_number: 21,
+            request_id: Some("request-21".into()),
+        },
+    )
+    .await;
+
+    let (status, body) = hub.get_admin("/v1/stats/usage").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["tasks"],
+        json!({"total": 1, "finished": 0, "failed": 0, "cancelled": 0})
+    );
+    assert_eq!(body["rounds"]["total"], 21);
+    assert_eq!(
+        body["rounds"]["durationMs"],
+        json!({"median": 512, "p90": 131_072, "max": 524_288})
+    );
+    assert_eq!(
+        body["tokens"],
+        json!({
+            "inputTokens": 125,
+            "outputTokens": 5,
+            "cacheReadTokens": 200,
+            "cacheWriteTokens": 0,
+            "reasoningTokens": 7,
+            "cacheHitRate": 200.0 / 325.0
+        })
+    );
+    let workers = body["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 1);
+    assert_eq!(workers[0]["workerId"], WORKER_A);
+    assert_eq!(workers[0]["tasks"], 1);
+    assert_eq!(workers[0]["tokens"], body["tokens"]);
+}
+
+#[tokio::test]
 async fn requires_global_reader_and_validates_query_parameters() {
     let hub = start().await;
     let worker_id = WorkerId::new("000000000000000B").unwrap();
@@ -492,6 +710,21 @@ async fn requires_global_reader_and_validates_query_parameters() {
     hub.set_tier(worker_id.as_str(), "owner").await;
     let owner = hub.get_as("/v1/stats/usage", "worker-token").await;
     assert_eq!(owner.0, 200, "{}", owner.1);
+
+    for tier in ["readonly", "owner"] {
+        let (status, issued) = hub
+            .post_admin(
+                "/v1/admin/credentials",
+                None,
+                Some(&json!({ "tier": tier }).to_string()),
+            )
+            .await;
+        assert_eq!(status, 201, "{issued}");
+        let reader = hub
+            .get_as("/v1/stats/usage", issued["credential"].as_str().unwrap())
+            .await;
+        assert_eq!(reader.0, 200, "{tier}: {}", reader.1);
+    }
 
     for (query, param) in [
         ("spaceId=bad%20space", "spaceId"),

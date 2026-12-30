@@ -59,7 +59,7 @@
     return {
       page, body,
       title: page.title.toLowerCase(),
-      headings: page.headings.map(heading => heading.text.toLowerCase()),
+      headings: page.headings.map(h => ({ ...h, lower: h.text.toLowerCase() })),
       text: body.toLowerCase(),
     };
   }
@@ -117,20 +117,21 @@
       let score = 0;
       for (const token of tokens) {
         if (title.includes(token)) score += 100;
-        else if (headings.some(h => h.includes(token))) score += 45;
+        else if (headings.some(h => h.lower.includes(token))) score += 45;
         else if (text.includes(token)) score += 12;
         else { score = 0; break; }
       }
       if (!score) continue;
+      const heading = !title.includes(phrase) && headings.find(h => h.lower.includes(phrase));
       if (title === phrase) score += 200;
       else if (title.startsWith(phrase)) score += 80;
       else if (title.includes(phrase)) score += 60;
-      else if (headings.includes(phrase)) score += 45;
+      else if (heading) score += 45;
       else {
         const position = text.indexOf(phrase);
         if (position >= 0) score += 25 + Math.max(0, 40 - position / 2);
       }
-      hits.push({ entry, score });
+      hits.push({ entry, score, heading });
     }
     return hits.sort((a, b) => b.score - a.score).slice(0, 8);
   }
@@ -166,13 +167,14 @@
     status.textContent = '';
     const highlight = highlighter(tokens);
     results.innerHTML = current
-      .map(({ entry }, i) => {
+      .map(({ entry, heading }, i) => {
         const { page } = entry;
-        const href = page.slug === 'index' ? './' : `./${page.slug}`;
+        const path = page.slug === 'index' ? './' : `./${page.slug}`;
+        const href = heading ? path + '#' + encodeURIComponent(heading.id) : path;
         return `<a class="search-result" id="search-result-${i}" role="option" tabindex="-1" aria-selected="${i === active}" href="${href}" data-index="${i}">
-          <div class="search-result-title">${highlight(page.title)}</div>
-          <div class="search-result-meta">${escapeHtml(page.section)}</div>
-          <div class="search-result-snippet">${highlight(snippet(entry, phrase, tokens))}</div>
+          <div class="search-result-title">${highlight(heading ? heading.text : page.title)}</div>
+          <div class="search-result-meta">${escapeHtml(heading ? page.title : page.section)}</div>
+          ${heading ? '' : `<div class="search-result-snippet">${highlight(snippet(entry, phrase, tokens))}</div>`}
         </a>`;
       })
       .join('');
@@ -223,14 +225,14 @@
       const link = results.querySelector(`.search-result[data-index="${active}"]`);
       if (link) {
         event.preventDefault();
-        link.click();
         dialog.close();
+        link.click();
       }
     }
   });
 
   dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) dialog.close();
+    if (event.target === dialog || event.target.closest('.search-result')) dialog.close();
   });
 
   dialog.addEventListener('close', () => {

@@ -25,6 +25,29 @@ async fn put_artifact(
     body: &str,
 ) -> (u16, serde_json::Value) {
     let meta: protocol::ArtifactRegistrationRequest = serde_json::from_str(body).unwrap();
+    let bytes: &[u8] = if meta.size_bytes == 0 { &[] } else { BYTES };
+    put_artifact_bytes(
+        hub,
+        credential,
+        connection,
+        task_id,
+        artifact_id,
+        body,
+        bytes,
+    )
+    .await
+}
+
+async fn put_artifact_bytes(
+    hub: &Hub,
+    credential: &str,
+    connection: &str,
+    task_id: &str,
+    artifact_id: &str,
+    body: &str,
+    bytes: &[u8],
+) -> (u16, serde_json::Value) {
+    let meta: protocol::ArtifactRegistrationRequest = serde_json::from_str(body).unwrap();
     let response = Client::new()
         .put(format!(
             "{}/v1/worker/tasks/{task_id}/deliverable/artifacts/{artifact_id}",
@@ -34,7 +57,7 @@ async fn put_artifact(
         .header("content-type", "application/octet-stream")
         .header(protocol::CONNECTION_ID_HEADER, connection)
         .bearer_auth(credential)
-        .body(if meta.size_bytes == 0 { &[][..] } else { BYTES })
+        .body(bytes.to_vec())
         .send()
         .await
         .unwrap();
@@ -87,6 +110,7 @@ async fn artifact_upload_confirms_and_downloads_with_task_read_authorization() {
     )
     .await;
     assert_eq!(mismatch.0, 409);
+    assert_eq!(mismatch.1["error"], "ArtifactVerificationFailed");
     assert_eq!(download(&hub, &task_id, "art_bad", ADMIN).await.0, 404);
     // Owner/Admin and the claiming Worker may download the exact bytes.
     for token in [ADMIN, credential.as_str()] {
@@ -120,6 +144,105 @@ async fn artifact_upload_confirms_and_downloads_with_task_read_authorization() {
     assert_eq!(status, 204);
     let (status, _) = download(&hub, &task_id, "art_download", ADMIN).await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn artifact_access_follows_space_grants_while_writes_stay_claimant_only() {
+    let hub = start().await;
+    let created = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"private","name":"Private"}"#),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+
+    let (claimant_id, claimant_credential) = hub.pair().await;
+    hub.approve(&claimant_id).await;
+    let (_claimant_socket, claimant_connection) =
+        hub.connect(&claimant_id, &claimant_credential).await;
+    let (reader_id, reader_credential) = hub.pair().await;
+    hub.approve(&reader_id).await;
+    let (_reader_socket, reader_connection) = hub.connect(&reader_id, &reader_credential).await;
+    for worker_id in [&claimant_id, &reader_id] {
+        let grant = hub
+            .request(
+                "PUT",
+                &format!("/v1/spaces/private/grants/{worker_id}"),
+                Some(ADMIN),
+                None,
+                Some(r#"{"level":"collaborate"}"#),
+            )
+            .await;
+        assert_eq!(grant.0, 200, "{}", grant.1);
+    }
+
+    let task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("private-artifact"),
+            Some(r#"{"title":"Private artifact","prompt":"p","spaceId":"private"}"#),
+        )
+        .await;
+    assert_eq!(task.0, 201, "{}", task.1);
+    let task_id = task.1["task"]["id"].as_str().unwrap().to_string();
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &claimant_credential,
+            &claimant_connection,
+            &claim_body(&task_id),
+        )
+        .await;
+    assert_eq!(claim.0, 200, "{}", claim.1);
+    let registered = put_artifact(
+        &hub,
+        &claimant_credential,
+        &claimant_connection,
+        &task_id,
+        "art_private",
+        &metadata("private.txt", BYTES),
+    )
+    .await;
+    assert_eq!(registered.0, 200, "{}", registered.1);
+
+    // Another Worker with a Space grant can read the Artifact, but no Space grant allows
+    // it to mutate the accepted Deliverable.
+    let (status, bytes) = download(&hub, &task_id, "art_private", &reader_credential).await;
+    assert_eq!(status, 200);
+    assert_eq!(bytes, BYTES);
+    let foreign_write = put_artifact(
+        &hub,
+        &reader_credential,
+        &reader_connection,
+        &task_id,
+        "art_foreign",
+        &metadata("foreign.txt", BYTES),
+    )
+    .await;
+    assert_eq!(foreign_write.0, 401, "{}", foreign_write.1);
+
+    // Revoking the reader's grant conceals the Task and its Artifact as missing.
+    let revoked = hub
+        .delete_admin(&format!("/v1/spaces/private/grants/{reader_id}"))
+        .await;
+    assert_eq!(revoked.0, 200, "{}", revoked.1);
+    assert_eq!(
+        download(&hub, &task_id, "art_private", &reader_credential)
+            .await
+            .0,
+        404
+    );
+
+    // A committed claim stays readable after its Space grant is revoked.
+    let revoked = hub
+        .delete_admin(&format!("/v1/spaces/private/grants/{claimant_id}"))
+        .await;
+    assert_eq!(revoked.0, 200, "{}", revoked.1);
+    let (status, bytes) = download(&hub, &task_id, "art_private", &claimant_credential).await;
+    assert_eq!(status, 200);
+    assert_eq!(bytes, BYTES);
 }
 
 #[tokio::test]
@@ -494,4 +617,130 @@ async fn artifact_and_link_registrations_expose_and_preserve_source_provenance()
     .await;
     assert_eq!(rejected.0, 400, "{}", rejected.1);
     assert_eq!(rejected.1["field"], "sourceRoundNumber");
+}
+
+#[tokio::test]
+async fn artifact_declarations_and_streams_over_the_size_bound_are_rejected() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "artifact-large")
+        .await;
+
+    let oversized = serde_json::json!({
+        "name": "too-large.bin",
+        "mediaType": "application/octet-stream",
+        "sizeBytes": protocol::MAX_ARTIFACT_BYTES + 1,
+        "sha256": protocol::sha256_hex(b""),
+    })
+    .to_string();
+    let rejected = put_artifact(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        "art_too_large",
+        &oversized,
+    )
+    .await;
+    assert_eq!(rejected.0, 413, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "ArtifactTooLarge");
+    assert_eq!(
+        download(&hub, &task_id, "art_too_large", ADMIN).await.0,
+        404
+    );
+
+    // A stream that outruns its declared size fails verification instead of confirming.
+    let streamed = put_artifact_bytes(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        "art_stream_overflow",
+        &metadata("overflow.bin", BYTES),
+        &vec![0x41; BYTES.len() + 1],
+    )
+    .await;
+    assert_eq!(streamed.0, 409, "{}", streamed.1);
+    assert_eq!(streamed.1["error"], "ArtifactVerificationFailed");
+
+    let (_, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(
+        task["task"]["deliverable"]["artifacts"],
+        serde_json::json!([])
+    );
+    let root = hub.state.as_ref().unwrap().config.home.hub_artifacts_dir();
+    if root.exists() {
+        assert!(
+            !std::fs::read_dir(&root).unwrap().any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".myrlet-upload-")
+            }),
+            "rejected uploads leave no staging temp under the Artifact root"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mismatched_retries_and_tampered_artifact_files_never_serve_wrong_bytes() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "artifact-verify")
+        .await;
+
+    let registered = put_artifact(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        "art_verify",
+        &metadata("report.txt", BYTES),
+    )
+    .await;
+    assert_eq!(registered.0, 200, "{}", registered.1);
+
+    // Reusing the confirmed ID and metadata with different bytes fails verification.
+    let mut corrupted = BYTES.to_vec();
+    corrupted[0] ^= 0xff;
+    let retry = put_artifact_bytes(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        "art_verify",
+        &metadata("report.txt", BYTES),
+        &corrupted,
+    )
+    .await;
+    assert_eq!(retry.0, 409, "{}", retry.1);
+    assert_eq!(retry.1["error"], "ArtifactVerificationFailed");
+    assert_eq!(
+        download(&hub, &task_id, "art_verify", ADMIN).await,
+        (200, BYTES.to_vec()),
+        "a rejected retry cannot replace confirmed bytes"
+    );
+
+    // Tampered or missing stored bytes keep metadata but conceal the download as 404.
+    let root = hub.state.as_ref().unwrap().config.home.hub_artifacts_dir();
+    let path = root.join(&task_id).join("art_verify");
+    protocol::write_private_file_atomic(&path, &corrupted).unwrap();
+    assert_eq!(download(&hub, &task_id, "art_verify", ADMIN).await.0, 404);
+    let (_, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(
+        task["task"]["deliverable"]["artifacts"][0]["id"],
+        "art_verify"
+    );
+
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(download(&hub, &task_id, "art_verify", ADMIN).await.0, 404);
+    protocol::write_private_file_atomic(&path, BYTES).unwrap();
+    assert_eq!(
+        download(&hub, &task_id, "art_verify", ADMIN).await,
+        (200, BYTES.to_vec()),
+        "the exact confirmed bytes verify again once restored"
+    );
 }

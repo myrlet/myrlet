@@ -44,6 +44,7 @@ fn summary(id: &str, space: &str, status: TaskStatus, updated_at_ms: i64) -> Sna
         blocked_by: Vec::new(),
         space_id: SpaceId::new(space),
         priority: crate::TaskPriority::Normal,
+        role: None,
         title: format!("Task {id}"),
         status,
         created_at_ms: 1,
@@ -275,6 +276,8 @@ fn recent_mentions_are_bounded_and_wire_keys_are_camel_case() {
         "pendingInboxDecisionsTruncated",
         "pendingInboxDecisionsNextCursor",
         "recentOwnerMentions",
+        "recentOwnerMentionsTruncated",
+        "recentOwnerMentionsNextCursor",
     ] {
         assert!(value.get(key).is_some(), "missing {key}");
     }
@@ -538,6 +541,8 @@ fn owner_brief_wire_round_trip_preserves_nested_camel_case_shape() {
             in_inbox: false,
             created_at_ms: 60,
         }],
+        recent_owner_mentions_truncated: true,
+        recent_owner_mentions_next_cursor: Some("mention-cursor".into()),
     };
     let value = serde_json::to_value(&brief).unwrap();
     assert_eq!(
@@ -600,6 +605,129 @@ fn owner_brief_wire_rejects_missing_fields_bad_ids_and_unknown_tokens() {
         "slotId": null
     });
     assert!(serde_json::from_value::<OwnerBriefTask>(bad_id).is_err());
+}
+
+#[test]
+fn mention_scan_filters_peer_chatter_and_continues_without_a_gap() {
+    let space = SpaceId::new("general");
+    let mut page_one: Vec<SpaceMessage> = (0..12)
+        .map(|index| {
+            message(
+                &format!("msg_{:032x}", 1000 + index),
+                "general",
+                &["owner"],
+                200 - index as i64,
+            )
+        })
+        .collect();
+    page_one.push(message(
+        &format!("msg_{:032x}", 1999),
+        "general",
+        &["dev"],
+        150,
+    ));
+    let page_two: Vec<SpaceMessage> = (12..25)
+        .map(|index| {
+            message(
+                &format!("msg_{:032x}", 1000 + index),
+                "general",
+                &["admin"],
+                200 - index as i64,
+            )
+        })
+        .collect();
+
+    let mut scan = OwnerBriefMentionScan::new();
+    assert_eq!(
+        scan.ingest_page(&space, None, page_one, Some("cursor-after-page-one".into())),
+        OwnerBriefMentionPageStep::Continue
+    );
+    assert_eq!(
+        scan.ingest_page(
+            &space,
+            Some("cursor-after-page-one"),
+            page_two,
+            Some("cursor-after-page-two".into())
+        ),
+        OwnerBriefMentionPageStep::Truncated
+    );
+    let first = scan.finish();
+    assert_eq!(first.mentions.len(), OWNER_BRIEF_RECENT_MENTION_LIMIT);
+    assert!(first.truncated);
+    let peer = format!("msg_{:032x}", 1999);
+    assert!(first.mentions.iter().all(|mention| mention.id != peer));
+    let cursor =
+        OwnerBriefMentionCursor::decode(first.next_cursor.as_deref().expect("continuation cursor"))
+            .expect("valid continuation cursor");
+    assert_eq!(cursor.space_id, space);
+    let expected_before = format!("msg_{:032x}", 1019);
+    assert_eq!(
+        cursor.before.as_ref().map(|cursor| cursor.id.as_str()),
+        Some(expected_before.as_str())
+    );
+
+    let remaining: Vec<SpaceMessage> = (20..25)
+        .map(|index| {
+            message(
+                &format!("msg_{:032x}", 1000 + index),
+                "general",
+                &["owner"],
+                200 - index as i64,
+            )
+        })
+        .collect();
+    let mut resumed = OwnerBriefMentionScan::new();
+    assert_eq!(
+        resumed.ingest_page(&space, Some(&cursor.encode()), remaining, None),
+        OwnerBriefMentionPageStep::SpaceDone
+    );
+    let rest = resumed.finish();
+    assert_eq!(rest.mentions.len(), 5);
+    assert!(!rest.truncated);
+    assert_eq!(rest.next_cursor, None);
+}
+
+#[test]
+fn mention_scan_record_budget_stops_before_an_unprocessed_message() {
+    let space = SpaceId::new("general");
+    let mut page: Vec<SpaceMessage> = (0..OWNER_BRIEF_MENTION_RECORD_LIMIT)
+        .map(|index| {
+            message(
+                &format!("msg_{:032x}", 2000 + index),
+                "general",
+                &["dev"],
+                1000 - index as i64,
+            )
+        })
+        .collect();
+    let pending = message(&format!("msg_{:032x}", 2999), "general", &["owner"], 1);
+    page.push(pending.clone());
+
+    let mut scan = OwnerBriefMentionScan::new();
+    assert_eq!(
+        scan.ingest_page(&space, None, page, None),
+        OwnerBriefMentionPageStep::Truncated
+    );
+    let first = scan.finish();
+    assert!(first.mentions.is_empty());
+    let cursor =
+        OwnerBriefMentionCursor::decode(first.next_cursor.as_deref().expect("continuation cursor"))
+            .unwrap();
+    let expected_before = format!("msg_{:032x}", 2000 + OWNER_BRIEF_MENTION_RECORD_LIMIT - 1);
+    assert_eq!(
+        cursor.before.as_ref().map(|cursor| cursor.id.as_str()),
+        Some(expected_before.as_str())
+    );
+
+    let mut resumed = OwnerBriefMentionScan::new();
+    assert_eq!(
+        resumed.ingest_page(&space, Some(&cursor.encode()), vec![pending.clone()], None),
+        OwnerBriefMentionPageStep::SpaceDone
+    );
+    let rest = resumed.finish();
+    assert_eq!(rest.mentions.len(), 1);
+    assert_eq!(rest.mentions[0].id, pending.id);
+    assert!(!rest.truncated);
 }
 
 #[test]

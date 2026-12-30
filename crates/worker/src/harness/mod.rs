@@ -34,6 +34,8 @@ pub(crate) mod recent;
 pub(crate) mod recover;
 pub(crate) mod state;
 
+pub use codec::RecoveryCheckpoint;
+
 /// One Worker-observed lifecycle transition handed from the driver to the runtime.
 ///
 /// The driver emits interactive `Starting`, `Begin`, `Closing`, `Rejected`, and `Settle`
@@ -51,6 +53,9 @@ pub struct RoundSignal {
     /// proving record for `Begin`, and after the draining record for `Settle`. Persisted
     /// independently with the durable lifecycle observation for recovery.
     pub end_offset: u64,
+    /// Compact native-codec state at a Begin/Settle boundary for direct restart recovery.
+    /// Absent when the signal is synthesized without an available live codec.
+    pub checkpoint: Option<RecoveryCheckpoint>,
     /// Native Round Result text and Usage observed for a Settle. Independent of Activity.
     pub facts: Option<RoundFacts>,
     pub persisted: tokio::sync::oneshot::Sender<()>,

@@ -6,7 +6,7 @@ fn late_round_one_activity_stays_on_round_one_after_round_two_begins() {
     let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
     let boundaries = Arc::new(RoundBoundaryStore::new());
     boundaries.begin(task.clone(), 1, 0);
-    std::fs::write(&events, line("round one")).unwrap();
+    write_events(&events, line("round one"));
     let round_one_end = std::fs::metadata(&events).unwrap().len();
     boundaries.settle(&task, 1, round_one_end);
     boundaries.begin(task.clone(), 2, round_one_end);
@@ -59,7 +59,7 @@ fn late_round_one_activity_stays_on_round_one_after_round_two_begins() {
 fn an_item_with_no_provable_round_stays_unattributed() {
     let (_temp, events) = event_path();
     let task = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
-    std::fs::write(&events, line("before any round")).unwrap();
+    write_events(&events, line("before any round"));
     let before_len = std::fs::metadata(&events).unwrap().len();
     // A collector starts after this line, so the first item cannot be proven into a Round.
     let boundaries = Arc::new(RoundBoundaryStore::new());

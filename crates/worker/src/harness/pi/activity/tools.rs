@@ -24,6 +24,9 @@ impl PiParser {
         if self.completed_tools.contains(id) {
             return;
         }
+        if !self.tools.contains_key(id) && self.completed_tools.at_capacity() {
+            return;
+        }
         let output = msg.get("content").and_then(text_content);
         let is_error = msg.get("isError").and_then(Value::as_bool);
         let duration = first_u64(msg, &["durationMs", "duration_ms"]);
@@ -36,7 +39,8 @@ impl PiParser {
             duration,
             timestamp,
         ) {
-            self.completed_tools.insert(id.to_owned());
+            self.tools.remove(id);
+            self.completed_tools.remember(id.to_owned());
             out.push(event);
         }
     }
@@ -101,6 +105,9 @@ impl PiParser {
         if self.completed_tools.contains(id) {
             return;
         }
+        if !self.tools.contains_key(id) && self.completed_tools.at_capacity() {
+            return;
+        }
         // A completion-only observation still renders its specialized kind when the source
         // supplies the tool name and arguments.
         let timestamp = super::messages::timestamp_of(obj);
@@ -131,7 +138,8 @@ impl PiParser {
             duration,
             timestamp,
         ) {
-            self.completed_tools.insert(id.to_owned());
+            self.tools.remove(id);
+            self.completed_tools.remember(id.to_owned());
             out.push(event);
         }
     }
@@ -272,6 +280,9 @@ impl PiParser {
                 if self.completed_tools.contains(id) {
                     continue;
                 }
+                if !self.tools.contains_key(id) && self.completed_tools.at_capacity() {
+                    continue;
+                }
                 let output = block.get("content").and_then(text_content);
                 let is_error = block.get("isError").and_then(Value::as_bool);
                 let timestamp = super::messages::timestamp_of(message);
@@ -283,7 +294,8 @@ impl PiParser {
                     None,
                     timestamp,
                 ) {
-                    self.completed_tools.insert(id.to_owned());
+                    self.tools.remove(id);
+                    self.completed_tools.remember(id.to_owned());
                     out.push(event);
                 }
             }

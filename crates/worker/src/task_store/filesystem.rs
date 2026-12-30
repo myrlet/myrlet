@@ -3,12 +3,65 @@
 use super::store::StoreError;
 use super::LocalTaskRecord;
 use protocol::TaskId;
-use protocol::{verify_private_dir, verify_private_file, MyrletHome};
+use protocol::{ensure_private_dir, verify_private_dir, verify_private_file, MyrletHome};
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Name of the Worker-private record inside each Task directory.
 pub(super) const TASK_RECORD: &str = "task.json";
+
+/// Maximum serialized `task.json` size accepted on restart.
+pub(super) const MAX_TASK_RECORD_BYTES: usize = 4 * 1024 * 1024;
+
+fn record_too_large(path: &Path) -> StoreError {
+    StoreError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("task record exceeds {MAX_TASK_RECORD_BYTES} bytes"),
+        ),
+    }
+}
+
+/// Name of the private directory that holds Task directories renamed for deferred deletion.
+pub(super) const TRASH_DIR: &str = ".trash";
+
+/// Outcome of moving one Task directory out of the canonical `worker/tasks/` root.
+pub(super) enum TrashOutcome {
+    /// Staged Artifact bytes still block retention; the record stays.
+    Deferred,
+    /// The canonical directory was already absent.
+    Absent,
+    /// The directory now lives at this private trash path and can be deleted off-lock.
+    Trashed(PathBuf),
+}
+
+/// Remove leftover Task directories left in the private trash by a process that stopped
+/// between the atomic rename and recursive deletion.
+pub(super) fn clean_trash(tasks_dir: &Path) -> Result<(), StoreError> {
+    let trash = ensure_trash_dir(tasks_dir)?;
+    for entry in std::fs::read_dir(&trash).map_err(|source| StoreError::Io {
+        path: trash.clone(),
+        source,
+    })? {
+        let path = entry
+            .map_err(|source| StoreError::Io {
+                path: trash.clone(),
+                source,
+            })?
+            .path();
+        let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+            return Err(StoreError::UnsafeTaskDir {
+                path,
+                reason: "trash entry name is not valid UTF-8".to_string(),
+            });
+        };
+        TaskId::new(name).map_err(|_| StoreError::InvalidTaskId(name.to_string()))?;
+        remove_trash_dir(&path)?;
+    }
+    Ok(())
+}
 
 /// Load and fully validate one `worker/tasks/<taskId>/` entry.
 ///
@@ -42,9 +95,8 @@ pub(super) fn load_record(
         });
     }
     let record_path = dir.join(TASK_RECORD);
-    verify_private_file(&record_path)?;
-    let bytes = match std::fs::read(&record_path) {
-        Ok(bytes) => bytes,
+    let file = match crate::private_file::open_private_readonly(&record_path) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => {
             return Err(StoreError::Io {
@@ -53,6 +105,16 @@ pub(super) fn load_record(
             })
         }
     };
+    let mut bytes = Vec::new();
+    file.take(MAX_TASK_RECORD_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| StoreError::Io {
+            path: record_path.clone(),
+            source,
+        })?;
+    if bytes.len() > MAX_TASK_RECORD_BYTES {
+        return Err(record_too_large(&record_path));
+    }
     let mut value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|source| StoreError::Record {
             path: record_path.clone(),
@@ -166,6 +228,9 @@ pub(super) fn write_record(tasks_dir: &Path, record: &LocalTaskRecord) -> Result
         path: path.clone(),
         source,
     })?;
+    if bytes.len() > MAX_TASK_RECORD_BYTES {
+        return Err(record_too_large(&path));
+    }
     protocol::write_private_file_atomic(&path, &bytes)?;
     Ok(())
 }
@@ -242,19 +307,29 @@ fn is_staging_name(name: &std::ffi::OsStr) -> bool {
         })
 }
 
-/// Return false while staged bytes still block retention.
-pub(super) fn remove_task_dir(dir: PathBuf) -> Result<bool, StoreError> {
+fn ensure_trash_dir(tasks_dir: &Path) -> Result<PathBuf, StoreError> {
+    let trash = tasks_dir.join(TRASH_DIR);
+    ensure_private_dir(&trash)?;
+    Ok(trash)
+}
+
+/// Verify the canonical Task directory is safe to prune, then atomically rename it into the
+/// private trash directory. The caller holds the store's write serialization, so no
+/// concurrent update can reopen the canonical path between verification and rename.
+pub(super) fn trash_task_dir(tasks_dir: &Path, dir: &Path) -> Result<TrashOutcome, StoreError> {
     // Re-verify the exact canonical entry immediately before removal: a symlinked,
     // non-directory, or over-permissive path is never traversed or `remove_dir_all`-ed.
     if directory_present(
-        &dir,
+        dir,
         "refusing to prune a symlinked Task directory",
         "refusing to prune a non-directory Task entry",
     )? {
-        verify_task_dir(&dir)?;
+        verify_task_dir(dir)?;
+    } else {
+        return Ok(TrashOutcome::Absent);
     }
     // Defer cleanup while any staged bytes might still be owed to the Hub.
-    let staging = super::TaskPaths::new(&dir).artifacts_dir();
+    let staging = super::TaskPaths::new(dir).artifacts_dir();
     if directory_present(
         &staging,
         "refusing to traverse a symlinked Artifact staging directory",
@@ -268,14 +343,35 @@ pub(super) fn remove_task_dir(dir: PathBuf) -> Result<bool, StoreError> {
                 source,
             })?;
         if first.is_some() {
-            return Ok(false);
+            return Ok(TrashOutcome::Deferred);
         }
     }
 
-    match std::fs::remove_dir_all(&dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(source) => return Err(StoreError::Io { path: dir, source }),
+    let trash = ensure_trash_dir(tasks_dir)?;
+    let name = dir.file_name().ok_or_else(|| StoreError::UnsafeTaskDir {
+        path: dir.to_path_buf(),
+        reason: "Task directory has no file name".to_string(),
+    })?;
+    let target = trash.join(name);
+    match std::fs::rename(dir, &target) {
+        Ok(()) => Ok(TrashOutcome::Trashed(target)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(TrashOutcome::Absent),
+        Err(source) => Err(StoreError::Io {
+            path: dir.to_path_buf(),
+            source,
+        }),
     }
-    Ok(true)
+}
+
+/// Recursively delete one Task directory that has already been moved into the private trash.
+pub(super) fn remove_trash_dir(path: &Path) -> Result<(), StoreError> {
+    verify_task_dir(path)?;
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
 }

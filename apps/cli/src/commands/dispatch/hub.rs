@@ -78,6 +78,7 @@ fn domain(command: &Command) -> Option<Domain> {
         | Command::Show(ShowCommand::Settings)
         | Command::Update(UpdateCommand::Policy { .. })
         | Command::Update(UpdateCommand::Settings { .. })
+        | Command::Brief { .. }
         | Command::Stats { .. } => Some(Domain::Setup),
 
         Command::WebhookTest { .. }

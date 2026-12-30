@@ -1,6 +1,6 @@
 /** The landing page's walking ant (site/assets/swarm.js), simplified for a
  * small SVG. Opposite middle legs move with each front/rear pair. */
-export function TrailAnt() {
+function TrailAnt() {
   return (
     <svg className="trail-ant" viewBox="-15 -10 32 20" width="21" height="14"
       aria-hidden="true" focusable="false" fill="currentColor">

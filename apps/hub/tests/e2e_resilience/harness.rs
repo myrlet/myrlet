@@ -2,9 +2,18 @@
 //! `myrlet` CLI bound to one disposable home.
 
 use std::io::Write;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use futures::{SinkExt, StreamExt};
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 pub(crate) const ADMIN_TOKEN: &str = "e2e-secret";
 
@@ -341,58 +350,6 @@ fn seed_admin_credential(home: &Path) {
     .expect("seed admin credential");
 }
 
-/// Bootstrap one Admin CLI credential for an operator home over the Hub's local Root
-/// socket: `create credential --local` issues it once and `login` stores it from stdin.
-#[allow(dead_code)]
-pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Path, hub_url: &str) {
-    let cli = binaries_myrlet();
-    let issued = Command::new(&cli)
-        .args(["--json", "create", "credential", "--local"])
-        .env("MYRLET_HOME", hub_home)
-        .env("MYRLET_HUB_URL", hub_url)
-        .env_remove("MYRLET_CREDENTIAL_MODE")
-        .env_remove("MYRLET_ADMIN_TOKEN")
-        .stdin(Stdio::null())
-        .output()
-        .expect("create local credential");
-    assert!(
-        issued.status.success(),
-        "Local Root credential issuance failed: {}",
-        String::from_utf8_lossy(&issued.stderr)
-    );
-    let receipt: serde_json::Value =
-        serde_json::from_slice(&issued.stdout).expect("credential json");
-    let credential_id = receipt["adminCredential"]["credentialId"]
-        .as_str()
-        .expect("credential id");
-    let credential = receipt["adminCredential"]["credential"]
-        .as_str()
-        .expect("credential");
-    let output = run_with_secret(
-        Command::new(&cli)
-            .args(["login", "--credential-id", credential_id])
-            .env("MYRLET_HOME", operator_home)
-            .env("MYRLET_HUB_URL", hub_url)
-            .env_remove("MYRLET_CREDENTIAL_MODE")
-            .env_remove("MYRLET_ADMIN_TOKEN"),
-        credential,
-    );
-    assert!(
-        output.status.success(),
-        "auth login did not complete: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-/// The `myrlet` CLI next to the test's `hub` binary.
-#[allow(dead_code)]
-fn binaries_myrlet() -> PathBuf {
-    let hub = PathBuf::from(env!("CARGO_BIN_EXE_hub"));
-    hub.parent()
-        .expect("bin dir")
-        .join(format!("myrlet{}", std::env::consts::EXE_SUFFIX))
-}
-
 /// Write the operator's stored Admin credential file (`0600`) for the seeded credential.
 fn write_admin_credentials_file(home: &Path, hub_url: &str) {
     let record = serde_json::json!({
@@ -456,6 +413,205 @@ pub(crate) fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
             .expect("make script executable");
     }
     path
+}
+
+/// One observable event from the test proxy in front of the real Hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProxyEvent {
+    /// A Worker WSS session received `hub.welcome` with this connection ID.
+    Welcome(String),
+    /// The proxy forwarded the first `task.cancel` on the armed session and then dropped
+    /// the Worker-side transport before its answer could reach the Hub.
+    DroppedAfterCancel(String),
+    /// The Hub closed the Hub-facing side of a session whose Worker transport was dropped.
+    OldSessionClosed(String),
+}
+
+/// A loopback HTTP/WebSocket proxy in front of a real Hub.
+///
+/// Ordinary HTTP is piped through untouched. A WebSocket session is terminated on both
+/// sides so the test can observe `hub.welcome`, and once armed, cut the Worker transport
+/// immediately after forwarding the first `task.cancel` replay frame.
+pub(crate) struct WorkerProxy {
+    pub(crate) url: String,
+    drop_after_first_cancel: Arc<AtomicBool>,
+    events: mpsc::UnboundedReceiver<ProxyEvent>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for WorkerProxy {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl WorkerProxy {
+    /// Bind a loopback proxy that forwards HTTP and WebSocket traffic to `hub_url`.
+    pub(crate) async fn start(hub_url: &str) -> Self {
+        let hub_addr = hub_url
+            .strip_prefix("http://")
+            .expect("plaintext loopback hub")
+            .parse::<SocketAddr>()
+            .expect("hub socket address");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy");
+        let address = listener.local_addr().expect("proxy address");
+        let drop_after_first_cancel = Arc::new(AtomicBool::new(false));
+        let (events_tx, events) = mpsc::unbounded_channel();
+        let armed = Arc::clone(&drop_after_first_cancel);
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((worker, _)) = listener.accept().await else {
+                    break;
+                };
+                let events = events_tx.clone();
+                let armed = Arc::clone(&armed);
+                tokio::spawn(async move {
+                    let _ = proxy_connection(worker, hub_addr, armed, events).await;
+                });
+            }
+        });
+        Self {
+            url: format!("http://{address}"),
+            drop_after_first_cancel,
+            events,
+            task,
+        }
+    }
+
+    /// Arm the next WSS session that receives a `task.cancel` to drop its Worker transport
+    /// after forwarding only that first cancellation frame.
+    pub(crate) fn arm_drop_after_first_cancel(&self) {
+        self.drop_after_first_cancel.store(true, Ordering::SeqCst);
+    }
+
+    /// Wait for the next proxy event.
+    pub(crate) async fn next_event(&mut self) -> ProxyEvent {
+        tokio::time::timeout(Duration::from_secs(15), self.events.recv())
+            .await
+            .expect("proxy event timed out")
+            .expect("proxy event channel closed")
+    }
+
+    /// Take any already-queued proxy event.
+    pub(crate) fn try_next_event(&mut self) -> Option<ProxyEvent> {
+        self.events.try_recv().ok()
+    }
+}
+
+async fn proxy_connection(
+    mut worker: tokio::net::TcpStream,
+    hub_addr: SocketAddr,
+    armed: Arc<AtomicBool>,
+    events: mpsc::UnboundedSender<ProxyEvent>,
+) -> std::io::Result<()> {
+    let mut head = vec![0u8; 16 * 1024];
+    let length = loop {
+        let length = worker.peek(&mut head).await?;
+        if length == 0 {
+            return Ok(());
+        }
+        if head[..length]
+            .windows(4)
+            .any(|window| window == b"\r\n\r\n")
+            || length == head.len()
+        {
+            break length;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    };
+    let request_head = String::from_utf8_lossy(&head[..length]);
+    let is_websocket = request_head.lines().any(|line| {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        name.trim().eq_ignore_ascii_case("upgrade")
+            && value.trim().eq_ignore_ascii_case("websocket")
+    });
+    if !is_websocket {
+        let mut upstream = tokio::net::TcpStream::connect(hub_addr).await?;
+        tokio::io::copy_bidirectional(&mut worker, &mut upstream).await?;
+        return Ok(());
+    }
+
+    let authorization = request_head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("authorization")
+            .then(|| value.trim().to_owned())
+    });
+    let worker_socket = tokio_tungstenite::accept_async(worker)
+        .await
+        .map_err(std::io::Error::other)?;
+    let (mut worker_sink, mut worker_source) = worker_socket.split();
+
+    let mut request = format!("ws://{hub_addr}/v1/worker/connect")
+        .into_client_request()
+        .map_err(std::io::Error::other)?;
+    if let Some(authorization) = authorization {
+        request.headers_mut().insert(
+            "authorization",
+            HeaderValue::from_str(&authorization).map_err(std::io::Error::other)?,
+        );
+    }
+    let (hub_socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .map_err(std::io::Error::other)?;
+    let (mut hub_sink, mut hub_source) = hub_socket.split();
+
+    let mut connection_id = String::new();
+    loop {
+        tokio::select! {
+            message = hub_source.next() => {
+                let Some(message) = message else { break };
+                let message = message.map_err(std::io::Error::other)?;
+                let drop_after_forward = if let WsMessage::Text(text) = &message {
+                    match serde_json::from_str::<serde_json::Value>(text) {
+                        Ok(value) if value["kind"] == "hub.welcome" => {
+                            if let Some(id) = value["payload"]["connectionId"].as_str() {
+                                connection_id = id.to_owned();
+                                let _ = events.send(ProxyEvent::Welcome(connection_id.clone()));
+                            }
+                            false
+                        }
+                        Ok(value)
+                            if value["kind"] == "task.cancel"
+                                && armed.swap(false, Ordering::SeqCst) =>
+                        {
+                            true
+                        }
+                        _ => false,
+                    }
+                } else {
+                    false
+                };
+                worker_sink
+                    .send(message)
+                    .await
+                    .map_err(std::io::Error::other)?;
+                if drop_after_forward {
+                    let _ = events.send(ProxyEvent::DroppedAfterCancel(connection_id.clone()));
+                    drop(worker_sink);
+                    drop(worker_source);
+                    // Keep the Hub-facing socket open until the replacement session
+                    // supersedes it, then report that the old session finished.
+                    tokio::spawn(async move {
+                        let _keep_open = hub_sink;
+                        while let Some(Ok(_)) = hub_source.next().await {}
+                        let _ = events.send(ProxyEvent::OldSessionClosed(connection_id));
+                    });
+                    return Ok(());
+                }
+            }
+            message = worker_source.next() => {
+                let Some(message) = message else { break };
+                let message = message.map_err(std::io::Error::other)?;
+                hub_sink.send(message).await.map_err(std::io::Error::other)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Register a name in the Hub's Admin-managed Capability list.

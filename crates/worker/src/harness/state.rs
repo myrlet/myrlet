@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use protocol::{CompletionPolicy, NATIVE_CONTROL_BOUND_MS};
 
-use super::recent::Recent;
+use super::recent::{Recent, RECENT_REQUESTS};
 
 /// Bound for one native command response.
 pub const RESPONSE_BOUND: Duration = Duration::from_secs(5);
@@ -32,6 +32,8 @@ pub const STAGED_LOAD_BOUND: Duration = Duration::from_secs(8);
 pub const RECONCILE_BOUND: Duration = Duration::from_secs(60);
 /// Grace for the group to exit after stdin closes on settlement.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
+/// Bound for native Steer correlations retained after their response window expires.
+pub(crate) const STEER_CORRELATION_WINDOW: u64 = RECENT_REQUESTS as u64;
 const _: () = assert!(RESPONSE_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u128);
 const _: () = assert!(STAGED_LOAD_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u128);
 
@@ -216,6 +218,20 @@ impl Machine {
     #[cfg(test)]
     pub fn open_round(&self) -> Option<u32> {
         self.open_round
+    }
+
+    /// Whether the next native record can open a Round and therefore needs a pre-decode
+    /// recovery checkpoint at its byte boundary.
+    pub(crate) fn expects_round_evidence(&self) -> bool {
+        self.open_round.is_none()
+            && !self.ended
+            && (self.turn_active || self.native_queued > 0)
+            && (self.next_round == 1 || self.pending_idle_request.is_some())
+    }
+
+    pub(crate) fn recovery_capabilities(&self) -> Option<(bool, bool)> {
+        self.runtime_capabilities
+            .map(|capabilities| (capabilities.steer, capabilities.interrupt))
     }
 
     /// Rebuild the serialized machine for a recovered live native execution.
@@ -407,6 +423,10 @@ fn anticipated_correlation(round_number: Option<u32>) -> Correlation {
         round_number,
         starts_round: true,
     }
+}
+
+pub(crate) fn is_recent_steer_correlation(op: Op, newest: Op) -> bool {
+    newest.saturating_sub(op) < STEER_CORRELATION_WINDOW
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use crate::{
     auth,
     config::SNAPSHOT_MAX_TASKS,
     error::ApiError,
-    event_stream::{CatchUp, EventSubscription},
+    event_stream::{CatchUp, EventSubscription, PublishedEvent},
     http::query,
     state::{now_ms, HubState},
 };
@@ -18,7 +18,7 @@ use axum::{
     Json,
 };
 use futures::Stream;
-use protocol::{HubStreamEvent, WorkerId};
+use protocol::{WorkerApprovalStatus, WorkerId};
 use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
@@ -70,6 +70,7 @@ pub async fn events(
         ));
     }
     let query = query::events(query)?;
+    let stream_permit = super::acquire_ingress_permit(&state, &state.stream_permits)?;
     let credential = match caller {
         auth::Caller::Api(api) => StreamAuth::Admin(api.credential),
         auth::Caller::Worker { worker_id, .. } => StreamAuth::Worker {
@@ -85,18 +86,16 @@ pub async fn events(
         }
         None => StreamStart::Live(state.events.subscribe()),
     };
-    Ok(Sse::new(event_stream(
-        state,
-        credential,
-        Duration::from_secs(60),
-        start,
+    Ok(Sse::new(super::hold_stream_permit(
+        event_stream(state, credential, Duration::from_secs(60), start),
+        stream_permit,
     ))
     .keep_alive(KeepAlive::default())
     .into_response())
 }
 
 enum StreamStart {
-    Live(broadcast::Receiver<Arc<HubStreamEvent>>),
+    Live(broadcast::Receiver<Arc<PublishedEvent>>),
     Resume(EventSubscription),
 }
 
@@ -147,10 +146,10 @@ fn event_stream(
             match message {
                 Ok(event) => {
                     if let Some(current) = cursor {
-                        if event.event_seq <= current {
+                        if event.event().event_seq <= current {
                             continue;
                         }
-                        if event.event_seq != current + 1 {
+                        if event.event().event_seq != current + 1 {
                             if !reauthorize(&state, &auth).await || *shutdown.borrow() {
                                 return;
                             }
@@ -162,7 +161,7 @@ fn event_stream(
                                             Some(frame) => yield Ok(frame),
                                             None => return,
                                         }
-                                        cursor = Some(event.event_seq);
+                                        cursor = Some(event.event().event_seq);
                                     }
                                 }
                                 CatchUp::Resync(event) => {
@@ -170,7 +169,7 @@ fn event_stream(
                                         Some(frame) => yield Ok(frame),
                                         None => return,
                                     }
-                                    cursor = Some(event.event_seq);
+                                    cursor = Some(event.event().event_seq);
                                 }
                             }
                             continue;
@@ -180,7 +179,7 @@ fn event_stream(
                         Some(frame) => {
                             yield Ok(frame);
                             if cursor.is_some() {
-                                cursor = Some(event.event_seq);
+                                cursor = Some(event.event().event_seq);
                             }
                         }
                         None => return,
@@ -201,7 +200,7 @@ fn event_stream(
                                     Some(frame) => yield Ok(frame),
                                     None => return,
                                 }
-                                cursor = Some(event.event_seq);
+                                cursor = Some(event.event().event_seq);
                             }
                         }
                         CatchUp::Resync(event) => {
@@ -209,7 +208,7 @@ fn event_stream(
                                 Some(frame) => yield Ok(frame),
                                 None => return,
                             }
-                            cursor = Some(event.event_seq);
+                            cursor = Some(event.event().event_seq);
                         }
                     }
                 }
@@ -250,7 +249,7 @@ impl RevalidationGate {
 async fn frame_for(
     state: &HubState,
     auth: &StreamAuth,
-    event: &HubStreamEvent,
+    published: &PublishedEvent,
     gate: &mut RevalidationGate,
 ) -> Option<Event> {
     if state.is_shutting_down() {
@@ -259,13 +258,15 @@ async fn frame_for(
     if !gate.checkpoint(state, auth).await {
         return None;
     }
+    let event = published.event();
     if affects_authority(auth, &event.kind, &event.payload) && !reauthorize(state, auth).await {
         return None;
     }
     if state.is_shutting_down() {
         return None;
     }
-    Event::default().event(&event.kind).json_data(event).ok()
+    let json = published.wire_json()?;
+    Some(Event::default().event(&event.kind).data(json))
 }
 
 /// One stream's original credential, retained only for revalidation.
@@ -307,7 +308,10 @@ async fn reauthorize(state: &HubState, auth: &StreamAuth) -> bool {
     match auth {
         StreamAuth::Worker { worker_id, token } => matches!(
             state.store.reauthenticate_worker(token.clone()).await,
-            Ok(Some(worker)) if worker.worker_id == *worker_id && worker.permission_tier.is_global()
+            Ok(Some(worker))
+                if worker.worker_id == *worker_id
+                    && worker.approval == WorkerApprovalStatus::Approved
+                    && worker.permission_tier.is_global()
         ),
         StreamAuth::Admin(credential) => crate::auth::revalidate_admin(state, credential)
             .await

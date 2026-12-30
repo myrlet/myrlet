@@ -57,15 +57,16 @@ impl Machine {
     }
 
     fn response_timed_out(&mut self, op: Op) {
-        let Some(flight) = self.inflight.get_mut(&op) else {
-            return;
+        let (consumed, purpose) = {
+            let Some(flight) = self.inflight.get_mut(&op) else {
+                return;
+            };
+            if flight.timed_out {
+                return;
+            }
+            flight.timed_out = true;
+            (flight.consumed, flight.purpose.clone())
         };
-        if flight.timed_out {
-            return;
-        }
-        flight.timed_out = true;
-        let consumed = flight.consumed;
-        let purpose = flight.purpose.clone();
         match purpose {
             Purpose::Interrupt { call } => {
                 self.pending_interrupt = None;
@@ -112,6 +113,7 @@ impl Machine {
                 self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
             }
         }
+        self.prune_timed_out_steers();
         self.advance();
     }
 }

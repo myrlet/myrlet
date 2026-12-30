@@ -116,6 +116,7 @@ pub(crate) async fn enrolled_other(store: &HubStore) -> (WorkerId, String) {
 
 /// Promote a Worker to the `owner` tier Task management requires.
 pub(crate) async fn promote(store: &HubStore, worker_id: WorkerId) {
+    store.approve_worker(worker_id.clone(), T0).await.unwrap();
     store
         .update_worker_attributes(
             worker_id,
@@ -158,6 +159,34 @@ pub(crate) async fn claimed(store: &HubStore, definition: TaskDefinition, key: &
         .await
         .unwrap();
     store.get_task(record.id).await.unwrap()
+}
+
+pub(crate) async fn begin_second_round(store: &HubStore, id: &TaskId, settled_at: i64) {
+    store
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            settle_idle(2, 1, settled_at),
+            settled_at,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            report(
+                3,
+                settled_at + 1,
+                LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("req-round-2".into()),
+                },
+            ),
+            settled_at + 1,
+        )
+        .await
+        .unwrap();
 }
 
 pub(crate) fn bundle_request() -> TaskBundleImportRequest {

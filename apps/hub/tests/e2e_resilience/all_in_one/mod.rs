@@ -4,5 +4,7 @@
 //! from the unexpected-exit scenarios, so each file has one topic.
 
 mod entrypoint;
+mod environment;
 mod exits;
+mod health;
 mod lifecycle;

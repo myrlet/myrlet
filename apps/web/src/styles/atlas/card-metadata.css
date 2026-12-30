@@ -26,20 +26,11 @@
   cursor: pointer;
 }
 .card-prs svg { width: 1.12em; height: 1.12em; }
-:is(.card-prs a, .card-more-links):is(:hover, :focus-visible) { background: var(--bg-selected); }
+:is(.card-prs a, .card-more-links):focus-visible { background: var(--bg-selected); }
 .card-link-list { display: grid; gap: var(--space-1); }
 .card-outputs .card-files[data-compact] { flex: none; }
 .card-outputs .output-link { min-width: 4.5em; }
 .card-outputs .triage-chip { gap: .3em; padding-inline: .42em; }
-.atlas-compact-row:has(.compact-references) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-.atlas-compact-row > .compact-references {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0;
-  color: var(--text-secondary);
-  grid-column: 1 / -1;
-  padding: 0 var(--row-inset) var(--space-2);
-  font-size: var(--text-sm);
-}
-.atlas-compact-row .card-prs :is(a, button) { min-height: 26px; }
 
 /* On touch the entire card opens the reader. Reserve its action slot for
    zoom, and enlarge the hit area without pushing the progress row upward. */
@@ -60,7 +51,6 @@
   .atlas-node .triage-zoom svg { width: min(22px, calc(15px / var(--atlas-zoom))); height: auto; }
   .atlas-stage[data-low-zoom] .atlas-node :is(.triage-body, .triage-footer) { padding-top: var(--space-half); }
 
-  .atlas-node[data-density="regular"] .triage[data-status="finished"] .triage-body { margin-top: var(--space-half); gap: var(--space-half); }
   .atlas-node[data-density="compact"] .triage-footer { margin-bottom: var(--space-1); }
   .atlas-node[data-density="compact"] .triage-body { margin-top: var(--space-half); }
   .atlas-node[data-density="compact"] .triage-head { height: 20px; }
@@ -132,7 +122,7 @@
 }
 /* Touch has no hover, so leave both marks visible. */
 @media (hover: hover) and (pointer: fine) {
-  :is(.atlas-node, .slot-task-card, .atlas-compact-row):not(:hover, :has(:focus-visible)) .card-runtime {
+  :is(.atlas-node, .slot-task-card):not(:hover, :has(:focus-visible)) .card-runtime {
     & .card-runtime-reveal { opacity: 0; transform: translateX(65%) scale(.7); }
     & .card-runtime-dock { opacity: 1; transform: scaleX(1); }
   }
@@ -157,11 +147,11 @@
 
 .atlas-node[data-status="held"], .atlas-node[data-status="queued"] { background: var(--task-surface); border-style: dashed; box-shadow: none; }
 .atlas-node[data-status="finished"], .atlas-node[data-status="cancelled"] { opacity: .65; background: transparent; box-shadow: none; }
-.atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
+}
 
 .card-round-number { font-weight: 600; color: var(--text-secondary); }
-.triage-head .task-card-status .status-icon { width: 16px; height: 16px; flex: none; }
-.atlas-compact-row:not([data-status="finished"]) .atlas-compact-title { -webkit-line-clamp: 3; }
 .triage-metrics > .activity-pulse, .activity-pulse {
   display: inline-flex; flex: none; align-items: end; gap: var(--space-half); height: 16px; margin-inline-start: auto;
   color: color-mix(in srgb, var(--accent) 58%, var(--border-default));
@@ -201,11 +191,6 @@
 .card-readout :is([data-error], [data-phase="blocked"]) { color: var(--status-cancelled-fg); }
 .card-readout > div > div > :last-child { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
 
-.overview-plan-running { animation: plan-step-running 900ms linear infinite; }
-@keyframes plan-step-running { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .overview-plan-running { animation: none; }
-}
 .usage-composition { display: grid; row-gap: var(--space-1); margin: var(--space-2) 0 var(--space-4); font-size: var(--type-meta); color: var(--text-secondary); }
 .usage-bar { display: flex; width: 100%; height: var(--space-1); overflow: hidden; gap: 1px; }
 .usage-composition i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: var(--space-1); }
@@ -230,10 +215,11 @@
   color: var(--text-muted); font-size: inherit; text-align: left; background: transparent;
   border: none; padding: var(--space-half) 0; cursor: pointer; white-space: nowrap;
 }
-.card-reference:hover { text-decoration: underline; }
 /* Extend actions toward the clipped card edges. Keep the title, metrics
    and adjacent links clear. The usage tooltip owns only its own content. */
 @media (hover: hover) and (pointer: fine) {
+  .card-reference:hover { text-decoration: underline; }
+  :is(.card-prs a, .card-more-links):hover { background: var(--bg-selected); }
   .atlas-node .card-reference::after,
   .triage-head .inbox-card-action::after {
     content: "";

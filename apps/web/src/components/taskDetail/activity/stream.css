@@ -24,7 +24,7 @@
   border-radius: var(--radius-pill);
   background: var(--border-subtle);
 }
-.activity-duration-track > i { display: block; block-size: 100%; border-radius: inherit; background: var(--border-strong); }
+.activity-duration-track > i { display: block; block-size: 100%; border-radius: inherit; background: var(--text-muted); }
 .activity-row[data-status="running"]:not([data-error]) .activity-duration-track > i { background: var(--status-running-fg); }
 .activity-row[data-error] .activity-duration-track > i { background: var(--status-cancelled-fg); }
 .activity-row[data-error] .activity-duration-badge { color: var(--status-cancelled-fg); }
@@ -61,7 +61,7 @@
   padding: var(--space-1) var(--activity-inline-inset, var(--space-3));
   text-align: left;
   font: var(--type-body)/1.5 var(--font-sans);
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-paint) var(--ease-out);
   color: var(--text-secondary);
 }
 .log-line:is(button, summary) { cursor: pointer; }
@@ -177,9 +177,8 @@
 }
 .activity-context-button:is(:hover, :focus-visible) { text-decoration: underline; }
 .activity-safe-link { color: var(--accent); font-size: var(--type-meta); cursor: pointer; }
-.tool-batch { font-variant-numeric: tabular-nums; }
 .log-stream .tool-batch .log-summary { display: flex; align-items: baseline; gap: var(--space-3); max-width: none; font-family: var(--font-sans); }
-.batch-count { flex: none; font-weight: 500; }
+.batch-count { flex: none; font-weight: 500; font-variant-numeric: tabular-nums; }
 @container reader (min-width: 501px) { .batch-count { min-width: 16ch; } }
 .batch-preview { overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); color: var(--text-primary); }
 .log-stream [data-status="running"]:not([data-error]) > .log-line {
@@ -189,7 +188,8 @@
 .log-stream [data-kind="output"] > .log-line { color: var(--text-primary); font-weight: 550; }
 @container reader (max-width: 500px) {
   .log-stream .tool-batch .log-summary:has(.batch-preview) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .tool-batch .batch-count { font-size: var(--type-meta); }
+  .tool-batch .batch-count { font-size: var(--type-meta); white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+  .tool-batch .activity-duration-track { display: none; }
 }
 .activity-disclosure summary { list-style: none; }
 .activity-disclosure summary::-webkit-details-marker { display: none; }
@@ -245,30 +245,18 @@
 .tool-durations { width: min(30rem, calc(100vw - 2 * var(--space-4))); --menu-max-height: 50dvh; }
 .tool-duration-caption { padding: var(--space-2); font-size: var(--type-meta); color: var(--text-muted); }
 .tool-durations .tool-duration-item {
-  --tool-share: 0%;
   position: relative;
   display: grid;
   grid-template-columns: minmax(4ch, auto) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
   flex: none;
-  background-image: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--accent) 42%, transparent) var(--tool-share, 0%),
-    transparent var(--tool-share, 0%)
-  );
-  background-position: left bottom;
-  background-size: 100% 2px;
-  background-repeat: no-repeat;
+  background: transparent;
 }
 .tool-durations .tool-duration-item > .mono { min-width: 4ch; text-align: end; color: var(--text-muted); }
 .tool-duration-item[data-error] {
   color: var(--status-cancelled-fg);
-  background-image: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--status-cancelled-fg) 52%, transparent) var(--tool-share, 0%),
-    transparent var(--tool-share, 0%)
-  );
+  background: transparent;
 }
 .log-stream .activity-row[data-native-child="true"] { position: relative; padding-inline-start: var(--space-4); }
 .log-stream .activity-row[data-native-child="true"]::before {
@@ -286,7 +274,7 @@
 /* Expanded tool calls keep their evidence inline. */
 .log-stream .activity-row[data-kind="toolCall"] {
   border-radius: var(--radius-md);
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-paint) var(--ease-out);
 }
 .log-stream .activity-row[data-kind="toolCall"][data-expanded="true"] {
   background: color-mix(in srgb, var(--bg-well) 65%, transparent);

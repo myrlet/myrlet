@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 use crate::common::{self, *};
 
 #[tokio::test]

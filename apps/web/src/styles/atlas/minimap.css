@@ -1,3 +1,12 @@
+/* History shrinks the board, not the viewport. Scroll the overview without
+   shrinking its coordinate system or blocking drags beside it. */
+.atlas-cluster-left {
+  max-height: calc(100% - var(--dock-clear) - var(--dock-bottom) - var(--space-1));
+  pointer-events: none;
+}
+.atlas-cluster-row, .atlas-minimap-body { flex: none; }
+.atlas-minimap { overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
+
 .atlas-minimap-head {
   display: flex;
   align-items: center;
@@ -15,15 +24,15 @@
   white-space: nowrap;
 }
 
-.atlas-minimap-count { margin-left: auto; color: var(--text-muted); font-size: var(--text-2xs); font-weight: 500; white-space: nowrap; }
+.atlas-minimap-count { margin-left: auto; color: var(--text-muted); font-size: var(--text-2xs); font-weight: 500; text-align: right; }
 
 .atlas-minimap-collapse {
-  position: relative;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--space-6);
-  height: var(--space-6);
+  width: var(--workbench-control-min);
+  height: var(--workbench-control-min);
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -32,16 +41,15 @@
   transition: var(--transition-colors);
 }
 
-.atlas-minimap-collapse::after { content: ""; position: absolute; inset: -4px; }
-
-.atlas-minimap-collapse:hover { background: var(--bg-hover); color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .atlas-minimap-collapse:hover { background: var(--bg-hover); color: var(--text-primary); }
+}
 
 .atlas-minimap-body {
   position: relative;
   display: block;
   padding: 0;
   border: 0;
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
   border-radius: var(--radius-xs);
   background: var(--bg-canvas);
   overflow: hidden;
@@ -49,16 +57,10 @@
   touch-action: none;
 }
 
-.atlas-minimap-node { position: absolute; border-radius: 2px; background: var(--border-strong); }
+.atlas-minimap-node { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--text-muted) 80%, transparent); }
 
-.atlas-minimap-node[data-tone="held"] { background: var(--atlas-held-ink); opacity: 0.7; }
-.atlas-minimap-node[data-tone="queued"] { background: var(--status-queued-fg); opacity: 0.8; }
-.atlas-minimap-node[data-tone="starting"] { background: var(--status-starting-fg); opacity: 0.8; }
-.atlas-minimap-node[data-tone="running"] { background: var(--status-running-fg); opacity: 0.85; }
-.atlas-minimap-node[data-tone="idle"] { background: var(--status-idle-fg); opacity: 0.8; }
-.atlas-minimap-node[data-tone="closing"] { background: var(--status-closing-fg); opacity: 0.8; }
-.atlas-minimap-node[data-tone="finished"] { background: var(--status-finished-fg); opacity: 0.7; }
-.atlas-minimap-node[data-tone="cancelled"] { background: var(--status-cancelled-fg); opacity: 0.7; }
+/* The map shows extent and selection. Status belongs to the actual cards. */
+.atlas-minimap-node[data-current] { background: var(--accent); }
 
 .atlas-minimap-viewport {
   position: absolute;
@@ -71,6 +73,6 @@
 .atlas-minimap-node[data-filtered] { opacity: .16; }
 .atlas-minimap-node[data-current] { outline: var(--focus-ring-width) solid var(--selection-ring); z-index: var(--z-local); }
 .map-find { display: grid; gap: var(--space-1); width: 176px; }
-.map-find button { min-height: var(--control-compact); font-size: var(--type-fact); color: var(--accent); }
+.map-find :is(input, button) { min-height: var(--workbench-control-min); }
+.map-find button { font-size: var(--type-fact); color: var(--accent); }
 .map-find button:disabled { color: var(--text-muted); }
-.atlas-minimap:has(.map-find) { max-height: calc(100dvh - var(--dock-clear) - var(--dock-foot)); overflow-y: auto; }

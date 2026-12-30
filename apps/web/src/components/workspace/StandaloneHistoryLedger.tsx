@@ -1,5 +1,5 @@
 /**
- * Full-stage History reader with a persistent dock trigger.
+ * Resizable History dock beside the active canvas.
  *
  * Shared by both layouts. Terminal rows are newest first, with cancelled
  * tasks grouped in their own disclosure. Archive-only spaces start expanded.
@@ -10,6 +10,7 @@ import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { IconButton } from "../../shared/ui/Button";
 import { WorkerMark } from "../workers/WorkerMark";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
+import { HistoryResize } from "./HistoryResize";
 import { ArchiveToggle } from "./ArchiveToggle";
 import { isTaskArchived } from "../../model/taskFilters";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -23,6 +24,7 @@ import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 
 export interface StandaloneHistoryLedgerProps {
+  readonly historyOnly?: boolean;
   readonly readingId?: string;
   readonly workers?: readonly WorkerRecord[];
   readonly archiveOnly?: boolean;
@@ -39,6 +41,7 @@ export function StandaloneHistoryLedger({
   finished,
   cancelled,
   readingId,
+  historyOnly = false,
   workers = [],
   archiveOnly = false,
   selectedTaskId,
@@ -253,6 +256,7 @@ export function StandaloneHistoryLedger({
       aria-label="History ledger"
       onKeyDown={navigate}
     >
+      <HistoryResize historyOnly={historyOnly} open={open} controls={drawerId} onToggle={toggleOpen} />
       <button
         type="button"
         ref={trigger}
@@ -285,7 +289,7 @@ export function StandaloneHistoryLedger({
             <>
               <header className="history-ledger-header">
                 <div className="dock-history-head">
-                  <h2>History</h2><span role="status" aria-atomic="true">{matchesCount} of {totalCount}<span className="visually-hidden"> tasks in History</span></span>
+                  <span role="status" aria-atomic="true">{matchesCount} of {totalCount}<span className="visually-hidden"> tasks in History</span></span>
                 </div>
                 <div className="history-ledger-tools">
                   {failedCount > 0 && (

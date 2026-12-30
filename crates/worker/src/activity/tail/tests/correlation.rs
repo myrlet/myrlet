@@ -1,5 +1,8 @@
 use super::*;
 
+use super::super::checkpoint::MAX_CORRELATION_ENTRIES;
+use crate::ActivityEvent;
+
 fn assert_command(item: &ActivityItem, output: Option<&str>) {
     assert!(matches!(
         &item.data,
@@ -152,4 +155,105 @@ fn a_failed_edit_keeps_its_error() {
         ActivityData::ToolCall(data)
             if data.is_error == Some(true)
     ));
+}
+
+fn keyed_message_event(id: &str, status: ActivityStatus) -> ActivityEvent {
+    let mut event = ActivityEvent::new(ActivityData::Message(protocol::MessageData {
+        role: protocol::MessageRole::Assistant,
+        status,
+        text: id.to_owned(),
+        is_synthetic: None,
+    }));
+    event.key = Some(format!("message:{id}"));
+    event.source_id = Some(id.to_owned());
+    event
+}
+
+fn assign_events(
+    tailer: &mut ActivityTailer,
+    events: impl IntoIterator<Item = ActivityEvent>,
+) -> ActivityBatch {
+    let mut batch = ActivityBatch::default();
+    let events = events.into_iter().map(|event| (event, 0)).collect();
+    tailer.assign(events, &mut batch);
+    batch.offset = tailer.offset;
+    batch.next_seq = tailer.next_seq;
+    batch
+}
+
+#[test]
+fn pending_window_eviction_never_reopens_a_terminal_id() {
+    let mut tailer = fresh_tailer(HarnessKind::Claude);
+    let terminal = assign_events(
+        &mut tailer,
+        [keyed_message_event("closed", ActivityStatus::Completed)],
+    );
+    assert_eq!(terminal.items.len(), 1);
+    assert_eq!(terminal.items[0].seq, 0);
+
+    let opened = assign_events(
+        &mut tailer,
+        (0..=MAX_CORRELATION_ENTRIES)
+            .map(|index| keyed_message_event(&format!("open-{index}"), ActivityStatus::Running)),
+    );
+    assert_eq!(opened.items.len(), MAX_CORRELATION_ENTRIES + 1);
+    assert_eq!(tailer.open.len(), MAX_CORRELATION_ENTRIES);
+    assert_eq!(tailer.omitted_pending_correlations, 1);
+    assert_eq!(tailer.next_seq, (MAX_CORRELATION_ENTRIES + 2) as u64);
+
+    let checkpoint = tailer.checkpoint();
+    assert_eq!(
+        checkpoint.terminal,
+        vec![TerminalCorrelation {
+            key: "message:closed".to_owned(),
+            seq: 0,
+        }],
+        "pending eviction must not evict the terminal tombstone"
+    );
+    let duplicate = assign_events(
+        &mut tailer,
+        [keyed_message_event("closed", ActivityStatus::Running)],
+    );
+    assert!(
+        duplicate.items.is_empty(),
+        "a late start for an accepted terminal ID must be ignored"
+    );
+    assert_eq!(duplicate.next_seq, checkpoint.next_seq);
+
+    let mut restored = ActivityTailer::new(HarnessKind::Claude, persist_checkpoint(&checkpoint));
+    let after_restart = assign_events(
+        &mut restored,
+        [keyed_message_event("closed", ActivityStatus::Completed)],
+    );
+    assert!(after_restart.items.is_empty());
+    assert_eq!(after_restart.next_seq, checkpoint.next_seq);
+}
+
+#[test]
+fn terminal_window_eviction_keeps_retained_ids_closed_across_restart() {
+    let mut tailer = fresh_tailer(HarnessKind::Claude);
+    let completed = assign_events(
+        &mut tailer,
+        (0..=MAX_CORRELATION_ENTRIES)
+            .map(|index| keyed_message_event(&format!("done-{index}"), ActivityStatus::Completed)),
+    );
+    assert_eq!(completed.items.len(), MAX_CORRELATION_ENTRIES + 1);
+    let checkpoint = tailer.checkpoint();
+    assert_eq!(checkpoint.terminal.len(), MAX_CORRELATION_ENTRIES);
+    assert_eq!(checkpoint.omitted_terminal_correlations, 1);
+    assert_eq!(checkpoint.terminal.first().map(|entry| entry.seq), Some(1));
+    assert_eq!(checkpoint.next_seq, (MAX_CORRELATION_ENTRIES + 1) as u64);
+
+    let mut restored = ActivityTailer::new(HarnessKind::Claude, persist_checkpoint(&checkpoint));
+    for id in ["done-1", &format!("done-{MAX_CORRELATION_ENTRIES}")] {
+        let duplicate = assign_events(
+            &mut restored,
+            [keyed_message_event(id, ActivityStatus::Completed)],
+        );
+        assert!(
+            duplicate.items.is_empty(),
+            "retained tombstone {id} must not reopen after restart"
+        );
+        assert_eq!(duplicate.next_seq, checkpoint.next_seq);
+    }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use protocol::{ControlOperation, MyrletHome, TaskId};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::Duration;
 
 fn state() -> (tempfile::TempDir, HubState) {
     let home = tempfile::tempdir().unwrap();
@@ -205,6 +206,7 @@ async fn worker_offline_notification_is_emitted_once_and_suppressed_on_replaceme
     state.unregister_connection(&worker, "current");
     let mut found_offline = false;
     while let Ok(event) = events.try_recv() {
+        let event = event.event();
         if event.kind == "worker.offline" {
             assert_eq!(event.payload["name"], "worker.offline");
             assert_eq!(event.payload["data"]["worker_id"], worker.as_str());
@@ -239,7 +241,8 @@ async fn worker_offline_notification_is_emitted_once_and_suppressed_on_replaceme
     );
     while let Ok(event) = events.try_recv() {
         assert_ne!(
-            event.kind, "worker.offline",
+            event.event().kind,
+            "worker.offline",
             "replacement connection must not emit worker.offline"
         );
     }
@@ -250,7 +253,8 @@ async fn worker_offline_notification_is_emitted_once_and_suppressed_on_replaceme
     state.unregister_connection(&worker, "new");
     while let Ok(event) = events.try_recv() {
         assert_ne!(
-            event.kind, "worker.offline",
+            event.event().kind,
+            "worker.offline",
             "graceful shutdown suppresses worker.offline"
         );
     }
@@ -372,4 +376,37 @@ fn queue_control_without_a_connection_answers_worker_offline() {
     assert_eq!(answer.outcome, ControlOutcome::Unavailable);
     assert_eq!(answer.reason, Some(ControlReason::WorkerOffline));
     assert_eq!(state.control.pending_for(&worker_id), 0);
+}
+
+#[tokio::test]
+async fn per_worker_fences_are_weak_and_pruned_after_use() {
+    let (_home, state) = state();
+    let first = WorkerId::new("0000000000000000").unwrap();
+    let second = WorkerId::new("0000000000000001").unwrap();
+
+    let held = state.fence(&first).await;
+    let mut waiter = tokio::spawn({
+        let state = state.clone();
+        let first = first.clone();
+        async move {
+            let _guard = state.fence(&first).await;
+        }
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut waiter)
+            .await
+            .is_err(),
+        "a second caller must contend on the same held fence"
+    );
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(1), waiter)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let _second = state.fence(&second).await;
+    let fences = state.fences.lock().unwrap();
+    assert_eq!(fences.len(), 1, "dead weak fence entries are pruned");
+    assert!(!fences.contains_key(&first));
+    assert!(fences.contains_key(&second));
 }

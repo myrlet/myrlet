@@ -66,11 +66,46 @@ pub async fn start_with_ui(ui_enabled: bool) -> Hub {
 
 /// Start one Hub after the caller adjusts the configuration (for example its Admin token).
 pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
+    start_with_config_and_state(adjust, |_| {}).await
+}
+
+/// Start one Hub after adjusting both its configuration and shared state before serving.
+pub async fn start_with_config_and_state(
+    adjust_config: impl FnOnce(&mut HubConfig),
+    adjust_state: impl FnOnce(&mut HubState),
+) -> Hub {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = config(true, &home);
+    adjust_config(&mut config);
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let mut state = HubState::new(config, store);
+    adjust_state(&mut state);
+    start_state_serving(state, home).await
+}
+
+/// Start one Hub over an existing store, preserving all rows across a simulated restart.
+pub async fn start_with_store(store: Arc<HubStore>, adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     let home = tempfile::tempdir().unwrap();
     let mut config = config(true, &home);
     adjust(&mut config);
-    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    start_serving(config, home, store).await
+}
+
+/// Start one Hub over a file-backed store in its own persistent home, so backup images and
+/// startup reconciliation see the same on-disk state the HTTP routes use.
+pub async fn start_file_backed() -> Hub {
+    let home = tempfile::tempdir().unwrap();
+    let config = config(true, &home);
+    let store = Arc::new(HubStore::open(&config.home.hub_database()).unwrap());
+    start_serving(config, home, store).await
+}
+
+async fn start_serving(config: HubConfig, home: tempfile::TempDir, store: Arc<HubStore>) -> Hub {
     let state = HubState::new(config, store);
+    start_state_serving(state, home).await
+}
+
+async fn start_state_serving(state: HubState, home: tempfile::TempDir) -> Hub {
     state
         .store
         .seed_admin_credential(ADMIN_CREDENTIAL_ID.to_string(), ADMIN.to_string(), 0)

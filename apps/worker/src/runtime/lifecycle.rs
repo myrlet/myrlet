@@ -79,11 +79,12 @@ impl RuntimeCore {
                 event,
                 observed_at_ms,
                 end_offset,
+                checkpoint,
                 facts,
                 persisted,
             } = signal;
             match self
-                .checkpoint_signal(&entry, event, observed_at_ms, end_offset, facts)
+                .checkpoint_signal(&entry, event, observed_at_ms, end_offset, checkpoint, facts)
                 .await
             {
                 Ok(()) => {
@@ -109,6 +110,7 @@ impl RuntimeCore {
         event: LifecycleEvent,
         observed_at_ms: i64,
         end_offset: u64,
+        checkpoint: Option<execution::RecoveryCheckpoint>,
         facts: Option<execution::RoundFacts>,
     ) -> Result<(), String> {
         let task_id = entry.task_id();
@@ -116,7 +118,14 @@ impl RuntimeCore {
             if record.lifecycle_concluded() {
                 return;
             }
-            if !apply_round_event(record, &event, observed_at_ms, end_offset, facts.as_ref()) {
+            if !apply_round_event(
+                record,
+                &event,
+                observed_at_ms,
+                end_offset,
+                checkpoint,
+                facts.as_ref(),
+            ) {
                 return;
             }
             record.enqueue_driver_event(event, observed_at_ms);
@@ -231,6 +240,7 @@ fn apply_round_event(
     event: &LifecycleEvent,
     observed_at_ms: i64,
     end_offset: u64,
+    checkpoint: Option<execution::RecoveryCheckpoint>,
     facts: Option<&execution::RoundFacts>,
 ) -> bool {
     match event {
@@ -238,6 +248,9 @@ fn apply_round_event(
             round_number,
             request_id,
         } => {
+            if let Some(request_id) = request_id {
+                record.lifecycle.consume_round_start(request_id);
+            }
             if record.rounds.iter().any(|r| r.number == *round_number) {
                 return false;
             }
@@ -246,6 +259,9 @@ fn apply_round_event(
                 request_id: request_id.clone(),
                 ..execution::LocalRound::new(*round_number, observed_at_ms)
             });
+            if checkpoint.is_some() {
+                record.recovery_checkpoint = checkpoint;
+            }
             true
         }
         LifecycleEvent::Settle { round_number, .. } => {
@@ -273,8 +289,86 @@ fn apply_round_event(
                     round.usage_pending = true;
                 }
             }
+            if checkpoint.is_some() {
+                record.recovery_checkpoint = checkpoint;
+            }
+            true
+        }
+        LifecycleEvent::Rejected {
+            request_id: Some(request_id),
+        } => {
+            record.lifecycle.consume_round_start(request_id);
             true
         }
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use execution::{LocalTaskRecord, RecoveryCheckpoint};
+    use protocol::{ExecutorKind, RoundEndReason, SlotId, TaskId};
+    use std::path::PathBuf;
+
+    fn checkpoint(offset: u64) -> RecoveryCheckpoint {
+        serde_json::from_value(serde_json::json!({
+            "offset": offset,
+            "codec": {"harness": "pi", "state": {"steeringLen": 0}},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn round_boundaries_store_their_checkpoint_and_synthetic_events_preserve_it() {
+        let mut record = LocalTaskRecord::new(
+            TaskId::new("RDG7N6K4A9JR8K2S").unwrap(),
+            SlotId::new("slot-1"),
+            ExecutorKind::Pi,
+            PathBuf::from("/tmp/checkpoint"),
+        );
+        let begin_checkpoint = checkpoint(12);
+        assert!(apply_round_event(
+            &mut record,
+            &LifecycleEvent::Begin {
+                round_number: 1,
+                request_id: None,
+            },
+            1,
+            12,
+            Some(begin_checkpoint.clone()),
+            None,
+        ));
+        assert_eq!(record.rounds[0].start_offset, Some(12));
+        assert_eq!(record.recovery_checkpoint, Some(begin_checkpoint));
+
+        let settle_checkpoint = checkpoint(24);
+        assert!(apply_round_event(
+            &mut record,
+            &LifecycleEvent::Settle {
+                round_number: 1,
+                reason: RoundEndReason::Idle,
+            },
+            2,
+            24,
+            Some(settle_checkpoint.clone()),
+            None,
+        ));
+        assert_eq!(record.rounds[0].end_offset, Some(24));
+        assert_eq!(record.recovery_checkpoint, Some(settle_checkpoint.clone()));
+
+        assert!(apply_round_event(
+            &mut record,
+            &LifecycleEvent::Begin {
+                round_number: 2,
+                request_id: None,
+            },
+            3,
+            25,
+            None,
+            None,
+        ));
+        assert_eq!(record.rounds[1].start_offset, Some(25));
+        assert_eq!(record.recovery_checkpoint, Some(settle_checkpoint));
     }
 }

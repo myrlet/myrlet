@@ -36,12 +36,9 @@ pub async fn task_control(
 ) -> Result<Response, ApiError> {
     let credential = control_credential(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
-    run_bounded(state.clone(), async move {
-        let request: TaskControlRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let reply = control_task(&state, credential, task_id, request).await?;
-        Ok(Json(reply).into_response())
-    })
-    .await
+    let request: TaskControlRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+    let reply = control_task(&state, credential, task_id, request).await?;
+    Ok(Json(reply).into_response())
 }
 
 /// Apply one validated live-control request with an already-authorized coordinator.
@@ -51,16 +48,20 @@ pub(crate) async fn control_task(
     task_id: protocol::TaskId,
     request: TaskControlRequest,
 ) -> Result<TaskControlReply, ApiError> {
-    request.validate().map_err(invalid_request)?;
-    let target = state
-        .store
-        .control_target(task_id.clone(), credential)
-        .await?;
-    if request.operation() == ControlOperation::Interrupt {
-        interrupt_state(&target)?;
-    }
-    let payload = request.into_payload(task_id);
-    Ok(answer(state, &target, payload).await)
+    run_bounded(state.clone(), async {
+        request.validate().map_err(invalid_request)?;
+        let target = state
+            .store
+            .control_target(task_id.clone(), credential)
+            .await?;
+        if request.operation() == ControlOperation::Interrupt {
+            interrupt_state(&target)?;
+        }
+        let payload = request.into_payload(task_id);
+        let target = route_target(&target, payload.operation);
+        Ok(answer(state, payload, target).await)
+    })
+    .await
 }
 
 /// A malformed control request is `400 InvalidInput`, naming the offending field.
@@ -107,7 +108,8 @@ async fn append_authorized(
         message: Some(message),
         after_round: None,
     };
-    Ok(answer(state, &target, payload).await)
+    let target = route_target(&target, payload.operation);
+    Ok(answer(state, payload, target).await)
 }
 
 /// Forward one Inbox answer to its immutable originating Task.
@@ -134,24 +136,19 @@ pub(crate) async fn append_for_chat(
 
 /// Answer one authorized request: locally when the claim or state rules it out, else by
 /// relay.
-async fn answer(
-    state: &HubState,
-    target: &ControlTarget,
-    payload: TaskControlPayload,
-) -> TaskControlReply {
-    let answer = match relay_target(target, payload.operation) {
-        Ok(Target::Local(answer)) => answer,
-        Ok(Target::Relay(worker_id)) => relay(state, worker_id, &payload).await,
-        Err(answer) => answer,
+async fn answer(state: &HubState, payload: TaskControlPayload, target: Target) -> TaskControlReply {
+    let answer = match target {
+        Target::Local(answer) => answer,
+        Target::Relay(worker_id) => relay(state, &worker_id, &payload).await,
     };
     TaskControlReply::answering(&payload, answer)
 }
 
 /// Where an authorized control request goes.
 #[derive(Debug)]
-enum Target<'a> {
+enum Target {
     Local(ControlAnswer),
-    Relay(&'a WorkerId),
+    Relay(WorkerId),
 }
 
 /// The claiming Worker a control request may be relayed to, or the local answer.
@@ -164,7 +161,7 @@ enum Target<'a> {
 fn relay_target(
     target: &ControlTarget,
     operation: ControlOperation,
-) -> Result<Target<'_>, ControlAnswer> {
+) -> Result<Target, ControlAnswer> {
     let not_live = || ControlAnswer::bare(ControlOutcome::Rejected, ControlReason::TaskNotLive);
     if operation == ControlOperation::Interrupt && target.status == TaskStatus::Idle {
         return Ok(Target::Local(ControlAnswer {
@@ -190,7 +187,14 @@ fn relay_target(
         ));
     }
     let worker_id = target.claimed_worker_id.as_ref().ok_or_else(not_live)?;
-    Ok(Target::Relay(worker_id))
+    Ok(Target::Relay(worker_id.clone()))
+}
+
+fn route_target(target: &ControlTarget, operation: ControlOperation) -> Target {
+    match relay_target(target, operation) {
+        Ok(target) => target,
+        Err(answer) => Target::Local(answer),
+    }
 }
 
 /// Queue one `task.control` frame on the claiming Worker's current connection and wait,

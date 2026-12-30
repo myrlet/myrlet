@@ -56,12 +56,13 @@ it("describes unified Standard Webhooks receipts across static, test, and dynami
 
 it("lists configured webhooks with headerNames alongside hasSecret and hasBearerToken", async () => {
   const client = new HubClient({ baseUrl: "" });
+  const url = `https://hooks.example.test/${"release".repeat(22)}`;
   vi.spyOn(client, "listWebhookDeliveries").mockResolvedValue({ deliveries: [] });
   vi.spyOn(client, "listWebhooks").mockResolvedValue({
     webhooks: [
       {
         id: "openclaw-ops",
-        url: "https://hooks.example.test/myrlet",
+        url,
         events: ["task.failed", "inbox.decision.created"],
         spaceId: null,
         taskId: null,
@@ -78,6 +79,7 @@ it("lists configured webhooks with headerNames alongside hasSecret and hasBearer
   });
   render(<WebhooksPanel client={client} canTest failSession={vi.fn()} onClose={vi.fn()} returnFocusRef={{ current: null }} />);
   expect(await screen.findByText("openclaw-ops")).toBeTruthy();
+  expect(screen.getByText(url)).toBeTruthy();
   expect(screen.getByText("HMAC secret")).toBeTruthy();
   expect(screen.getByText("Bearer token")).toBeTruthy();
   expect(screen.getByText("Headers: X-Custom-Auth, X-Tenant")).toBeTruthy();

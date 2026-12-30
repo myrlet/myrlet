@@ -1,5 +1,5 @@
 import { EmptyState } from "../../shared/ui/EmptyState";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUpRight, Shield } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { RoleRecord } from "../../api/types";
@@ -7,7 +7,7 @@ import { describeHubError } from "../../api/errors";
 import { HubApiError } from "../../api/http";
 import { formatCompactDateTime } from "../../format";
 import { MasterDetail } from "../../shared/ui/PanelLayout";
-import { SettingsDialog, PropertyList } from "../../shared/ui/SettingsDialog";
+import { SettingsDialog, PropertyList, revealSettingsSelection } from "../../shared/ui/SettingsDialog";
 import { CommandBlock } from "../CommandBlock";
 
 export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, onCopyText, onInspectPrompts }: {
@@ -19,6 +19,8 @@ export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, on
   onInspectPrompts?: (promptKey: string, roleName: string) => void;
 }) {
   const [selection, selectRole] = useState<string>(initialRole ?? "");
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const promptLink = useRef<HTMLButtonElement>(null);
   const [version, refresh] = useState(0);
   const [{ roles, loading, error }, setCatalog] = useState({ roles: [] as RoleRecord[], loading: true, error: "" });
   const client = clientRef.current;
@@ -42,12 +44,20 @@ export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, on
   }, [client, version]);
   const selectedRole = selection ? roles.find(role => role.name === selection) : roles[0];
   const promptKey = selectedRole?.promptKey;
+  // Wait for both the catalog and the dialog's initial focus. Don't steal focus if the user moved on.
+  useEffect(() => {
+    if (!initialRole || selection !== initialRole || !promptKey) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === closeRef.current) promptLink.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialRole, selection, promptKey]);
   const cliSnippet = selectedRole ? `myrlet submit --role ${selectedRole.name} --title "..." --prompt "..."` : "";
 
   return (
     <SettingsDialog wide label="Roles" icon={<Shield size={16} aria-hidden />}
       description="Read-only blueprints · Manage Roles with the CLI or Owner Agent."
-      onClose={onClose} returnFocus={returnFocusRef} error={error} busy={loading} onRefresh={() => refresh(v => v + 1)}>
+      onClose={onClose} closeRef={closeRef} returnFocus={returnFocusRef} error={error} busy={loading} onRefresh={() => refresh(v => v + 1)}>
       <MasterDetail>
         <aside className="settings-rail" aria-label="Role list">
           {loading && roles.length === 0 ? (
@@ -62,15 +72,17 @@ export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, on
                   <li key={role.name}>
                     <button
                       type="button"
+                      ref={active ? revealSettingsSelection : undefined}
                       className="flex flex-col gap-1"
                       aria-pressed={active}
                       onClick={() => selectRole(role.name)}
                     >
-                      <span className="font-semibold mono">{role.name}</span>
-                      <span className="flex flex-wrap gap-1">
-                        {role.spaceId && <span className="hub-pill">{role.spaceId}</span>}
-                        {role.promptKey && <span className="hub-pill hub-pill-accent">{role.promptKey}</span>}
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className="font-semibold mono">{role.name}</span>
+                        {role.spaceId && <span className="text-muted text-xs truncate" title={role.spaceId}>{role.spaceId}</span>}
                       </span>
+                      {role.promptKey && role.promptKey !== role.name &&
+                        <span className="text-secondary text-xs">Prompt: <span className="mono">{role.promptKey}</span></span>}
                     </button>
                   </li>
                 );
@@ -90,9 +102,9 @@ export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, on
               ["Default Space", selectedRole.spaceId ?? <span className="text-muted">Caller decides</span>],
               ["Linked Named Prompt", (
                 promptKey && onInspectPrompts ? (
-                  <button type="button" className="task-section-link mono"
+                  <button type="button" ref={promptLink} className="task-section-link mono flex-nowrap text-start"
                     onClick={() => onInspectPrompts(promptKey, selectedRole.name)}>
-                    {promptKey} <ArrowUpRight size={12} aria-hidden />
+                    {promptKey} <ArrowUpRight size={12} className="shrink-0" aria-hidden />
                   </button>
                 ) : promptKey ?? <span className="text-muted">None</span>
               )],

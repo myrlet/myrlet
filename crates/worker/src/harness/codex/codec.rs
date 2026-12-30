@@ -2,13 +2,14 @@
 //! the 0.172.0 generated schema's: `initialize`/`initialized`, `thread/start`,
 //! `turn/start`, `turn/interrupt`, and the `turn/started`/`turn/completed` notifications.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::harness::codec::{line, rpc, rpc_error, rpc_request, rpc_result, text, Decoded, Rpc};
-use crate::harness::state::{Command, Native, NativeReply, Op};
+use crate::harness::state::{is_recent_steer_correlation, Command, Native, NativeReply, Op};
 
 mod children;
 mod turns;
@@ -21,6 +22,35 @@ const SANDBOX: &str = "danger-full-access";
 /// compared, so a small bounded window is enough. Delayed *responses* are fenced by a lifetime
 /// monotone request sequence instead, so no window size can resurrect a settled turn.
 const SETTLED_TURNS: usize = 32;
+/// Fixed budget for distinct managed child thread IDs retained for one execution.
+const MAX_MANAGED_CHILDREN: usize = 64;
+/// Maximum UTF-8 bytes in one managed child thread ID.
+const MAX_CHILD_ID_BYTES: usize = 128;
+
+fn valid_child_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_CHILD_ID_BYTES
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn bounded_child_ids(ids: BTreeSet<String>) -> (HashSet<String>, bool) {
+    let mut bounded = HashSet::new();
+    let mut overflowed = false;
+    for id in ids {
+        if !valid_child_id(&id) {
+            overflowed = true;
+            continue;
+        }
+        if bounded.len() >= MAX_MANAGED_CHILDREN {
+            overflowed = true;
+            break;
+        }
+        bounded.insert(id);
+    }
+    (bounded, overflowed)
+}
 
 #[derive(Debug, Default)]
 pub struct Codec {
@@ -48,6 +78,9 @@ pub struct Codec {
     pending_children: HashSet<String>,
     /// Managed child threads observed terminal; terminal state is monotonic.
     terminal_children: HashSet<String>,
+    /// An over-budget or oversized new child was refused for the current Round. The Round
+    /// stays gated until a new Round or explicit settlement path clears it.
+    children_overflowed: bool,
 }
 
 /// The expected result shape belongs to the request. Only a prompt may establish
@@ -59,7 +92,101 @@ enum Pending {
     Interrupt(Op),
 }
 
+/// History-derived Codex protocol state persisted at a Round boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::harness) struct RecoveryState {
+    next_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turn_id: Option<String>,
+    next_turn_seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adopted_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    last_settled_seq: u64,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    settled: VecDeque<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    managed_children: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pending_children: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    terminal_children: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    children_overflowed: bool,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 impl Codec {
+    pub(in crate::harness) fn recovery_state(&self) -> RecoveryState {
+        let unobserved_starts: Vec<u64> = self
+            .pending
+            .values()
+            .filter_map(|pending| match pending {
+                Pending::Start { seq, .. } => Some(*seq),
+                Pending::Steer(_) | Pending::Interrupt(_) => None,
+            })
+            .collect();
+        let history_seq = |seq: u64| {
+            seq.saturating_sub(
+                unobserved_starts
+                    .iter()
+                    .filter(|start| **start <= seq)
+                    .count() as u64,
+            )
+        };
+        RecoveryState {
+            next_id: self.next_id,
+            thread_id: self.thread_id.clone(),
+            turn_id: self.turn_id.clone(),
+            next_turn_seq: history_seq(self.next_turn_seq),
+            adopted_seq: self.adopted_seq.map(history_seq),
+            last_settled_seq: history_seq(self.last_settled_seq),
+            settled: self.settled.clone(),
+            managed_children: self.managed_children.iter().cloned().collect(),
+            pending_children: self.pending_children.iter().cloned().collect(),
+            terminal_children: self.terminal_children.iter().cloned().collect(),
+            children_overflowed: self.children_overflowed,
+        }
+    }
+
+    pub(in crate::harness) fn from_recovery(state: RecoveryState) -> Self {
+        let (managed_children, managed_overflow) = bounded_child_ids(state.managed_children);
+        let (pending, pending_overflow) = bounded_child_ids(state.pending_children);
+        let pending_children: HashSet<String> = pending
+            .into_iter()
+            .filter(|id| managed_children.contains(id))
+            .collect();
+        let terminal_children: HashSet<String> = state
+            .terminal_children
+            .into_iter()
+            .filter(|id| {
+                valid_child_id(id)
+                    && managed_children.contains(id)
+                    && !pending_children.contains(id)
+            })
+            .collect();
+        Self {
+            next_id: state.next_id,
+            thread_id: state.thread_id,
+            turn_id: state.turn_id,
+            next_turn_seq: state.next_turn_seq,
+            adopted_seq: state.adopted_seq,
+            last_settled_seq: state.last_settled_seq,
+            settled: state.settled,
+            managed_children,
+            pending_children,
+            terminal_children,
+            children_overflowed: state.children_overflowed || managed_overflow || pending_overflow,
+            ..Self::default()
+        }
+    }
+
     /// A JSON-RPC request not owned by an [`Op`]; its answer arrives in [`Decoded::rpc`].
     pub fn request(&mut self, method: &str, params: Value) -> (i64, Vec<u8>) {
         rpc_request(&mut self.next_id, method, params)
@@ -100,6 +227,7 @@ impl Codec {
     /// Replaying a new Round crosses the same child boundary as writing its prompt.
     pub fn begin_round(&mut self) {
         self.pending_children.clear();
+        self.children_overflowed = false;
     }
 
     /// Reconstruct a turn start from a replayed `turn/start` response whose original request
@@ -169,7 +297,23 @@ impl Codec {
         };
         let (id, bytes) = self.request(method, params);
         self.pending.insert(id, pending);
+        self.prune_steer_correlations(op);
         Some(bytes)
+    }
+
+    pub(in crate::harness) fn round_settled(&mut self) {
+        self.steer_ids.clear();
+        self.pending
+            .retain(|_, pending| !matches!(pending, Pending::Steer(_)));
+    }
+
+    fn prune_steer_correlations(&mut self, newest: Op) {
+        self.steer_ids
+            .retain(|_, op| is_recent_steer_correlation(*op, newest));
+        self.pending.retain(|_, pending| match pending {
+            Pending::Steer(op) => is_recent_steer_correlation(*op, newest),
+            _ => true,
+        });
     }
 
     pub fn decode(&mut self, record: &Value) -> Decoded {
@@ -181,13 +325,15 @@ impl Codec {
             }
             Rpc::Response { id, result } => {
                 let Some(pending) = self.pending.get(&id).copied() else {
-                    decoded.rpc.push((id, result));
+                    decoded
+                        .rpc
+                        .push((id, result.cloned().map_err(str::to_owned)));
                     return decoded;
                 };
                 // Validate before removing the correlation. A malformed success is
                 // neither an ACK nor a refusal; the real reply can still arrive.
                 let mut started = false;
-                let op = match (pending, &result) {
+                let op = match (pending, result) {
                     (Pending::Start { op, seq }, Ok(value)) => {
                         let Some(turn) = start_turn_id(value) else {
                             return decoded;
@@ -210,7 +356,9 @@ impl Codec {
                 // Reconcile the original prompt before delivering any new start evidence.
                 decoded.events.push(Native::Response {
                     op,
-                    result: result.map(|_| NativeReply::default()),
+                    result: result
+                        .map(|_| NativeReply::default())
+                        .map_err(str::to_owned),
                 });
                 if started {
                     decoded.events.push(Native::TurnStarted);

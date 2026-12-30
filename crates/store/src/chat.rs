@@ -66,7 +66,7 @@ fn authorize_sender(
 ) -> Result<SpaceMessageSender, StoreError> {
     let verified = caller.verified_worker(conn)?;
     if let Some(task_id) = &request.from_task_id {
-        let Some((worker_id, _tier)) = verified else {
+        let Some((worker_id, _tier, _approval)) = verified else {
             return Err(StoreError::Forbidden);
         };
         let row = crate::task_row::load_task(conn, task_id)?;
@@ -107,8 +107,8 @@ fn authorize_sender(
                 handle: None,
             })
         }
-        Some((worker_id, tier)) => {
-            if !tier.is_global() {
+        Some((worker_id, tier, approval)) => {
+            if approval != protocol::WorkerApprovalStatus::Approved || !tier.is_global() {
                 return Err(StoreError::Forbidden);
             }
             crate::space::get_space(conn, space_id)?;
@@ -125,6 +125,12 @@ fn authorize_sender(
 // Match the partial unique index so only misses need to search history.
 const ACTIVE_HANDLE_SQL: &str = "SELECT id, status FROM tasks WHERE space_id = ?1 AND handle = ?2
     AND status NOT IN ('finished', 'failed', 'cancelled')";
+
+// Match the partial descending index so the newest live Role Task needs no temporary sort.
+const LIVE_ROLE_MENTION_SQL: &str = "SELECT id FROM tasks WHERE space_id = ?1 \
+     AND json_extract(definition_json, '$.role') = ?2 \
+     AND status IN ('running', 'idle') \
+     ORDER BY updated_at_ms DESC, created_at_ms DESC, id DESC LIMIT 1";
 
 fn resolve_mention(
     conn: &Connection,
@@ -194,10 +200,7 @@ fn resolve_mention(
         MentionTarget::Role(role) => {
             let found: Option<String> = conn
                 .query_row(
-                    "SELECT id FROM tasks WHERE space_id = ?1 \
-                     AND json_extract(definition_json, '$.role') = ?2 \
-                     AND status IN ('running', 'idle') \
-                     ORDER BY updated_at_ms DESC, created_at_ms DESC, id DESC LIMIT 1",
+                    LIVE_ROLE_MENTION_SQL,
                     params![space_id.as_str(), role.as_str()],
                     |row| row.get(0),
                 )
@@ -387,6 +390,8 @@ pub(crate) fn record(
     Ok((message, event, false))
 }
 
+pub(crate) const SPACE_MESSAGE_FILTER: &str = "m.space_id = ? AND m.visibility = 'space'";
+
 /// Bounded, newest-first Space Chat page for callers with Space access.
 pub(crate) fn list_space_messages(
     conn: &Connection,
@@ -398,8 +403,8 @@ pub(crate) fn list_space_messages(
     if !(1..=MAX_SPACE_MESSAGE_LIMIT).contains(&limit) {
         return Err(StoreError::invalid("invalid Space message page size"));
     }
-    if let Some((worker_id, tier)) = caller.verified_worker(conn)? {
-        if !tier.is_global()
+    if let Some((worker_id, tier, approval)) = caller.verified_worker(conn)? {
+        if (approval != protocol::WorkerApprovalStatus::Approved || !tier.is_global())
             && !crate::grants::has_access(conn, worker_id, space_id, SpaceAccessLevel::Read)?
         {
             return Err(StoreError::NotFound);
@@ -408,7 +413,7 @@ pub(crate) fn list_space_messages(
     crate::space::get_space(conn, space_id)?;
     let (messages, next_cursor) = crate::inbox::message_page(
         conn,
-        "m.space_id = ? AND m.visibility = 'space'",
+        SPACE_MESSAGE_FILTER,
         vec![Value::Text(space_id.as_str().to_owned())],
         limit,
         before.map(|cursor| (cursor.created_at_ms, cursor.id)),
@@ -429,7 +434,7 @@ pub(crate) fn list_space_messages(
 
 #[cfg(test)]
 mod tests {
-    use super::{deterministic_message_id, Connection, ACTIVE_HANDLE_SQL};
+    use super::{deterministic_message_id, Connection, ACTIVE_HANDLE_SQL, LIVE_ROLE_MENTION_SQL};
 
     #[test]
     fn chat_message_id_is_scoped_to_caller_and_idempotency_key() {
@@ -456,6 +461,30 @@ mod tests {
             "{plan}"
         );
         assert!(plan.contains("space_id=? AND handle=?"), "{plan}");
+        assert!(
+            !plan.contains("SCAN tasks") && !plan.contains("TEMP B-TREE"),
+            "{plan}"
+        );
+    }
+
+    #[test]
+    fn live_role_mention_lookup_seeks_the_partial_order_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let plan = crate::query_plan::explain(
+            &conn,
+            &format!("EXPLAIN QUERY PLAN {LIVE_ROLE_MENTION_SQL}"),
+        )
+        .unwrap()
+        .join("\n");
+        assert!(
+            plan.contains("SEARCH tasks USING INDEX idx_tasks_space_live_role"),
+            "{plan}"
+        );
+        assert!(
+            plan.contains("space_id=? AND <expr>=?"),
+            "the Space and Role predicates must seek the index: {plan}"
+        );
         assert!(
             !plan.contains("SCAN tasks") && !plan.contains("TEMP B-TREE"),
             "{plan}"

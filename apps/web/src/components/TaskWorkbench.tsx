@@ -77,7 +77,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const id = reading?.id;
   // Resizing can replace an Atlas card with a compact row while the dialog
   // owns focus. Resolve the original task in the new layout on dismissal.
-  const source = useRef(reading?.origin === "Topology" ? id : null);
+  const source = useRef(reading?.origin === "Topology" || reading?.origin === "List" ? id : null);
   const selected = hub.selectedTask?.id === id ? hub.selectedTask : null;
   // Keep only the outgoing view during a foreground navigation. Never promote
   // it to the new selection or let it survive a session or access change.
@@ -220,8 +220,9 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       onStep={canStep ? step : undefined}
       fallbackRef={source.current ? {
         get current() {
-          const entry = Array.from(document.querySelectorAll<HTMLElement>(".atlas-node, .atlas-compact-row"))
+          const entry = Array.from(document.querySelectorAll<HTMLElement>(".atlas-node, .atlas-compact-row, .grouped-task-row"))
             .find(node => node.dataset.taskId === source.current);
+          if (entry?.matches(".grouped-task-row")) return entry;
           const trigger = entry?.querySelector<HTMLElement>(".triage-open:enabled, .atlas-compact-select:enabled");
           return trigger ?? fallbackRef.current;
         },
@@ -234,9 +235,9 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       header={
         <>
           <div className="bench-nav">
-            {reading?.origin === "List" ? (
-              <button type="button" onClick={nav.returnToOrigin} aria-label="Back to List">
-                <ArrowLeft size={15} /><span>List</span>
+            {reading?.origin === "Finder" ? (
+              <button type="button" onClick={nav.returnToOrigin} aria-label="Back to Finder">
+                <ArrowLeft size={15} /><span>Finder</span>
               </button>
             ) : (
               <DialogClose aria-label={`Back to ${reading?.origin}`}>
@@ -353,6 +354,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             onSelectRound={round => openView("Activity", round)}
             onInspectWorkers={onInspectWorkers}
             overviewRounds={history.rounds}
+            selectedRound={selectedRound}
+            hasMoreRounds={history.hasMore}
+            loadingMoreRounds={history.loadingMore}
+            onLoadMoreRounds={history.loadMore}
           />
           <ContextDivider />
           {(readingReport || saved) && (

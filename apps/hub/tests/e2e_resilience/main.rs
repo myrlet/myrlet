@@ -30,4 +30,5 @@ mod result_boundary;
 mod review_fix;
 mod scheduled_inbox;
 mod sse_shutdown;
+mod upgrade_recovery;
 mod worker_shim_restart;

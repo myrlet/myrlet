@@ -147,6 +147,8 @@ myrlet --json delete space:release-1
 | Space | `prompt:space:<space-id>` | 该现有 Space 中任务的 claim。 |
 | Worker | `prompt:worker:<worker-id>` | 该现有 Worker 发起的 claim。 |
 
+四层放置清单、起步模板与功能性 Role 蓝图见 [Prompt 与 Role 架构](prompt-and-role-architecture.md)。
+
 把源文件保留在你自己的布局中；每个作用域一个文件最简单。推荐的目录树：
 
 ```text

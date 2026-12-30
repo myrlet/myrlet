@@ -1,6 +1,8 @@
 //! Bounded Activity upload sizing and ordered prefix selection.
 
-use protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
+use protocol::{ActivityItem, RunRecord};
+
+use super::ObservationLimit;
 
 /// The maximum encoded Activity items one in-memory observation window may hold.
 const ACTIVITY_OBSERVATION_WINDOW_BYTES: usize = 4 * 1024 * 1024;
@@ -8,9 +10,38 @@ const ACTIVITY_OBSERVATION_WINDOW_BYTES: usize = 4 * 1024 * 1024;
 /// Room the envelope must leave for at least one item (a placeholder is far smaller).
 const MIN_ITEM_HEADROOM: usize = 4 * 1024;
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BorrowedUpload<'a> {
+    run: Option<&'a RunRecord>,
+    items: &'a [ActivityItem],
+}
+
+struct EncodedLen(usize);
+
+impl std::io::Write for EncodedLen {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encoded_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+    let mut writer = EncodedLen(0);
+    serde_json::to_writer(&mut writer, value).map_or(usize::MAX / 4, |()| writer.0)
+}
+
 /// Bound one observation in place. Reject the entire window if it cannot be queued.
-pub(super) fn bound_observation(mut items: Vec<ActivityItem>) -> Option<Vec<ActivityItem>> {
+pub(super) fn bound_observation(
+    mut items: Vec<ActivityItem>,
+) -> Result<Vec<ActivityItem>, ObservationLimit> {
+    let item_count = items.len();
     let mut bytes = 0usize;
+    let mut exceeded = false;
     for item in &mut items {
         let mut size = item_wire_len(item);
         if size > protocol::MAX_REQUEST_BODY_BYTES {
@@ -18,20 +49,21 @@ pub(super) fn bound_observation(mut items: Vec<ActivityItem>) -> Option<Vec<Acti
             size = item_wire_len(item);
         }
         bytes = bytes.saturating_add(size + 1);
-        if bytes > ACTIVITY_OBSERVATION_WINDOW_BYTES {
-            return None;
-        }
+        exceeded |= bytes > ACTIVITY_OBSERVATION_WINDOW_BYTES;
     }
-    Some(items)
+    if exceeded {
+        return Err(ObservationLimit {
+            items: item_count,
+            bytes,
+            limit_bytes: ACTIVITY_OBSERVATION_WINDOW_BYTES,
+        });
+    }
+    Ok(items)
 }
 
 /// Exact encoded size of the whole request with an empty `items` array.
 pub(super) fn envelope_bytes(run: Option<&RunRecord>) -> usize {
-    serde_json::to_vec(&ActivityUploadRequest {
-        run: run.cloned(),
-        items: Vec::new(),
-    })
-    .map_or(usize::MAX / 4, |bytes| bytes.len())
+    encoded_len(&BorrowedUpload { run, items: &[] })
 }
 
 /// Bound the non-item payload so the whole request can never exceed `max_bytes`.
@@ -75,7 +107,7 @@ fn bounded_note(field: &str, bytes: usize) -> String {
 
 /// The exact wire size of one item, or a large sentinel when it cannot be encoded.
 pub(super) fn item_wire_len(item: &ActivityItem) -> usize {
-    serde_json::to_vec(item).map_or(usize::MAX / 4, |bytes| bytes.len())
+    encoded_len(item)
 }
 
 /// Split the ordered queue into the longest prefix whose encoded request stays within

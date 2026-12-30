@@ -11,6 +11,11 @@ use protocol::{SpaceId, SpaceMessage, SpaceMessageCursor, MAX_SPACE_MESSAGE_LIMI
 use super::{is_not_found, runtime, TARGET_POLL_INTERVAL, TARGET_READ_CONCURRENCY};
 use crate::CliError;
 
+const MAX_SCAN_PAGES: usize = 10;
+const MAX_SCAN_RECORDS: usize = 500;
+const MAX_SCAN_MATCHES: usize = 50;
+const MAX_SCAN_BYTES: usize = 64 * 1024;
+
 /// One poll result across every tracked Space.
 pub(super) enum ChatPoll {
     /// At least one Space has more pages newer than its baseline to scan.
@@ -24,8 +29,15 @@ pub(super) enum ChatPoll {
 }
 
 enum ChatSpaceOutcome {
+    /// More pages fit in this scan batch; continue immediately.
+    Continue,
+    /// One bounded scan batch ended without a match; poll other sources before continuing.
     Progress,
-    Ready(Vec<SpaceMessage>),
+    Ready {
+        mentions: Vec<SpaceMessage>,
+        newest: Option<SpaceMessageCursor>,
+        complete: bool,
+    },
     /// The read failed transiently; any confirmed mentions from earlier pages are retained.
     Retry(Vec<SpaceMessage>),
     /// The deadline interrupted reading; any confirmed mentions from earlier pages are retained.
@@ -42,7 +54,16 @@ struct SpaceState {
     cursor: Option<SpaceMessageCursor>,
     /// Continuation cursor while walking pages newer than the baseline.
     scan_before: Option<String>,
+    /// Only messages that actually mention the Owner are retained while scanning.
     scan_messages: Vec<SpaceMessage>,
+    /// Newest message observed by the current scan, including filtered peer chatter.
+    scan_newest: Option<SpaceMessageCursor>,
+    /// Retained mention bytes for the current scan.
+    scan_bytes: usize,
+    /// Messages inspected during the current budget batch.
+    scan_records: usize,
+    /// Pages inspected during the current budget batch.
+    scan_pages: usize,
     /// Scan messages created at or after this timestamp before re-arming the live baseline.
     resume_since_ms: Option<i64>,
 }
@@ -50,17 +71,24 @@ struct SpaceState {
 impl SpaceState {
     /// Take confirmed Owner mentions from pages already scanned before a failure or deadline.
     fn take_scanned_mentions(&mut self) -> Vec<SpaceMessage> {
-        let mut mentions = Vec::new();
-        let mut remaining = Vec::with_capacity(self.scan_messages.len());
-        for message in self.scan_messages.drain(..) {
-            if mentions_owner_or_admin(&message) {
-                mentions.push(message);
-            } else {
-                remaining.push(message);
-            }
+        std::mem::take(&mut self.scan_messages)
+    }
+
+    fn reset_scan_batch(&mut self) {
+        self.scan_bytes = 0;
+        self.scan_records = 0;
+        self.scan_pages = 0;
+    }
+
+    fn finish_scan(&mut self) {
+        self.scan_before = None;
+        self.resume_since_ms = None;
+        if let Some(newest) = self.scan_newest.take() {
+            self.cursor = Some(newest);
         }
-        self.scan_messages = remaining;
-        mentions
+        self.scan_bytes = 0;
+        self.scan_records = 0;
+        self.scan_pages = 0;
     }
 }
 
@@ -105,6 +133,10 @@ impl ChatWatch {
                 state.cursor = None;
                 state.scan_before = None;
                 state.scan_messages.clear();
+                state.scan_newest = None;
+                state.scan_bytes = 0;
+                state.scan_records = 0;
+                state.scan_pages = 0;
             }
         }
     }
@@ -176,6 +208,10 @@ impl ChatWatch {
                         state.cursor = None;
                         state.scan_before = None;
                         state.scan_messages.clear();
+                        state.scan_newest = None;
+                        state.scan_bytes = 0;
+                        state.scan_records = 0;
+                        state.scan_pages = 0;
                     }
                 }
                 (space, state)
@@ -202,12 +238,21 @@ impl ChatWatch {
         let mut timed_out = false;
         for (id, state, outcome) in results {
             match outcome {
+                Ok(ChatSpaceOutcome::Continue) => progress = true,
                 Ok(ChatSpaceOutcome::Progress) => progress = true,
-                Ok(ChatSpaceOutcome::Ready(messages)) => {
-                    if let Some(newest) = messages.first().map(space_cursor_of) {
-                        newest_cursors.push((id.clone(), newest));
+                Ok(ChatSpaceOutcome::Ready {
+                    mentions,
+                    newest,
+                    complete,
+                }) => {
+                    if complete {
+                        if let Some(newest) = newest {
+                            newest_cursors.push((id.clone(), newest));
+                        }
+                    } else {
+                        progress = true;
                     }
-                    matches.extend(messages.into_iter().filter(mentions_owner_or_admin));
+                    matches.extend(mentions);
                 }
                 Ok(ChatSpaceOutcome::Retry(confirmed)) => {
                     all_completed = false;
@@ -312,7 +357,7 @@ async fn chat_space_step(
             chat_space_page_step(client, space, state, end, deadline, fixed).await;
         state = next;
         match outcome {
-            Ok(ChatSpaceOutcome::Progress) => {
+            Ok(ChatSpaceOutcome::Continue) => {
                 if Instant::now() < end {
                     continue;
                 }
@@ -320,6 +365,9 @@ async fn chat_space_step(
                     let mentions = state.take_scanned_mentions();
                     return (state, Ok(ChatSpaceOutcome::TimedOut(mentions)));
                 }
+                return (state, Ok(ChatSpaceOutcome::Progress));
+            }
+            Ok(ChatSpaceOutcome::Progress) => {
                 return (state, Ok(ChatSpaceOutcome::Progress));
             }
             other => return (state, other),
@@ -372,32 +420,98 @@ async fn chat_space_page_step(
         state.armed = true;
         state.scan_before = None;
         state.scan_messages.clear();
+        state.scan_bytes = 0;
+        state.scan_records = 0;
+        state.scan_pages = 0;
+        state.scan_newest = None;
         state.cursor = page.messages.first().map(space_cursor_of);
         if state.resume_since_ms.is_none() {
-            return (state, Ok(ChatSpaceOutcome::Ready(Vec::new())));
+            return (
+                state,
+                Ok(ChatSpaceOutcome::Ready {
+                    mentions: Vec::new(),
+                    newest: None,
+                    complete: true,
+                }),
+            );
         }
     }
 
+    state.scan_pages = state.scan_pages.saturating_add(1);
+    let requested_before = state.scan_before.clone();
+    let mut before_current = requested_before.clone();
     let mut reached_older = false;
-    if let Some(since) = state.resume_since_ms {
-        for message in page.messages {
-            if message.created_at_ms < since {
-                reached_older = true;
-                break;
-            }
-            state.scan_messages.push(message);
-        }
-    } else {
-        for message in page.messages {
-            if state
+    for message in page.messages {
+        let past_boundary = match state.resume_since_ms {
+            Some(since) => message.created_at_ms < since,
+            None => state
                 .cursor
                 .as_ref()
-                .is_some_and(|cursor| !is_newer(&message, cursor))
-            {
-                reached_older = true;
-                break;
+                .is_some_and(|cursor| !is_newer(&message, cursor)),
+        };
+        if past_boundary {
+            reached_older = true;
+            break;
+        }
+        if state.scan_records >= MAX_SCAN_RECORDS {
+            state.scan_before = before_current;
+            if !state.scan_messages.is_empty() {
+                let mentions = state.take_scanned_mentions();
+                state.reset_scan_batch();
+                return (
+                    state,
+                    Ok(ChatSpaceOutcome::Ready {
+                        mentions,
+                        newest: None,
+                        complete: false,
+                    }),
+                );
             }
+            state.reset_scan_batch();
+            return (state, Ok(ChatSpaceOutcome::Progress));
+        }
+        let matches_owner = mentions_owner_or_admin(&message);
+        let bytes = retained_message_bytes(&message);
+        if matches_owner
+            && !state.scan_messages.is_empty()
+            && (state.scan_messages.len() >= MAX_SCAN_MATCHES
+                || state.scan_bytes.saturating_add(bytes) > MAX_SCAN_BYTES)
+        {
+            state.scan_before = before_current;
+            let mentions = state.take_scanned_mentions();
+            state.reset_scan_batch();
+            return (
+                state,
+                Ok(ChatSpaceOutcome::Ready {
+                    mentions,
+                    newest: None,
+                    complete: false,
+                }),
+            );
+        }
+
+        state.scan_records = state.scan_records.saturating_add(1);
+        let cursor = space_cursor_of(&message);
+        if state.scan_newest.is_none() {
+            state.scan_newest = Some(cursor.clone());
+        }
+        before_current = Some(cursor.encode());
+        if matches_owner {
+            state.scan_bytes = state.scan_bytes.saturating_add(bytes);
             state.scan_messages.push(message);
+            if state.scan_messages.len() >= MAX_SCAN_MATCHES {
+                state.scan_before = before_current;
+                let mentions = state.take_scanned_mentions();
+                state.reset_scan_batch();
+                return (
+                    state,
+                    Ok(ChatSpaceOutcome::Ready {
+                        mentions,
+                        newest: None,
+                        complete: false,
+                    }),
+                );
+            }
         }
     }
     let repeated_cursor = match (&state.scan_before, &page.next_cursor) {
@@ -405,13 +519,45 @@ async fn chat_space_page_step(
         _ => false,
     };
     if reached_older || page.next_cursor.is_none() || repeated_cursor {
-        state.scan_before = None;
-        state.resume_since_ms = None;
-        let messages = std::mem::take(&mut state.scan_messages);
-        return (state, Ok(ChatSpaceOutcome::Ready(messages)));
+        state.finish_scan();
+        let mentions = std::mem::take(&mut state.scan_messages);
+        let newest = state.cursor.clone();
+        return (
+            state,
+            Ok(ChatSpaceOutcome::Ready {
+                mentions,
+                newest,
+                complete: true,
+            }),
+        );
     }
     state.scan_before = page.next_cursor;
-    (state, Ok(ChatSpaceOutcome::Progress))
+    if state.scan_pages >= MAX_SCAN_PAGES || state.scan_records >= MAX_SCAN_RECORDS {
+        if !state.scan_messages.is_empty() {
+            let mentions = state.take_scanned_mentions();
+            state.reset_scan_batch();
+            return (
+                state,
+                Ok(ChatSpaceOutcome::Ready {
+                    mentions,
+                    newest: None,
+                    complete: false,
+                }),
+            );
+        }
+        state.reset_scan_batch();
+        return (state, Ok(ChatSpaceOutcome::Progress));
+    }
+    (state, Ok(ChatSpaceOutcome::Continue))
+}
+
+fn retained_message_bytes(message: &SpaceMessage) -> usize {
+    let mentions: usize = message.mentions.iter().map(|mention| mention.len()).sum();
+    message
+        .markdown
+        .len()
+        .saturating_add(mentions)
+        .saturating_add(128)
 }
 
 fn space_cursor_of(message: &SpaceMessage) -> SpaceMessageCursor {
@@ -470,6 +616,10 @@ mod tests {
                 }),
                 scan_before: Some("page-two-cursor".to_owned()),
                 scan_messages: vec![message(&["owner"])],
+                scan_newest: None,
+                scan_bytes: 0,
+                scan_records: 0,
+                scan_pages: 0,
                 resume_since_ms: Some(100),
             },
         );

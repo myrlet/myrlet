@@ -39,6 +39,17 @@ describe("dispatch projections", () => {
       .toMatchObject({ running: 1, idle: 1, other: 1, free: 1 });
     expect(resourceLevels(w).disk).toBeNull();
   });
+  it("counts beyond twelve Slots without offering offline or draining capacity as free", () => {
+    const large = makeWorker("large", { activeTasks: 2, inventory: { slots: 13, executors: [], capabilities: [] } });
+    const workers = [large, makeWorker("gone", { online: false }), makeWorker("drain", { draining: true, activeTasks: 1 })];
+    const claims = [
+      makeSnapshot("running", { status: "running", claimedWorkerId: "large", slotId: "slot-13" }),
+      makeSnapshot("idle", { status: "idle", claimedWorkerId: "drain", slotId: "slot-1" }),
+    ];
+    const mix = slotMix(workers, claims);
+    expect(mix).toMatchObject({ slots: 15, running: 1, idle: 1, other: 1, occupied: 3, free: 11 });
+    expect(mix.label).toContain("1 draining");
+  });
   it("retains zero disk capacity available and suppresses stale warnings", () => {
     const w = makeWorker("low");
     const latest = { cpu: { usageCores: 1, capacityCores: 4 }, memory: { usedBytes: 0, capacityBytes: 32 },

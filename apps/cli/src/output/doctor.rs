@@ -368,7 +368,8 @@ pub fn render<W: Write>(out: &mut W, report: &DoctorReport, json: bool) -> io::R
         counts.1,
         counts.2,
         counts.3
-    )
+    )?;
+    super::onboarding_tip(out)
 }
 
 #[cfg(test)]

@@ -57,7 +57,6 @@
 }
 .report-outline-item.report-top { color: var(--text-secondary); font-size: var(--type-fact); }
 .report-outline-item[aria-current] { color: var(--accent); font-weight: 550; }
-.report-outline-item[data-highlighted] { background: var(--bg-hover); outline: none; }
 
 .bench-result > .detail-section-head {
   position: sticky;
@@ -99,6 +98,7 @@
 .output-links .output-link { padding: var(--space-1) 0; border: 0; color: var(--text-primary); background: none; font-size: var(--type-body); }
 .output-links .output-link:hover { color: var(--accent); }
 .bench-file {
+  min-height: var(--workbench-control-min);
   cursor: pointer;
   background: var(--bg-well);
   padding: var(--space-2) var(--space-3);
@@ -106,9 +106,11 @@
   border-radius: var(--radius-md);
 }
 .bench-filename { display: flex; min-width: 0; flex: 1; text-align: start; }
-.bench-file[aria-disabled], .output-files .task-section-link[aria-disabled] { cursor: wait; }
+.bench-file[aria-disabled] { cursor: wait; }
 .bench-file[aria-busy], .bench-file[aria-busy] small { color: var(--accent); }
-.bench-file:hover { color: var(--text-primary); background: var(--bg-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .bench-file:hover { color: var(--text-primary); background: var(--bg-hover); }
+}
 .bench-file small { overflow: hidden; text-overflow: ellipsis; max-width: 50%; font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; font-size: var(--type-meta); }
 .bench-file svg { flex: none; }
 
@@ -121,6 +123,8 @@
 @container reader (min-width: 560px) {
   .bench .bench-outputs .detail-section:not(.bench-result) { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: baseline; }
   .bench-outputs .detail-section :is(.output-links, .output-files) { grid-column: 2; }
+  /* Keep short words intact when another column contains a long identifier. */
+  .bench-reader :is(.bench-result, .round-result) :is(th, td[data-short]) { overflow-wrap: break-word; }
 }
 .bench .bench-outputs :is(.detail-section, .bench-result) { gap: var(--space-2); }
 
@@ -157,21 +161,24 @@
 .output-files > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); }
 .output-files .bench-file:not(:has(+ .task-section-link)) { grid-column: 1 / -1; }
 .output-files .task-section-link { min-width: 10ch; }
-.output-files :is([role="alert"], .artifact-preview) { grid-column: 1 / -1; margin-top: var(--space-1); overflow-wrap: anywhere; }
-.output-files [role="alert"] { flex-wrap: wrap; }
-.artifact-preview { margin: 0; padding: var(--space-2); border-radius: var(--radius-md); background: var(--bg-well); }
-.artifact-preview figcaption { display: flex; align-items: center; gap: var(--space-2); font-size: var(--type-fact); }
-.artifact-preview figcaption > span { margin-inline-end: auto; }
-.artifact-preview .bench-copy { flex: none; min-height: var(--workbench-control-min); }
-.artifact-preview img { display: block; margin: var(--space-1) auto 0; max-height: 420px; max-width: 100%; border-radius: var(--radius-sm); object-fit: contain; }
+.output-files [role="alert"] { grid-column: 1 / -1; margin-top: var(--space-1); overflow-wrap: anywhere; flex-wrap: wrap; }
+.output-files .task-section-link + .artifact-result-link { grid-column: 2; grid-row: 2; }
+@container reader (min-width: 560px) {
+  .output-files li:has(.task-section-link + .artifact-result-link) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .output-files .task-section-link + .artifact-result-link { grid-column: 3; grid-row: 1; }
+}
 .bench-outputs .output-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .bench-outputs .output-links li { gap: 0; }
 .bench-outputs .output-link { min-width: 0; }
+@media (max-width: 768px), (any-pointer: coarse) {
+  .bench-outputs .output-link { min-height: var(--workbench-control-min); }
+}
 /* Touch users need to see provenance before opening a link or downloading. */
 @media (hover: none), (max-width: 768px) {
   .bench-outputs .output-links { align-items: flex-start; }
   .bench-outputs .output-links li[data-source-round] { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
   .output-files li[data-source-round]::after { grid-row: 2; }
+  .output-files li[data-source-round]:has(.task-section-link + .artifact-result-link)::after { grid-column: 1; }
   .bench-outputs li[data-source-round]::after {
     content: "Registered in Round " attr(data-source-round) / "";
     grid-column: 1 / -1;
@@ -185,7 +192,7 @@
 .task-sheet .detail-section, .task-sheet .context-section { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-block: var(--space-4); }
 
 .round-compare-panel { font-size: var(--type-fact); color: var(--text-secondary); }
-.round-compare-panel summary { cursor: pointer; line-height: var(--control-default); color: var(--text-primary); }
+.round-compare-panel summary { cursor: pointer; line-height: var(--workbench-control-min); color: var(--text-primary); }
 .round-compare-panel summary span { margin-inline-start: var(--space-2); color: var(--text-muted); }
 .round-matrix { max-height: min(35dvh, 300px); overflow: auto; scroll-padding-top: var(--control-default); }
 .round-matrix > * {
@@ -200,8 +207,10 @@
 }
 .round-matrix > div { position: sticky; top: 0; z-index: var(--z-local); background: var(--bg-surface); }
 .round-matrix > * > :first-child { text-align: start; }
-.round-matrix button { color: var(--text-primary); cursor: pointer; outline-offset: -2px; }
-.round-matrix button:hover { background: var(--bg-hover); }
-.round-matrix button span { position: relative; padding-block: var(--space-1); }
-.round-matrix i { position: absolute; inset: auto 0 0 auto; height: 2px; background: var(--accent); opacity: .7; }
+.round-matrix button { min-height: var(--workbench-row-min); color: var(--text-primary); cursor: pointer; outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) {
+  .round-matrix button:hover { background: var(--bg-hover); }
+}
+.round-matrix button span { position: relative; padding-block: var(--space-2); }
+.round-matrix i { position: absolute; inset: auto 0 0 auto; height: var(--space-1); border-radius: var(--radius-pill); background: var(--accent); }
 .round-compare-panel small { display: block; margin-top: var(--space-2); font-size: var(--type-meta); }

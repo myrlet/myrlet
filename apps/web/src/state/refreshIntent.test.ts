@@ -7,7 +7,16 @@
 
 import { describe, expect, it } from "vitest";
 
-import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
+import {
+  BACKGROUND_ACTIVITY_REFRESH_MS,
+  isBackgroundActivityHint,
+  mergeIntent,
+  nextRefreshDeadlineMs,
+  NO_REFRESH,
+  REFRESH_DEBOUNCE_MS,
+  refreshIntentFor,
+  SNAPSHOT_ONLY,
+} from "./refreshIntent";
 
 describe("refreshIntentFor", () => {
   it("maps detail-only hints to a selected record read", () => {
@@ -128,5 +137,105 @@ describe("mergeIntent", () => {
 
   it("never invents a read from two neutral hints", () => {
     expect(mergeIntent(NO_REFRESH, NO_REFRESH)).toEqual(NO_REFRESH);
+  });
+});
+
+describe("background Activity coalescing", () => {
+  it("treats only another Task's Activity as background telemetry", () => {
+    const other = refreshIntentFor("task.activity", { taskId: "task-2", selectedTaskId: "task-1" });
+    const selected = refreshIntentFor("task.activity", { taskId: "task-1", selectedTaskId: "task-1" });
+    const unknown = refreshIntentFor("task.activity", { selectedTaskId: "task-1" });
+    const lifecycle = refreshIntentFor("task.lifecycle", { taskId: "task-2", selectedTaskId: "task-1" });
+
+    expect(isBackgroundActivityHint("task.activity", other)).toBe(true);
+    expect(isBackgroundActivityHint("task.activity", selected)).toBe(false);
+    expect(isBackgroundActivityHint("task.activity", unknown)).toBe(false);
+    expect(isBackgroundActivityHint("task.lifecycle", lifecycle)).toBe(false);
+  });
+
+  it("keeps the first background refresh prompt and spaces later ones by the interval", () => {
+    expect(
+      nextRefreshDeadlineMs({
+        nowMs: 0,
+        armedDeadlineMs: null,
+        backgroundOnly: true,
+        lastBackgroundRefreshAtMs: null,
+      }),
+    ).toBe(REFRESH_DEBOUNCE_MS);
+
+    expect(
+      nextRefreshDeadlineMs({
+        nowMs: 100,
+        armedDeadlineMs: null,
+        backgroundOnly: true,
+        lastBackgroundRefreshAtMs: 0,
+      }),
+    ).toBe(BACKGROUND_ACTIVITY_REFRESH_MS);
+
+    // Once the interval has passed, the ordinary debounce is the floor.
+    expect(
+      nextRefreshDeadlineMs({
+        nowMs: 5_000,
+        armedDeadlineMs: null,
+        backgroundOnly: true,
+        lastBackgroundRefreshAtMs: 0,
+      }),
+    ).toBe(5_000 + REFRESH_DEBOUNCE_MS);
+  });
+
+  it("never extends an armed deadline and pulls a background deadline forward for immediate hints", () => {
+    // A later background hint keeps the already-armed timer.
+    expect(
+      nextRefreshDeadlineMs({
+        nowMs: 200,
+        armedDeadlineMs: 1_000,
+        backgroundOnly: true,
+        lastBackgroundRefreshAtMs: 0,
+      }),
+    ).toBe(1_000);
+
+    // An immediate hint pulls the throttled timer forward to the ordinary debounce.
+    expect(
+      nextRefreshDeadlineMs({
+        nowMs: 200,
+        armedDeadlineMs: 1_000,
+        backgroundOnly: false,
+        lastBackgroundRefreshAtMs: 0,
+      }),
+    ).toBe(200 + REFRESH_DEBOUNCE_MS);
+
+    // A later immediate hint inside an already-prompt debounce does not move it.
+    expect(
+      nextRefreshDeadlineMs({
+        nowMs: 100,
+        armedDeadlineMs: 150,
+        backgroundOnly: false,
+        lastBackgroundRefreshAtMs: null,
+      }),
+    ).toBe(150);
+  });
+
+  it("settles a sustained background burst at one Snapshot refresh per interval", () => {
+    let armed: number | null = null;
+    let lastBackgroundRefreshAtMs: number | null = null;
+    const firedAt: number[] = [];
+    const hintAt = (nowMs: number) => {
+      if (armed !== null && armed <= nowMs) {
+        firedAt.push(armed);
+        lastBackgroundRefreshAtMs = armed;
+        armed = null;
+      }
+      armed = nextRefreshDeadlineMs({
+        nowMs,
+        armedDeadlineMs: armed,
+        backgroundOnly: true,
+        lastBackgroundRefreshAtMs,
+      });
+    };
+
+    for (let nowMs = 0; nowMs <= 4_000; nowMs += 100) hintAt(nowMs);
+
+    expect(firedAt).toEqual([150, 1_150, 2_150, 3_150]);
+    expect(armed).toBe(4_150);
   });
 });

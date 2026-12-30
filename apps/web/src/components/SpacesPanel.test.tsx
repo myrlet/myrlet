@@ -82,13 +82,14 @@ describe("SpacesPanel", () => {
     const confirmation = screen.getByRole("group", { name: "Confirm delete release" });
     expect(confirmation.closest("li")).toBeNull();
     expect(confirmation.textContent).toMatch(/Space Prompt, Worker grants, Board and Memory documents and their revisions, and Space messages/);
-    expect(document.activeElement).toBe(within(confirmation).getByText("Cancel"));
+    expect(document.activeElement).toBe(within(confirmation).getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => {
       expect(client.deleteSpace).toHaveBeenCalledWith("release");
       expect(screen.queryByText("Release")).toBeNull();
     });
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Catalog (2)" }));
   });
 
   it("keeps an unsaved rename through a catalog revision and cancels it without a write", async () => {
@@ -107,8 +108,11 @@ describe("SpacesPanel", () => {
     view.rerender(panel(2));
     await waitFor(() => expect(client.listSpaces).toHaveBeenCalledTimes(2));
     expect(screen.getByDisplayValue("Work in progress")).toBe(input);
-    fireEvent.keyDown(input, { key: "Escape" });
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    fireEvent.keyDown(save, { key: "Escape" });
     expect(screen.getByText("Ops")).toBeTruthy();
+    expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Rename" }));
     expect(client.updateSpace).not.toHaveBeenCalled();
   });
 
@@ -124,6 +128,7 @@ describe("SpacesPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await screen.findByText(/still referenced by Tasks or Schedules.*Role’s default Space/i);
+    expect(screen.getByLabelText("Space ID").hasAttribute("aria-invalid")).toBe(false);
   });
 
   it("keeps the Space catalog read-only when canManage is false", async () => {
@@ -163,6 +168,12 @@ describe("SpacesPanel", () => {
     trigger.focus();
     fireEvent.click(trigger);
     const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    expect(document.getElementById(cancel.getAttribute("aria-describedby")!)?.textContent).toContain("Space messages");
+    const confirm = screen.getByRole("button", { name: "Confirm delete" });
+    fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.keyDown(confirm, { key: "Tab" });
     expect(document.activeElement).toBe(cancel);
     fireEvent.keyDown(cancel, { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Confirm delete ops" })).toBeNull();

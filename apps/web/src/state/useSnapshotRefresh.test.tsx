@@ -46,7 +46,7 @@ function setup({ holdSelected = false }: SetupOptions = {}) {
     return read.promise;
   });
   const clientRef = { current: client as HubClient | null };
-  const streamOpenRef = { current: true };
+  const streamOpenRef = { current: new AbortController() };
   const failSession = vi.fn();
   const pendingSelected: Deferred<void>[] = [];
   const refreshSelected = vi.fn((_includeTree?: boolean): Promise<void> => {

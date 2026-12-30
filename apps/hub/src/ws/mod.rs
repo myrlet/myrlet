@@ -3,6 +3,7 @@
 //! The Hub keeps one current connection per Worker in memory. A `worker.hello` stores the
 //! reported inventory. `hub.welcome` supplies the connection token before cancellation replay.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -10,8 +11,8 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use protocol::{
-    HubWelcomePayload, TaskId, WorkerHelloPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind,
-    MAX_WS_FRAME_BYTES,
+    HubWelcomePayload, TaskId, WorkerHelloPayload, WorkerId, WorkerInventory, WorkerWireEnvelope,
+    WorkerWireKind, MAX_RETAINED_TASK_IDS, MAX_WS_FRAME_BYTES,
 };
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -80,12 +81,24 @@ pub async fn connect_worker(
     let Some(upgrade) = upgrade else {
         return ApiError::bad_request("a WebSocket upgrade request is required").into_response();
     };
+    let Ok(permit) = state.stream_permits.clone().try_acquire_owned() else {
+        return ApiError::service_unavailable().into_response();
+    };
     // Bound the transport itself to the documented frame cap, so the Hub never buffers a
     // library-default 64 MiB message before applying the protocol limit.
     upgrade
         .max_message_size(MAX_WS_FRAME_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| run(state, worker.worker_id, token, socket))
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            run(state, worker.worker_id, token, socket).await;
+        })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedHello {
+    inventory: WorkerInventory,
+    retained_task_ids: HashSet<TaskId>,
 }
 
 /// Encode one Hub frame envelope for a Worker session.
@@ -145,7 +158,7 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
             return;
         }
     };
-    let WorkerHelloPayload {
+    let ParsedHello {
         inventory,
         retained_task_ids,
     } = hello;
@@ -220,7 +233,7 @@ async fn run_session(
     mut socket: WebSocket,
     mut rx: mpsc::Receiver<Outbound>,
     welcome: HubWelcomePayload,
-    retained_task_ids: Vec<TaskId>,
+    retained_task_ids: HashSet<TaskId>,
     admitted_at_ms: i64,
 ) {
     let worker_id = &welcome.worker_id;
@@ -338,7 +351,7 @@ async fn lease_loop(
 async fn read_hello(
     socket: &mut WebSocket,
     expected: &WorkerId,
-) -> Result<WorkerHelloPayload, &'static str> {
+) -> Result<ParsedHello, &'static str> {
     let handshake = async {
         loop {
             let message = next_message(socket)
@@ -379,7 +392,7 @@ pub(super) fn frame_decode_reason(
 
 /// Decode one Worker handshake frame, keeping every rejection cause distinguishable so it
 /// can be reported in both the close reason and the Hub log.
-fn parse_hello(text: &str, expected: &WorkerId) -> Result<WorkerHelloPayload, &'static str> {
+fn parse_hello(text: &str, expected: &WorkerId) -> Result<ParsedHello, &'static str> {
     let frame: WorkerWireEnvelope<WorkerHelloPayload> =
         serde_json::from_str(text).map_err(|error| {
             frame_decode_reason(
@@ -395,6 +408,9 @@ fn parse_hello(text: &str, expected: &WorkerId) -> Result<WorkerHelloPayload, &'
     if &frame.worker_id != expected {
         return Err("worker.hello names a different worker");
     }
+    if frame.payload.retained_task_ids.len() > MAX_RETAINED_TASK_IDS {
+        return Err("worker.hello retainedTaskIds exceeds the maximum");
+    }
     // The payload cap is measured on the encoded inventory, not on the frame:
     // `validate_bounded` enforces both the 256 KiB inventory bound and the structural
     // bounds (Slots, capabilities, Executor kinds, and model names).
@@ -403,7 +419,10 @@ fn parse_hello(text: &str, expected: &WorkerId) -> Result<WorkerHelloPayload, &'
         .inventory
         .validate_bounded()
         .map_err(|_| "worker.hello inventory is invalid")?;
-    Ok(frame.payload)
+    Ok(ParsedHello {
+        inventory: frame.payload.inventory,
+        retained_task_ids: frame.payload.retained_task_ids.into_iter().collect(),
+    })
 }
 
 async fn send_welcome(socket: &mut WebSocket, welcome: &HubWelcomePayload) -> bool {
@@ -439,6 +458,15 @@ mod tests {
     const WORKER: &str = "0000000000000000";
 
     fn hello(kind: &str, worker_id: &str, inventory: serde_json::Value) -> String {
+        hello_with_retained(kind, worker_id, inventory, Vec::new())
+    }
+
+    fn hello_with_retained(
+        kind: &str,
+        worker_id: &str,
+        inventory: serde_json::Value,
+        retained_task_ids: Vec<String>,
+    ) -> String {
         serde_json::json!({
             "kind": kind,
             "messageId": "msg_000000000000",
@@ -446,7 +474,7 @@ mod tests {
             "sentAtMs": 0,
             "payload": {
                 "inventory": inventory,
-                "retainedTaskIds": [],
+                "retainedTaskIds": retained_task_ids,
             },
         })
         .to_string()
@@ -465,6 +493,29 @@ mod tests {
     fn a_valid_hello_is_accepted() {
         let expected = WorkerId::new(WORKER).unwrap();
         assert!(parse_hello(&hello("worker.hello", WORKER, inventory()), &expected).is_ok());
+    }
+
+    /// The structural cap counts wire entries before deduplication, while accepted
+    /// duplicates collapse to one Task ID before cancellation replay reaches the Store.
+    #[test]
+    fn retained_task_ids_are_capped_then_deduplicated() {
+        let expected = WorkerId::new(WORKER).unwrap();
+        let retained = vec!["0000000000000000".to_string(); MAX_RETAINED_TASK_IDS];
+        let parsed = parse_hello(
+            &hello_with_retained("worker.hello", WORKER, inventory(), retained),
+            &expected,
+        )
+        .unwrap();
+        assert_eq!(parsed.retained_task_ids.len(), 1);
+
+        let oversized = vec!["0000000000000000".to_string(); MAX_RETAINED_TASK_IDS + 1];
+        assert!(matches!(
+            parse_hello(
+                &hello_with_retained("worker.hello", WORKER, inventory(), oversized),
+                &expected,
+            ),
+            Err("worker.hello retainedTaskIds exceeds the maximum")
+        ));
     }
 
     /// A `task.cancel` carrying the maximum accepted reason still fits one WSS frame, so

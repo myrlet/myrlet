@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Only local srcdoc previews: disallow frame navigation to URLs, including Hub endpoints. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f4f6f9" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b0d11" media="(prefers-color-scheme: dark)" />

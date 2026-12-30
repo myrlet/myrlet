@@ -16,6 +16,8 @@ futures.workspace = true
 libc.workspace = true
 client.workspace = true
 execution.workspace = true
+# Enables `reqwest::Body: From<tokio::fs::File>` for direct Artifact uploads.
+reqwest = { workspace = true, features = ["stream"] }
 worker-sdk.workspace = true
 protocol.workspace = true
 store.workspace = true

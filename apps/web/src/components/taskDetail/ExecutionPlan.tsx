@@ -1,11 +1,12 @@
 /** Round-local steps and their reported notes. */
 
 import type { MouseEvent } from "react";
-import { AlertTriangle, Check, ChevronRight, Circle, LoaderCircle, Minus } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Circle, Minus } from "lucide-react";
 
 import type { ProgressStep, StepStatus, TaskStatus } from "../../api/types";
 import { formatCount, formatDuration, formatRoundCounts, formatTimestamp } from "../../format";
 import { useTaskClock } from "../../state/TaskClockContext";
+import { TaskStatusIcon } from "../StatusBadge";
 import { DetailSection } from "./DetailSection";
 import { hasStepEstimate, reportedStepDurationMs, stepPace, stepReport } from "./planSegments";
 
@@ -39,13 +40,9 @@ export function StepMark({
     case "blocked":
       return <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />;
     case "running":
-      /* A terminal Task cannot still be running; keep the last reported mark
-         static instead of showing a spinner that implies live work. */
-      return historical ? (
-        <Circle size={12} strokeWidth={1.75} aria-hidden="true" />
-      ) : (
-        <LoaderCircle className="overview-plan-running" size={13} strokeWidth={2.25} aria-hidden="true" />
-      );
+      if (!historical) return <TaskStatusIcon status="running" size={16} />;
+      // A historical step does not imply live work.
+      return <Circle size={12} strokeWidth={1.75} aria-hidden="true" />;
     case "pending":
       return <Circle size={12} strokeWidth={1.75} aria-hidden="true" />;
   }

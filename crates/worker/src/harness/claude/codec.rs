@@ -4,12 +4,13 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::activity::u64_field;
 use crate::harness::codec::{line, round_note, text, Decoded};
-use crate::harness::state::{Command, Native, NativeReply, Op};
+use crate::harness::state::{is_recent_steer_correlation, Command, Native, NativeReply, Op};
 
 use super::activity::is_empty_task_notification_result;
 
@@ -40,6 +41,18 @@ struct ChildAgents {
     active: BTreeSet<String>,
     /// Local-agent task ids observed as foreground; their events never gate settlement.
     foreground: HashSet<String>,
+}
+
+/// History-derived Claude protocol state persisted at a Round boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::harness) struct RecoveryState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    snapshot: Option<BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    active: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    foreground: BTreeSet<String>,
 }
 
 impl ChildAgents {
@@ -129,38 +142,64 @@ impl ChildAgents {
 }
 
 impl Codec {
+    pub(in crate::harness) fn recovery_state(&self) -> RecoveryState {
+        RecoveryState {
+            snapshot: self.children.snapshot.clone(),
+            active: self.children.active.clone(),
+            foreground: self.children.foreground.iter().cloned().collect(),
+        }
+    }
+
+    pub(in crate::harness) fn from_recovery(state: RecoveryState) -> Self {
+        Self {
+            children: ChildAgents {
+                snapshot: state.snapshot,
+                active: state.active,
+                foreground: state.foreground.into_iter().collect(),
+            },
+            ..Self::default()
+        }
+    }
+
     /// Frame a protocol-neutral command. Running steers are ordinary stream-json user
     /// messages with an explicit `priority: "next"` and a UUID for consumption/lifecycle
     /// correlation; interrupts are native control requests with `cancel_queued: true`.
     pub fn encode(&mut self, op: Op, command: &Command) -> Option<Vec<u8>> {
-        match command {
-            Command::Prompt(message) => Some(line(&json!({
+        let bytes = match command {
+            Command::Prompt(message) => line(&json!({
                 "type": "user",
                 "message": {"role": "user", "content": message},
                 "parent_tool_use_id": null,
-            }))),
+            })),
             Command::Steer(message) => {
                 let uuid = Uuid::new_v4().to_string();
                 self.steers.insert(uuid.clone(), op);
-                Some(line(&json!({
+                line(&json!({
                     "type": "user",
                     "uuid": uuid,
                     "priority": "next",
                     "message": {"role": "user", "content": message},
                     "parent_tool_use_id": null,
-                })))
+                }))
             }
             Command::Interrupt => {
                 let request_id = format!("myrlet-interrupt-{op}");
                 self.pending_interrupts.insert(request_id.clone(), op);
-                Some(line(&json!({
+                line(&json!({
                     "type": "control_request",
                     "request_id": request_id,
                     "request": {"subtype": "interrupt", "cancel_queued": true},
-                })))
+                }))
             }
-            Command::ClearQueue => None,
-        }
+            Command::ClearQueue => return None,
+        };
+        self.steers
+            .retain(|_, steer_op| is_recent_steer_correlation(*steer_op, op));
+        Some(bytes)
+    }
+
+    pub(in crate::harness) fn round_settled(&mut self) {
+        self.steers.clear();
     }
 
     pub fn decode(&mut self, record: &Value) -> Decoded {

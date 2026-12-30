@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::chat::MessageSenderKind;
+use crate::chat::{MessageSenderKind, SpaceMessage};
 use crate::id::{SlotId, SpaceId, TaskId, WorkerId};
 use crate::inbox::InboxChoice;
 use crate::task::TaskStatus;
@@ -24,6 +24,10 @@ pub struct OwnerBrief {
     /// Opaque Inbox cursor to pass as `inboxCursor`/`--inbox-cursor` to continue scanning.
     pub pending_inbox_decisions_next_cursor: Option<String>,
     pub recent_owner_mentions: Vec<OwnerBriefOwnerMention>,
+    /// Whether older Space Chat history was omitted by the bounded mention scan.
+    pub recent_owner_mentions_truncated: bool,
+    /// Opaque cursor to pass as `mentionsCursor`/`--mentions-cursor` to continue the scan.
+    pub recent_owner_mentions_next_cursor: Option<String>,
 }
 
 /// Workers split by live connectivity.
@@ -129,4 +133,20 @@ pub struct OwnerBriefOwnerMention {
     pub mentions: Vec<String>,
     pub in_inbox: bool,
     pub created_at_ms: i64,
+}
+
+impl From<&SpaceMessage> for OwnerBriefOwnerMention {
+    fn from(message: &SpaceMessage) -> Self {
+        Self {
+            id: message.id.clone(),
+            space_id: message.space_id.clone(),
+            sender_kind: message.sender_kind,
+            sender_worker_id: message.sender_worker_id.clone(),
+            task_id: message.task_id.clone(),
+            markdown: message.markdown.clone(),
+            mentions: message.mentions.clone(),
+            in_inbox: message.in_inbox,
+            created_at_ms: message.created_at_ms,
+        }
+    }
 }

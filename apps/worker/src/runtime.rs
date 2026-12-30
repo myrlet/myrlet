@@ -71,7 +71,7 @@ use session_coordinator::SessionCoordinator;
 /// Result and Activity poll interval.
 const REPORT_POLL: Duration = Duration::from_millis(500);
 /// Low-frequency fallback poll for Progress, covering a missed `myrlet progress` notification.
-/// Kept slower than the rest so a periodic read never delays Result/Activity/Finish flushes.
+/// It runs independently so one slow write never delays Result/Activity/Finish flushes.
 const PROGRESS_FALLBACK_POLL: Duration = Duration::from_secs(2);
 
 /// Owns one Worker's configuration, credentials, adapters, and reporting tasks.
@@ -177,6 +177,7 @@ impl WorkerRuntime {
         let mut critical = tokio::task::JoinSet::new();
         critical.spawn(self.core.clone().run_exit_handler());
         critical.spawn(self.core.clone().run_report_loop());
+        critical.spawn(self.core.clone().run_progress_loop());
         critical.spawn(self.core.clone().run_deliverables());
         critical.spawn(self.core.clone().run_maintenance());
         critical.spawn(self.core.clone().run_archives());
@@ -210,7 +211,8 @@ impl WorkerRuntime {
         self.core.begin_drain();
         self.core.shutting_down.store(true, Ordering::SeqCst);
         self.core.session.clear_connection();
-        self.core.drain().await;
+        let shutdown_summary = self.core.drain().await;
+        tracing::info!("{shutdown_summary}");
         drain_signal.abort();
         reload_signal.abort();
         if !control_finished {

@@ -10,9 +10,7 @@
 .json-index { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .json-string { color: var(--status-online-fg); }
 .json-number { color: var(--status-dispatched-fg); }
-.json-boolean,
 .json-literal { color: var(--status-queued-fg); }
-.json-null { color: var(--text-muted); font-style: italic; }
 .json-punct { color: var(--text-muted); }
 
 /* Collapsible Task JSON tree (JSON mode body). */
@@ -77,7 +75,9 @@
   cursor: pointer;
 }
 
-.json-fold:hover { background: var(--bg-hover); color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .json-fold:hover { background: var(--bg-hover); color: var(--text-primary); }
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .json-fold-chevron { transition: transform var(--duration-fast) var(--ease-out); }

@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MarkdownText } from "../taskDetail/MarkdownText";
 
-export function ChatBody({ markdown, renderText, onToggle }: {
+export function ChatBody({ reveal, markdown, renderText, onToggle }: {
+  reveal: boolean;
   markdown: string;
   renderText: (text: string) => ReactNode;
   onToggle: () => void;
@@ -21,7 +22,7 @@ export function ChatBody({ markdown, renderText, onToggle }: {
     return () => observer.disconnect();
   }, []);
   return <>
-    <div id={id} className="chat-prose" data-folded={long && !expanded || undefined}
+    <div id={id} className="chat-prose" data-folded={long && !reveal && !expanded || undefined}
       onFocus={event => {
         if (event.target.getBoundingClientRect().bottom > event.currentTarget.getBoundingClientRect().bottom) {
           onToggle();
@@ -30,7 +31,7 @@ export function ChatBody({ markdown, renderText, onToggle }: {
       }}>
       <div ref={body}><MarkdownText compactGitHubLinks markdown={markdown} renderText={renderText} /></div>
     </div>
-    {long && <button type="button" className="chat-link chat-toggle" aria-controls={id} aria-expanded={expanded}
+    {long && !reveal && <button type="button" className="chat-link chat-toggle" aria-controls={id} aria-expanded={expanded}
       onClick={() => { onToggle(); setExpanded(!expanded); }}>{expanded ? "Show less" : "Show more"}</button>}
   </>;
 }

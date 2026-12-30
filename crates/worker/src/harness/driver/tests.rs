@@ -291,6 +291,62 @@ async fn lifecycle_signals_carry_exact_offsets_and_await_persistence() {
 }
 
 #[tokio::test]
+async fn lifecycle_signals_carry_boundary_checkpoints() {
+    use crate::harness::follow::Record;
+
+    let (_home, mut launch, mut exited) = sleeping_execution().await;
+    launch.harness = HarnessKind::Pi.harness();
+    launch.completion_policy = CompletionPolicy::Manual;
+    let (lifecycle_tx, mut lifecycle) = mpsc::unbounded_channel::<RoundSignal>();
+    launch.lifecycle = Some(lifecycle_tx);
+    let (published, _) = watch::channel(Some(true));
+    let (_records, lines) = mpsc::channel(1);
+    let mut driver = Driver::new(launch, published, lines);
+    let start = driver.machine.start("go".into());
+    driver.perform(start).await;
+
+    let begin_bytes = b"{\"type\":\"agent_start\"}\n";
+    let begin_end = begin_bytes.len() as u64;
+    let begin_record = Record {
+        start: 0,
+        end: begin_end,
+        bytes: Some(begin_bytes.to_vec()),
+    };
+    let perform = driver.on_record(&begin_record);
+    let received = async {
+        let signal = lifecycle.recv().await.expect("a Begin is emitted");
+        let checkpoint = signal.checkpoint.expect("Begin carries a checkpoint");
+        assert_eq!(checkpoint.offset(), 0);
+        assert!(serde_json::to_vec(&checkpoint).unwrap().len() < 256);
+        signal.persisted.send(()).unwrap();
+    };
+    tokio::join!(perform, received);
+
+    let settle_bytes = b"{\"type\":\"agent_settled\"}\n";
+    let settle_end = begin_end + settle_bytes.len() as u64;
+    let settle_record = Record {
+        start: begin_end,
+        end: settle_end,
+        bytes: Some(settle_bytes.to_vec()),
+    };
+    let perform = driver.on_record(&settle_record);
+    let received = async {
+        let signal = lifecycle.recv().await.expect("a Settle is emitted");
+        let checkpoint = signal.checkpoint.expect("Settle carries a checkpoint");
+        assert_eq!(checkpoint.offset(), settle_end);
+        assert!(serde_json::to_vec(&checkpoint).unwrap().len() < 256);
+        signal.persisted.send(()).unwrap();
+    };
+    tokio::join!(perform, received);
+
+    driver.runner.cancel(&driver.execution_ref).await;
+    tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
 async fn replay_checkpoint_loss_stays_unavailable_and_terminates_without_live_input() {
     use crate::harness::state::Native;
     let (_home, mut launch, mut exited) = sleeping_execution().await;

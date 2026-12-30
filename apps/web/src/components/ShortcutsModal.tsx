@@ -9,7 +9,7 @@ import { Dialog } from "../shared/ui/Dialog";
 const SHORTCUTS = [
   ["Workspace", [
     ["⌘K / Ctrl+K", "Toggle task search"],
-    ["1 / 2", "Switch Topology / By Worker"],
+    ["1 / 2", "Switch Topology / List"],
     ["Esc", "Close overlay or clear selection"],
     ["?", "Show shortcuts"],
   ]],
@@ -53,7 +53,7 @@ export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModal
 
   return (
     <Dialog instant label="Keyboard shortcuts" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
-      <div className="dialog-header">
+      <div className="dialog-header items-center">
         <h2 className="dialog-heading dialog-title">Keyboard shortcuts</h2>
         <IconButton ref={closeRef}  label="Close keyboard shortcuts" onClick={onClose}>
           <X size={16} aria-hidden="true" />

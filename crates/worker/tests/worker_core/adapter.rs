@@ -11,16 +11,19 @@ use tokio::sync::mpsc;
 
 use super::common::submit_request;
 
-/// The exact bootstrap `harness-integration.md#startup-prompt` requires.
-fn expected_bootstrap(task_id: &str) -> String {
-    format!("Run myrlet context {task_id}.\n")
+#[test]
+fn startup_prompt_requests_execution_in_the_same_turn_as_context() {
+    let prompt = build_startup_prompt(&TaskId::new("R1DX502S605EFK24").unwrap());
+    assert_eq!(
+        prompt,
+        "Run myrlet context R1DX502S605EFK24.\n\
+         Follow the returned instructions and execute the assigned Task in this turn.\n"
+    );
 }
 
 #[test]
-fn startup_prompt_is_the_exact_minimal_bootstrap() {
+fn startup_prompt_keeps_task_details_and_reporting_out_of_the_bootstrap() {
     let prompt = build_startup_prompt(&TaskId::new("R1DX502S605EFK24").unwrap());
-    assert_eq!(prompt, expected_bootstrap("R1DX502S605EFK24"));
-    assert_eq!(prompt.lines().count(), 1);
     assert!(
         prompt.is_ascii(),
         "the bootstrap is fixed text plus the Task ID"
@@ -55,7 +58,11 @@ fn startup_prompt_is_the_exact_minimal_bootstrap() {
 #[test]
 fn startup_prompt_substitutes_the_task_id_byte_for_byte() {
     let prompt = build_startup_prompt(&TaskId::new("CCCC000000000001").unwrap());
-    assert_eq!(prompt, expected_bootstrap("CCCC000000000001"));
+    // Process executors read the Task ID from the first line.
+    assert_eq!(
+        prompt.lines().next(),
+        Some("Run myrlet context CCCC000000000001.")
+    );
     assert_eq!(prompt.matches("CCCC000000000001").count(), 1);
 }
 

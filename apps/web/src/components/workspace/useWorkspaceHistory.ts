@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { isTaskArchived } from "../../model/taskFilters";
 import { partitionTopologyTasks } from "../../model/topologyPartition";
 import type { WorkspaceProjection } from "../../model/workspaceMode";
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
@@ -16,11 +17,13 @@ export function useWorkspaceHistory(
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [historyChoice, setHistoryChoice] = useState<{ space: string | null; open: boolean }>();
   const history = useMemo(
-    () => (projection === "workers" ? partitionTopologyTasks(model.scopedTasks, "workers") : model.topology),
+    () => (projection === "list" ? partitionTopologyTasks(model.scopedTasks, "list") : model.topology),
     [projection, model.scopedTasks, model.topology],
   );
   const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
-  const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
+  const historyOnly = standaloneHistoryCount > 0 && (projection === "list"
+    ? model.scopedTasks.every(isTaskArchived)
+    : history.canvasTasks.length === 0);
   const historyOpen = standaloneHistoryCount > 0 &&
     (historyChoice?.space === currentSpace ? historyChoice.open : historyOnly);
   const historyChosenOpen = historyChoice?.space === currentSpace && historyChoice.open;
@@ -49,5 +52,5 @@ export function useWorkspaceHistory(
     },
     [closeSurface, setProjection, currentSpace, historyChosenOpen],
   );
-  return { workspaceRef, history, historyOpen, setHistoryOpen, returnFromInbox, selectProjection };
+  return { workspaceRef, history, historyOnly, historyOpen, setHistoryOpen, returnFromInbox, selectProjection };
 }

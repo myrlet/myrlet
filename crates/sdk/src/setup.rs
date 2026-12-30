@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use protocol::{WorkerCredentials, WorkerHelloPayload};
+use protocol::{WorkerBinding, WorkerCredentials, WorkerHelloPayload};
 
 use crate::credentials;
 use crate::reporting::HubReporter;
@@ -24,6 +24,8 @@ pub enum SetupError {
     Tls(#[from] TlsError),
     #[error(transparent)]
     Credentials(#[from] credentials::CredentialsError),
+    #[error("Worker credential belongs to a different Hub origin. Pair or import for this Hub.")]
+    Origin,
     #[error("Worker credentials are incomplete")]
     IncompleteCredentials,
 }
@@ -38,20 +40,26 @@ pub struct HubEndpoint {
 }
 
 impl HubEndpoint {
-    /// Validate `hub_url`, bind `credentials`, and build verified HTTP and WSS transports.
+    /// Validate `hub_url`, require `binding` to name its canonical origin, and build verified
+    /// HTTP and WSS transports from the bound credentials.
     ///
     /// A non-loopback plaintext origin logs the transport warning through `tracing`.
     /// Embedders without a tracing subscriber must render [`Self::plaintext_warning`]
     /// themselves before connecting so the warning is not lost.
     pub fn new(
         hub_url: &str,
-        credentials: WorkerCredentials,
+        binding: WorkerBinding,
         ca_file: Option<&Path>,
     ) -> Result<Self, SetupError> {
+        let base_url = tls::normalize_hub_url(hub_url)?;
+        let expected_origin = protocol::canonical_origin(&base_url).ok_or(SetupError::Origin)?;
+        if binding.hub_origin != expected_origin {
+            return Err(SetupError::Origin);
+        }
+        let credentials = binding.credentials;
         if !credentials.is_complete() {
             return Err(SetupError::IncompleteCredentials);
         }
-        let base_url = tls::normalize_hub_url(hub_url)?;
         tls::warn_plaintext_hub(&base_url);
         let tls = tls::build_tls_config(ca_file)?;
         let http = tls::build_http_client(ca_file)?;
@@ -70,8 +78,9 @@ impl HubEndpoint {
         credentials_path: &Path,
         ca_file: Option<&Path>,
     ) -> Result<Self, SetupError> {
-        let credentials = credentials::load_credentials(credentials_path, hub_url)?;
-        Self::new(hub_url, credentials, ca_file)
+        let binding = protocol::load_worker_binding(credentials_path, hub_url)
+            .map_err(credentials::CredentialsError::Load)?;
+        Self::new(hub_url, binding, ca_file)
     }
 
     /// The warning text for a non-loopback plaintext Hub origin, or `None` when the
@@ -113,6 +122,13 @@ mod tests {
         }
     }
 
+    fn binding(hub_origin: &str) -> WorkerBinding {
+        WorkerBinding {
+            hub_origin: hub_origin.to_owned(),
+            credentials: credentials(),
+        }
+    }
+
     #[test]
     fn the_safe_constructor_rejects_unusable_hub_urls_and_incomplete_credentials() {
         for url in [
@@ -122,15 +138,18 @@ mod tests {
             "https://hub.example.com/?query=1",
             "https://hub.example.com/#fragment",
         ] {
-            match HubEndpoint::new(url, credentials(), None) {
+            match HubEndpoint::new(url, binding("https://hub.example.com"), None) {
                 Err(SetupError::Tls(TlsError::Url { .. })) => {}
                 Err(other) => panic!("{url}: expected a URL refusal, got {other}"),
                 Ok(_) => panic!("{url} must not build a safe endpoint"),
             }
         }
-        let incomplete = WorkerCredentials {
-            worker_id: WorkerId::new("0000000000000000").unwrap(),
-            credential: String::new(),
+        let incomplete = WorkerBinding {
+            hub_origin: "https://hub.example.com".to_owned(),
+            credentials: WorkerCredentials {
+                worker_id: WorkerId::new("0000000000000000").unwrap(),
+                credential: String::new(),
+            },
         };
         assert!(matches!(
             HubEndpoint::new("https://hub.example.com", incomplete, None),
@@ -140,15 +159,37 @@ mod tests {
 
     #[test]
     fn the_safe_constructor_normalizes_an_origin_and_keeps_a_base_path() {
-        let endpoint = HubEndpoint::new("https://Hub.Example:443/base/", credentials(), None)
-            .expect("valid endpoint");
+        let endpoint = HubEndpoint::new(
+            "https://Hub.Example:443/base/",
+            binding("https://hub.example"),
+            None,
+        )
+        .expect("valid endpoint");
         assert_eq!(endpoint.base_url, "https://hub.example/base");
     }
 
     #[test]
+    fn the_safe_constructor_rejects_a_nonmatching_or_noncanonical_origin_binding() {
+        for candidate in [
+            binding("https://other.example"),
+            binding("https://hub.example.com:443"),
+            binding("https://hub.example.com/path"),
+        ] {
+            assert!(matches!(
+                HubEndpoint::new("https://hub.example.com", candidate, None),
+                Err(SetupError::Origin)
+            ));
+        }
+    }
+
+    #[test]
     fn the_safe_constructor_surfaces_the_non_loopback_plaintext_warning() {
-        let plaintext = HubEndpoint::new("http://hub.example.com:4140", credentials(), None)
-            .expect("valid plaintext endpoint");
+        let plaintext = HubEndpoint::new(
+            "http://hub.example.com:4140",
+            binding("http://hub.example.com:4140"),
+            None,
+        )
+        .expect("valid plaintext endpoint");
         assert_eq!(
             plaintext.plaintext_warning(),
             tls::plaintext_hub_warning("http://hub.example.com:4140")
@@ -163,7 +204,12 @@ mod tests {
             "http://localhost:4140",
             "https://hub.example.com",
         ] {
-            let endpoint = HubEndpoint::new(url, credentials(), None).expect("valid endpoint");
+            let endpoint = HubEndpoint::new(
+                url,
+                binding(&protocol::canonical_origin(url).expect("valid origin")),
+                None,
+            )
+            .expect("valid endpoint");
             assert_eq!(endpoint.plaintext_warning(), None, "{url}");
         }
     }

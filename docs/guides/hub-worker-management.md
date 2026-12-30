@@ -147,6 +147,8 @@ There are exactly three Prompt scopes, and each holds at most one Markdown Promp
 | Space | `prompt:space:<space-id>` | Claims for Tasks in that existing Space. |
 | Worker | `prompt:worker:<worker-id>` | Claims made by that existing Worker. |
 
+For the four-layer placement checklist, starter templates, and functional Role blueprints, see [Prompt and Role Architecture](prompt-and-role-architecture.md).
+
 Keep the source files in your own layout; one file per scope is simplest. A recommended tree:
 
 ```text

@@ -161,12 +161,34 @@ async fn chat_cursor_pages_equal_timestamps_in_descending_id_order() {
         .unwrap();
     assert_eq!(first.messages, expected[..2]);
     let before = protocol::SpaceMessageCursor::decode(&first.next_cursor.unwrap()).unwrap();
+    let newest_plan = ready(
+        &store,
+        "newest",
+        caller.clone(),
+        &general,
+        &owner_request("newest"),
+    )
+    .await;
+    let newest = record(
+        &store,
+        "newest",
+        caller.clone(),
+        newest_plan,
+        Vec::new(),
+        T0 + 1,
+    )
+    .await;
     let second = store
-        .space_message_list(caller, general, 2, Some(before))
+        .space_message_list(caller.clone(), general.clone(), 2, Some(before))
         .await
         .unwrap();
     assert_eq!(second.messages, expected[2..]);
     assert!(second.next_cursor.is_none());
+    let latest = store
+        .space_message_list(caller, general, 1, None)
+        .await
+        .unwrap();
+    assert_eq!(latest.messages, vec![newest]);
 }
 
 #[tokio::test]
@@ -298,6 +320,127 @@ async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_
     assert_eq!(summary.tasks.len(), 1);
     assert_eq!(summary.tasks[0].unread_notice_count, 1);
     assert_eq!(summary.tasks[0].pending_decision_count, 1);
+}
+
+#[tokio::test]
+async fn task_admin_mention_projects_to_inbox_while_standalone_admin_posts_stay_attention() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker_id, credential) = enrolled(&store).await;
+    let (owner_id, owner_credential) = owner(&store).await;
+    let task_id = submit(&store, "chat-admin-source", definition("Source")).await;
+    store
+        .claim_task(worker_id.clone(), claim(&task_id), T0)
+        .await
+        .unwrap();
+    let caller = Coordinator::worker(worker_id, &credential);
+
+    // A Task sender mentioning @admin records the Inbox projection on the same row.
+    let plan = ready(
+        &store,
+        "k-admin",
+        caller.clone(),
+        &space("general"),
+        &request("needs an operator @admin", Some(task_id.clone())),
+    )
+    .await;
+    assert!(plan.in_inbox);
+    assert_eq!(
+        plan.resolutions,
+        vec![MentionResolution::Immediate {
+            target: "admin".into(),
+            outcome: MessageDeliveryOutcome::Inbox,
+        }]
+    );
+    let task_message = record(
+        &store,
+        "k-admin",
+        caller.clone(),
+        plan,
+        vec![protocol::MessageDelivery {
+            target: "admin".into(),
+            outcome: MessageDeliveryOutcome::Inbox,
+            request_id: None,
+        }],
+        T0 + 1,
+    )
+    .await;
+    assert!(task_message.in_inbox);
+    assert_eq!(task_message.visibility, MessageVisibility::Space);
+
+    // Mentions inside inline code are not mentions and never enter the Inbox.
+    let code_plan = ready(
+        &store,
+        "k-code",
+        caller.clone(),
+        &space("general"),
+        &request("docs mention `@admin` and `@owner`", Some(task_id)),
+    )
+    .await;
+    assert!(!code_plan.in_inbox);
+    assert!(code_plan.resolutions.is_empty());
+    let code_message = record(&store, "k-code", caller, code_plan, Vec::new(), T0 + 2).await;
+    assert!(!code_message.in_inbox);
+
+    // Standalone Admin and Owner posts mentioning @admin stay out of the Inbox and record
+    // an attention receipt instead.
+    for (key, actor, kind) in [
+        (
+            "standalone-admin",
+            Coordinator::admin(),
+            MessageSenderKind::Admin,
+        ),
+        (
+            "standalone-owner",
+            Coordinator::worker(owner_id.clone(), &owner_credential),
+            MessageSenderKind::Owner,
+        ),
+    ] {
+        let plan = ready(
+            &store,
+            key,
+            actor.clone(),
+            &space("general"),
+            &owner_request("operator note @admin"),
+        )
+        .await;
+        assert!(!plan.in_inbox, "{kind:?} posts never create Inbox entries");
+        assert_eq!(plan.sender.kind, kind);
+        assert_eq!(
+            plan.resolutions,
+            vec![MentionResolution::Immediate {
+                target: "admin".into(),
+                outcome: MessageDeliveryOutcome::Attention,
+            }]
+        );
+        let message = record(
+            &store,
+            key,
+            actor,
+            plan,
+            vec![protocol::MessageDelivery {
+                target: "admin".into(),
+                outcome: MessageDeliveryOutcome::Attention,
+                request_id: None,
+            }],
+            T0 + 3,
+        )
+        .await;
+        assert!(!message.in_inbox);
+        assert_eq!(message.sender_kind, kind);
+    }
+
+    let inbox = store
+        .inbox_list(Coordinator::admin(), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(inbox.messages.len(), 1);
+    assert_eq!(inbox.messages[0].id, task_message.id);
+    let chat = store
+        .space_message_list(Coordinator::admin(), space("general"), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(chat.messages.len(), 4);
+    assert_eq!(chat.messages.iter().filter(|m| m.in_inbox).count(), 1);
 }
 
 #[tokio::test]
@@ -507,6 +650,44 @@ async fn role_mentions_route_to_the_most_recent_live_task_in_the_same_space() {
             task_id: latest_id.clone(),
         }]
     );
+
+    // A complete timestamp tie falls through to the highest Task ID, matching the index order.
+    let tied_id = if new_id.as_str() > latest_id.as_str() {
+        &new_id
+    } else {
+        &latest_id
+    };
+    store
+        .execute_test_sql(format!(
+            "UPDATE tasks SET status = 'idle', updated_at_ms = 300, created_at_ms = 300 \
+             WHERE id IN ('{new_id}', '{latest_id}');"
+        ))
+        .await
+        .unwrap();
+    let plan = ready(
+        &store,
+        "role-tie",
+        caller.clone(),
+        &space("ops"),
+        &request(&format!("@role:{role}"), Some(source_id.clone())),
+    )
+    .await;
+    assert_eq!(
+        plan.resolutions,
+        vec![MentionResolution::LiveTask {
+            target: format!("role:{role}"),
+            task_id: tied_id.clone(),
+        }]
+    );
+
+    // Restore the updated-time distinction before checking fallback behavior.
+    store
+        .execute_test_sql(format!(
+            "UPDATE tasks SET updated_at_ms = 200, created_at_ms = 200 WHERE id = '{new_id}'; \
+             UPDATE tasks SET updated_at_ms = 300, created_at_ms = 300 WHERE id = '{latest_id}';"
+        ))
+        .await
+        .unwrap();
 
     // Retiring the newest instance falls back to the remaining live Role Task.
     store

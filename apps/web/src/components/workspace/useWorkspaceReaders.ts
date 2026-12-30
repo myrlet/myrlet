@@ -2,11 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import type { WorkspaceHub } from "../../state/workspaceHub";
 import { useInbox } from "../../state/useInbox";
 import { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation";
-import type { WorkspaceProjection } from "../../model/workspaceMode";
 import { useWorkspaceStore, type SurfaceKind } from "../../state/useWorkspaceStore";
 
 /** Keep the originating reader alive while inspecting a linked Task or Worker. */
-export function useWorkspaceReaders(hub: WorkspaceHub, projection: WorkspaceProjection, surface?: SurfaceKind) {
+export function useWorkspaceReaders(hub: WorkspaceHub, viewingSlots: boolean, surface?: SurfaceKind) {
   const navigation = useWorkspaceNavigation(hub.selectTask);
   const { reading } = navigation;
   const fromWorkers = reading?.origin === "Workers";
@@ -44,7 +43,7 @@ export function useWorkspaceReaders(hub: WorkspaceHub, projection: WorkspaceProj
   const workersOpen = surface === "workers" || fromWorkers || inspectingTask;
   // Heartbeats have no SSE hint. Any newer Snapshot satisfies this read and
   // defers the next one by one sampling interval. The Hub handles tab resume.
-  const metricsVisible = (inspectingTask && !fromWorkers) || surface === "workers" || ((!surface || chatOpen || surface === "documents" || surface === "inbox") && projection === "workers");
+  const metricsVisible = (inspectingTask && !fromWorkers) || surface === "workers" || ((!surface || chatOpen || surface === "documents" || surface === "inbox") && viewingSlots);
   const { connection, workers, lastSyncedAtMs, refreshSnapshot } = hub;
   useEffect(() => {
     if (!metricsVisible || connection !== "connected" || lastSyncedAtMs == null || !workers.some(w => w.online)) return;

@@ -225,6 +225,51 @@ fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
         )
         .unwrap();
     assert!(queued_index.contains("priority DESC"), "{queued_index}");
+    let worker_token_index: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'index' \
+             AND name = 'idx_workers_token_sha256'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        worker_token_index.contains("CREATE UNIQUE INDEX")
+            && worker_token_index.contains("workers(token_sha256)"),
+        "{worker_token_index}"
+    );
+    for (name, predicate) in [
+        (
+            "idx_task_archives_unpruned_confirmed",
+            "WHERE pruned_at_ms IS NULL",
+        ),
+        (
+            "idx_enrollment_codes_consumed_at",
+            "WHERE consumed_at_ms IS NOT NULL",
+        ),
+        ("idx_messages_inbox_task", "WHERE in_inbox = 1"),
+        (
+            "idx_tasks_failed_terminal",
+            "WHERE status = 'failed' AND terminal_at_ms IS NOT NULL",
+        ),
+        (
+            "idx_tasks_unarchived_created",
+            "WHERE archived_at_ms IS NULL",
+        ),
+        (
+            "idx_tasks_archived_created",
+            "WHERE archived_at_ms IS NOT NULL",
+        ),
+    ] {
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains(predicate), "{name}: {sql}");
+    }
     assert!(is_myrlet_database(&conn).unwrap());
 }
 

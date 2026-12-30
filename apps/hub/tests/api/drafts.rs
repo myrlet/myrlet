@@ -252,9 +252,10 @@ async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authorit
     hub.set_tier(&owner_id, "owner").await;
     let (worker_id, worker_token) = hub.pair().await;
     hub.approve(&worker_id).await;
+    let definition = json!({ "title": "Scheduled work", "prompt": "do it" });
     let body = json!({
         "name": "hourly",
-        "definition": { "title": "Scheduled work", "prompt": "do it" },
+        "definition": definition,
         "nextTriggerAtMs": protocol::now_ms() + 60_000,
         "repeatEverySeconds": 3600,
     })
@@ -297,6 +298,25 @@ async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authorit
         .await;
     assert_eq!(paused.0, 200, "{}", paused.1);
     assert_eq!(paused.1["enabled"], false);
+    let paused_read = hub.get_admin(&format!("/v1/schedules/{schedule_id}")).await;
+    assert_eq!(paused_read.0, 200, "{}", paused_read.1);
+    assert_eq!(paused_read.1["enabled"], false);
+    let resumed = hub
+        .request(
+            "PATCH",
+            &format!("/v1/schedules/{schedule_id}"),
+            Some(&owner_token),
+            Some("schedule-resume"),
+            Some(r#"{"enabled":true}"#),
+        )
+        .await;
+    assert_eq!(resumed.0, 200, "{}", resumed.1);
+    assert_eq!(resumed.1["enabled"], true);
+    assert_eq!(resumed.1["id"], schedule_id.as_str());
+    assert_eq!(resumed.1["repeatEverySeconds"], 3600);
+    assert_eq!(resumed.1["definition"]["title"], definition["title"]);
+    assert_eq!(resumed.1["definition"]["prompt"], definition["prompt"]);
+    assert_eq!(hub.get_admin("/v1/tasks").await.1["totalTasks"], 0);
     let listed = hub.get_as("/v1/schedules", &owner_token).await;
     assert_eq!(listed.0, 200, "{}", listed.1);
     assert_eq!(listed.1["schedules"].as_array().unwrap().len(), 1);
@@ -314,6 +334,156 @@ async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authorit
     // A malformed Schedule id is InvalidInput before lookup.
     let bad = hub.get_admin("/v1/schedules/not-an-id").await;
     assert_eq!(bad.0, 400, "{}", bad.1);
+}
+
+#[tokio::test]
+async fn schedule_creation_rejects_invalid_recurrence_and_unsupported_cron_fields() {
+    let hub = start().await;
+    let definition = json!({ "title": "Scheduled work", "prompt": "do it" });
+    let trigger = protocol::now_ms() + 60_000;
+    let cases = [
+        (
+            "cron",
+            json!({
+                "name": "unsupported cron",
+                "definition": definition,
+                "nextTriggerAtMs": trigger,
+                "cron": "*/5 * * * *",
+            }),
+            "BadRequest",
+        ),
+        (
+            "zero-repeat",
+            json!({
+                "name": "zero repeat",
+                "definition": definition,
+                "nextTriggerAtMs": trigger,
+                "repeatEverySeconds": 0,
+            }),
+            "InvalidInput",
+        ),
+        (
+            "long-repeat",
+            json!({
+                "name": "too long",
+                "definition": definition,
+                "nextTriggerAtMs": trigger,
+                "repeatEverySeconds": protocol::MAX_SCHEDULE_INTERVAL_SECONDS + 1,
+            }),
+            "InvalidInput",
+        ),
+        (
+            "negative-trigger",
+            json!({
+                "name": "before epoch",
+                "definition": definition,
+                "nextTriggerAtMs": -1,
+            }),
+            "InvalidInput",
+        ),
+    ];
+    for (key, body, error) in cases {
+        let response = hub
+            .post_admin("/v1/schedules", Some(key), Some(&body.to_string()))
+            .await;
+        assert_eq!(response.0, 400, "{key}: {}", response.1);
+        assert_eq!(response.1["error"], error, "{key}: {}", response.1);
+        if key == "cron" {
+            assert_eq!(response.1["field"], "cron");
+            assert!(response.1["message"]
+                .as_str()
+                .unwrap()
+                .contains("unknown field `cron`"));
+        }
+    }
+    assert_eq!(
+        hub.get_admin("/v1/schedules").await.1["schedules"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn schedule_templates_reject_static_handle_and_role_on_create_and_update() {
+    let hub = start().await;
+    let trigger = protocol::now_ms() + 60_000;
+    let cases = [
+        (
+            "handle",
+            "scheduled-work",
+            "handle applies only to Task submission, not Schedule capture",
+        ),
+        (
+            "role",
+            "reviewer",
+            "role applies only to Task submission, not Schedule capture",
+        ),
+    ];
+
+    for (field, value, expected_message) in cases {
+        let definition = json!({
+            "title": "Static template",
+            "prompt": "do it",
+            field: value,
+        });
+        let body = json!({
+            "name": field,
+            "definition": definition,
+            "nextTriggerAtMs": trigger,
+        })
+        .to_string();
+        let response = hub
+            .post_admin("/v1/schedules", Some(field), Some(&body))
+            .await;
+        assert_eq!(response.0, 400, "{field}: {}", response.1);
+        assert_eq!(response.1["error"], "InvalidInput", "{field}");
+        assert_eq!(response.1["message"], expected_message, "{field}");
+    }
+    assert_eq!(
+        hub.get_admin("/v1/schedules").await.1["schedules"],
+        json!([])
+    );
+
+    let body = json!({
+        "name": "Editable schedule",
+        "definition": { "title": "Editable", "prompt": "do it" },
+        "nextTriggerAtMs": trigger,
+    })
+    .to_string();
+    let created = hub
+        .post_admin("/v1/schedules", Some("valid-schedule"), Some(&body))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let schedule_id = created.1["id"].as_str().unwrap().to_string();
+    let original = created.1.clone();
+
+    for (field, value, expected_message) in cases {
+        let body = json!({
+            "definition": {
+                "title": "Static template",
+                "prompt": "do it",
+                field: value,
+            }
+        })
+        .to_string();
+        let response = hub
+            .request(
+                "PATCH",
+                &format!("/v1/schedules/{schedule_id}"),
+                Some(ADMIN),
+                Some(&format!("reject-{field}")),
+                Some(&body),
+            )
+            .await;
+        assert_eq!(response.0, 400, "{field}: {}", response.1);
+        assert_eq!(response.1["error"], "InvalidInput", "{field}");
+        assert_eq!(response.1["message"], expected_message, "{field}");
+    }
+    assert_eq!(
+        hub.get_admin(&format!("/v1/schedules/{schedule_id}"))
+            .await
+            .1,
+        original
+    );
 }
 
 #[tokio::test]

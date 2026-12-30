@@ -124,6 +124,12 @@ if [ -n "${MYRLET_ADMIN_TOKEN:-}" ]; then
   die "MYRLET_ADMIN_TOKEN must not be set on this image; the entrypoint bootstraps its own revocable Admin credential over Hub Local Root."
 fi
 
+# This entrypoint invokes `myrlet` with its own Admin home and loopback Hub URL. Clear
+# Worker/Harness CLI selectors inherited from a launching environment so they cannot
+# redirect those calls, disable the Admin lookup, or fail while loading an unrelated CA
+# bundle for the loopback HTTP connection.
+unset MYRLET_CREDENTIAL_MODE MYRLET_HUB_URL MYRLET_HUB_CA_FILE
+
 MYRLET_HOME="${MYRLET_HOME:-/var/lib/myrlet}"
 export MYRLET_HOME
 
@@ -166,8 +172,12 @@ export MYRLET_WORKER_EXECUTION_BOUNDARY
 # of that same port.
 hub_dir="${MYRLET_HOME}/hub"
 hub_config="${hub_dir}/hub.yaml"
+worker_dir="${MYRLET_HOME}/worker"
+worker_credentials="${worker_dir}/credentials.json"
+worker_config="${worker_dir}/worker.yaml"
 # The Hub's state subtree and default configuration are created by the service identity.
 refuse_symlinked_dir "$hub_dir"
+refuse_symlinked_dir "$worker_dir"
 "${service[@]}" install -d -m 0700 "$hub_dir"
 if [ ! -f "$hub_config" ]; then
   log "no hub configuration at ${hub_config}; writing the default bindAddr 0.0.0.0:4140"
@@ -282,10 +292,6 @@ if [ "$ready" -ne 1 ]; then
 fi
 log "hub is ready at ${local_hub_url}"
 
-worker_dir="${MYRLET_HOME}/worker"
-worker_credentials="${worker_dir}/credentials.json"
-worker_config="${worker_dir}/worker.yaml"
-
 # --- Auto-pair the local Worker (first boot only) ---------------------------
 # Trust stays exactly as the Hub is configured: this entrypoint never edits the
 # Security & Trust policies, so any other Worker enrolled with the same Hub keeps
@@ -304,7 +310,6 @@ if [ ! -f "$worker_credentials" ]; then
     die "could not extract an enrollmentCode from the Hub response: ${enroll_json}"
   fi
   # `myrlet pair` writes the Hub-assigned identity to credentials.json.
-  refuse_symlinked_dir "$worker_dir"
   "${service[@]}" install -d -m 0700 "$worker_dir"
   if ! pair_out="$(printf '%s\n' "$code" | "${service[@]}" "$CLI_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
     die "pairing the local worker failed: ${pair_out}"
@@ -400,8 +405,9 @@ converge_local_worker() {
     return 1
   fi
   approval="$(printf '%s' "$show" | sed -n 's/.*"approval"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-  # Wait until the Worker has connected and reported at least one inventory.
-  if ! printf '%s' "$show" | grep -q '"inventory"'; then
+  # Wait until the Worker has connected and reported at least one inventory. A present
+  # `"inventory": null` is the pre-connection placeholder, not a report.
+  if ! printf '%s' "$show" | grep -Eq '"inventory"[[:space:]]*:[[:space:]]*\{'; then
     return 1
   fi
   if [ "$approval" != "approved" ]; then

@@ -1,11 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TaskGraphViewProps } from "../TaskGraphView";
-import { NODE_HEIGHT, NODE_WIDTH, type AtlasEdge, type AtlasView } from "../workAtlasLayout";
+import { computeAtlasEdges, NODE_HEIGHT, NODE_WIDTH, type AtlasEdge, type AtlasView } from "../workAtlasLayout";
 import { densityFor, visibleWorldRect, type AtlasViewportSize } from "./atlasViewport";
 import { tileDensity } from "./tiledLayout";
 import type { useAtlasLayout } from "./useAtlasLayout";
 
-const COMPACT_STAGE_WIDTH = 840;
 const NO_EDGES: readonly AtlasEdge[] = [];
 
 /** The compact list and the spatial canvas use different reading orders. */
@@ -25,26 +24,15 @@ export function useAtlasWindow(
   },
 ) {
   const { spatial, positions, priorities, edges, workerById } = layout;
-  // A short touch screen can fit the graph only by shrinking controls to a
-  // few pixels. Use the same readable rows as portrait phones in landscape.
-  const [shortTouch, setShortTouch] = useState(false);
-  useLayoutEffect(() => {
-    const media = window.matchMedia?.("(hover: none) and (max-height: 520px)");
-    if (!media) return;
-    const update = () => setShortTouch(media.matches);
-    update();
-    media.addEventListener?.("change", update);
-    return () => media.removeEventListener?.("change", update);
-  }, []);
-  const narrow = shortTouch || enlargedText ||
-    (viewport.width > 0 && viewport.width < COMPACT_STAGE_WIDTH);
-  const compactTasks = useMemo(() => narrow ? [
+  const [compact, setCompact] = useState(false);
+  const showListLabel = enlargedText || viewport.width < 840 || viewport.height < 520;
+  const compactTasks = useMemo(() => compact ? [
     ...spatial.groups.filter(group => !group.ended).flatMap(group => group.tasks),
     ...spatial.standalone,
     ...spatial.groups.filter(group => group.ended).flatMap(group => group.tasks),
-  ].sort((a, b) => priorities.get(a.id)! - priorities.get(b.id)!) : [], [narrow, spatial, priorities]);
+  ].sort((a, b) => priorities.get(a.id)! - priorities.get(b.id)!) : [], [compact, spatial, priorities]);
   const onSelectTask = useCallback((id: string) => {
-    if (narrow) {
+    if (compact) {
       selectTask(id, compactTasks.filter(t => !filteredOutIds?.has(t.id)).map(t => t.id));
       return;
     }
@@ -55,11 +43,11 @@ export function useAtlasWindow(
       return left.y - right.y || left.x - right.x;
     }).map(node => node.task.id);
     selectTask(id, order);
-  }, [compactTasks, filteredOutIds, narrow, positions, selectTask, spatial.nodes]);
+  }, [compactTasks, filteredOutIds, compact, positions, selectTask, spatial.nodes]);
   const viewWorld = visibleWorldRect(view, viewport);
   // Keep the full graph for camera, navigation and map. One extra card on each
   // side covers short pans. Never unmount a selection, drag or keyboard target.
-  const large = spatial.nodes.length >= 120 && !tiled && !narrow;
+  const large = spatial.nodes.length >= 120 && !tiled && !compact;
   const visibleNodes = !large ? spatial.nodes : spatial.nodes.filter(node => {
     const id = node.task.id;
     if (id === selectedTaskId || id === nodeDragId || id === keyboardTask || id === zoomedId) return true;
@@ -76,20 +64,27 @@ export function useAtlasWindow(
     visibleNodes.every((node, i) => node === previous[i]) ? previous : visibleNodes;
   useLayoutEffect(() => { lastWindow.current = renderedNodes; }, [renderedNodes]);
   const density = spatial.metrics ? tileDensity(view.scale, spatial.metrics) : densityFor(view.scale);
-  const edgesForModel = tiled ? NO_EDGES : edges;
+  // At phone reading zoom cap the card, not the camera. Move both side
+  // ports inward equally without changing saved coordinates or group frames.
+  const width = !tiled && viewport.width > 24 ? Math.min(NODE_WIDTH, (viewport.width - 24) / view.scale) : NODE_WIDTH;
+  const projected = useMemo(() => {
+    if (width === NODE_WIDTH) return { positions, edges: tiled ? NO_EDGES : edges };
+    const inset = (NODE_WIDTH - width) / 2;
+    const centered = new Map(Array.from(positions, ([id, { x, y }]) => [id, { x: x + inset, y }]));
+    return { positions: centered, edges: computeAtlasEdges(spatial.nodes.map(n => n.task), centered, { cardWidth: width }) };
+  }, [edges, positions, spatial.nodes, tiled, width]);
   const model = useMemo(() => ({
     layout: { nodes: renderedNodes, width: dynamicFrames.width, height: dynamicFrames.height },
-    positions,
-    edges: edgesForModel,
+    ...projected,
+    width,
     cardMetrics: spatial.metrics,
     workerById,
     density,
     filteredOutIds,
     relationTaskIds,
-    selectedTaskId,
   }), [
-    renderedNodes, dynamicFrames.width, dynamicFrames.height, positions, edgesForModel,
-    spatial.metrics, workerById, density, filteredOutIds, relationTaskIds, selectedTaskId,
+    renderedNodes, dynamicFrames.width, dynamicFrames.height, projected, width,
+    spatial.metrics, workerById, density, filteredOutIds, relationTaskIds,
   ]);
-  return { model, narrow, large, compactTasks, onSelectTask, viewWorld };
+  return { model, compact, setCompact, showListLabel, large, compactTasks, onSelectTask, viewWorld };
 }

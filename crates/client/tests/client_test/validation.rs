@@ -1,4 +1,5 @@
 use super::*;
+use client::HubAdmin;
 
 fn task_record() -> Value {
     json!({
@@ -40,6 +41,36 @@ fn invalid_base_urls_are_rejected() {
         Client::new("ftp://hub.example", "token"),
         Err(ClientError::InvalidUrl(_))
     ));
+}
+
+#[tokio::test]
+async fn admin_credential_revocation_rejects_dot_path_segments_without_requests() {
+    let seen = SeenPaths::default();
+    let app = Router::new()
+        .fallback(
+            |State(seen): State<SeenPaths>, request: axum::extract::Request| async move {
+                seen.0.lock().unwrap().push((
+                    request.method().to_string(),
+                    request.uri().to_string(),
+                    None,
+                ));
+                StatusCode::NO_CONTENT
+            },
+        )
+        .with_state(seen.clone());
+    let admin = HubAdmin::new(&spawn(app).await, "admin-token", None).unwrap();
+
+    for credential_id in [".", ".."] {
+        let error = admin
+            .revoke_credential(credential_id)
+            .await
+            .expect_err("dot path segments must be rejected");
+        assert!(
+            matches!(error, ClientError::InvalidArgument(_)),
+            "{credential_id:?} returned {error:?}"
+        );
+    }
+    assert!(seen.0.lock().unwrap().is_empty());
 }
 
 /// Rejection is shared by every ID route: the value must be one protocol path segment,
@@ -211,4 +242,27 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
             ),
         ]
     );
+}
+
+#[test]
+fn origin_rejections_do_not_echo_embedded_credentials() {
+    for raw in [
+        "https://private-marker@hub.example",
+        "ftp://hub.example/private-marker",
+        "not-a-url/private-marker",
+    ] {
+        let client_error = match Client::new(raw, "private-marker") {
+            Ok(_) => panic!("an invalid client origin must be rejected"),
+            Err(error) => error,
+        };
+        assert!(matches!(client_error, ClientError::InvalidUrl(_)), "{raw}");
+        assert!(!format!("{client_error:?} {client_error}").contains("private-marker"));
+
+        let admin_error = match HubAdmin::new(raw, "private-marker", None) {
+            Ok(_) => panic!("an invalid Admin origin must be rejected"),
+            Err(error) => error,
+        };
+        assert!(matches!(admin_error, ClientError::InvalidUrl(_)), "{raw}");
+        assert!(!format!("{admin_error:?} {admin_error}").contains("private-marker"));
+    }
 }

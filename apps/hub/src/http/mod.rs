@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::HeaderMap;
 use axum::response::Response;
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use protocol::{WorkerId, CONNECTION_ID_HEADER};
 
 use crate::config::REQUEST_TIMEOUT_MS;
@@ -202,25 +202,72 @@ fn acquire_ingress_permit(
         .map_err(|_| ApiError::service_unavailable())
 }
 
+/// Keep one owned permit alive until the wrapped streaming response body is dropped.
+pub(crate) fn hold_stream_permit<S>(
+    stream: S,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> impl Stream<Item = S::Item>
+where
+    S: Stream,
+{
+    async_stream::stream! {
+        let _permit = permit;
+        let mut stream = Box::pin(stream);
+        while let Some(item) = stream.next().await {
+            yield item;
+        }
+    }
+}
+
 /// Limit concurrent large JSON reads through the last body chunk. Store work that is
 /// already running synchronously cannot be interrupted by the preparation timeout.
 async fn read_page(
     state: &HubState,
     read: impl Future<Output = Result<Response, ApiError>>,
 ) -> Result<Response, ApiError> {
-    let permit = acquire_ingress_permit(state, &state.read_permits)?;
-    let response = tokio::time::timeout(Duration::from_millis(REQUEST_TIMEOUT_MS), read)
+    let permit = acquire_ingress_permit(state, &state.command_permits)?;
+    let response = prepare_response(state, read).await?;
+    Ok(response_with_permit(response, permit))
+}
+
+/// Run one ordinary GET command under the shared command permit and request timeout.
+///
+/// The permit protects Store preparation and is released before the in-memory response is
+/// returned, so a slow client cannot retain shared command capacity while receiving its body.
+pub(crate) async fn run_command_response(
+    state: &HubState,
+    command: impl Future<Output = Result<Response, ApiError>>,
+) -> Result<Response, ApiError> {
+    let permit = acquire_ingress_permit(state, &state.command_permits)?;
+    let response = prepare_response(state, command).await;
+    drop(permit);
+    response
+}
+
+async fn prepare_response(
+    _state: &HubState,
+    response: impl Future<Output = Result<Response, ApiError>>,
+) -> Result<Response, ApiError> {
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
+    #[cfg(test)]
+    let response = async {
+        let _gate = _state
+            .response_test_gate
+            .acquire()
+            .await
+            .map_err(|_| ApiError::internal())?;
+        response.await
+    };
+    let response = tokio::time::timeout(timeout, response)
         .await
         .map_err(|_| ApiError::request_timeout())??;
+    Ok(response)
+}
+
+fn response_with_permit(response: Response, permit: tokio::sync::OwnedSemaphorePermit) -> Response {
     let (parts, body) = response.into_parts();
-    let stream = async_stream::stream! {
-        let _permit = permit;
-        let mut chunks = body.into_data_stream();
-        while let Some(chunk) = chunks.next().await {
-            yield chunk;
-        }
-    };
-    Ok(Response::from_parts(parts, Body::from_stream(stream)))
+    let stream = hold_stream_permit(body.into_data_stream(), permit);
+    Response::from_parts(parts, Body::from_stream(stream))
 }
 
 /// Run one bounded command under a concurrency permit and the request timeout.
@@ -237,8 +284,8 @@ pub(crate) async fn run_bounded<T>(
 
 /// One prepared large download's response body.
 pub(crate) enum DownloadBody {
-    /// Verified in-memory bytes (Artifact downloads and small focused tests).
-    Bytes(Vec<u8>),
+    /// One verified regular file streamed verbatim in 64 KiB chunks.
+    File { file: std::fs::File, length: u64 },
     /// One verified compressed archive file, decompressed while streaming to the client.
     Archive(store::ArchiveFile),
 }
@@ -251,10 +298,10 @@ pub(crate) struct Download {
 
 /// Run one large download under its own concurrency permit and the request timeout.
 ///
-/// Archive and Artifact responses may buffer up to the fixed 128 MiB bounds, so they use
-/// the smaller download pool instead of occupying the general command pool. The 30 s bound
-/// covers **response preparation** (the Store load plus decompression, hashing, and file
-/// reads); it does not cover streaming the prepared body, which is bounded by holding the
+/// Archive and Artifact downloads may verify up to the fixed 128 MiB bounds, so they use the
+/// shared transfer pool instead of occupying the general command pool. The 30 s bound covers
+/// **response preparation** (the Store load plus decompression, hashing, and file reads); it
+/// does not cover streaming the prepared body, which is bounded by holding the
 /// permit for the body's lifetime (see [`download_response`]).
 ///
 /// The preparation future runs in its own task. If the timeout fires while a blocking
@@ -269,24 +316,35 @@ where
     T: Send + 'static,
     F: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
-    run_download_with_limit(state, Duration::from_millis(REQUEST_TIMEOUT_MS), download).await
+    run_transfer_with_limit(state, Duration::from_millis(REQUEST_TIMEOUT_MS), download).await
 }
 
-/// [`run_download`] with an explicit preparation bound, so tests need not wait 30 s.
-pub(crate) async fn run_download_with_limit<T, F>(
+/// Run one binary upload under a transfer permit and the upload timeout.
+pub(crate) async fn run_upload<T, F>(
     state: HubState,
-    timeout: Duration,
-    download: F,
+    upload: F,
 ) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
 where
     T: Send + 'static,
     F: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
-    let permit = acquire_ingress_permit(&state, &state.download_permits)?;
+    run_transfer_with_limit(state, protocol::UPLOAD_TIMEOUT, upload).await
+}
+
+async fn run_transfer_with_limit<T, F>(
+    state: HubState,
+    timeout: Duration,
+    transfer: F,
+) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
+    let permit = acquire_ingress_permit(&state, &state.transfer_permits)?;
     // The task owns the permit. Dropping the JoinHandle on timeout does not stop the task,
     // so a still-running blocking read continues to hold capacity until it exits.
     let task = tokio::spawn(async move {
-        let result = download.await;
+        let result = transfer.await;
         (result, permit)
     });
     match tokio::time::timeout(timeout, task).await {
@@ -310,25 +368,40 @@ pub(crate) fn download_response(
     const CHUNK: usize = 64 * 1024;
     let Download { body, headers } = download;
     let mut response = match body {
-        DownloadBody::Bytes(bytes) => {
-            let stream = futures::stream::unfold(
-                (bytes, 0usize, permit),
-                |(bytes, offset, permit)| async move {
-                    if offset >= bytes.len() {
-                        return None;
+        DownloadBody::File { file, length } => {
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+            tokio::task::spawn_blocking(move || {
+                use std::io::{ErrorKind, Read};
+                let mut file = file;
+                let mut remaining = length;
+                let mut buffer = [0u8; CHUNK];
+                while remaining > 0 {
+                    let limit = usize::try_from(remaining.min(CHUNK as u64)).unwrap_or(CHUNK);
+                    match file.read(&mut buffer[..limit]) {
+                        Ok(0) => {
+                            let _ = tx.blocking_send(Err(std::io::Error::new(
+                                ErrorKind::UnexpectedEof,
+                                "stored file ended before its declared length",
+                            )));
+                            return;
+                        }
+                        Ok(read) => {
+                            remaining -= read as u64;
+                            if tx.blocking_send(Ok(buffer[..read].to_vec())).is_err() {
+                                return;
+                            }
+                        }
+                        Err(error) => {
+                            let _ = tx.blocking_send(Err(error));
+                            return;
+                        }
                     }
-                    let end = (offset + CHUNK).min(bytes.len());
-                    let chunk = bytes[offset..end].to_vec();
-                    Some((
-                        Ok::<_, std::convert::Infallible>(chunk),
-                        (bytes, end, permit),
-                    ))
-                },
-            );
-            Response::new(Body::from_stream(stream))
+                }
+            });
+            streamed_download(rx, permit)
         }
         DownloadBody::Archive(archive) => {
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
             let raw_length = archive.raw_length;
             let file = archive.file;
             tokio::task::spawn_blocking(move || {
@@ -364,23 +437,30 @@ pub(crate) fn download_response(
                     )));
                 }
             });
-            let stream = async_stream::stream! {
-                let _permit = permit;
-                while let Some(item) = rx.recv().await {
-                    match item {
-                        Ok(chunk) => yield Ok::<Vec<u8>, std::io::Error>(chunk),
-                        Err(error) => {
-                            yield Err(error);
-                            break;
-                        }
-                    }
-                }
-            };
-            Response::new(Body::from_stream(stream))
+            streamed_download(rx, permit)
         }
     };
     *response.headers_mut() = headers;
     response
+}
+
+fn streamed_download(
+    mut rx: tokio::sync::mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Response {
+    let stream = async_stream::stream! {
+        let _permit = permit;
+        while let Some(item) = rx.recv().await {
+            match item {
+                Ok(chunk) => yield Ok::<Vec<u8>, std::io::Error>(chunk),
+                Err(error) => {
+                    yield Err(error);
+                    break;
+                }
+            }
+        }
+    };
+    Response::new(Body::from_stream(stream))
 }
 
 #[cfg(test)]

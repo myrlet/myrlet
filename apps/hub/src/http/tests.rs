@@ -49,8 +49,179 @@ async fn mcp_admin() -> (HubState, HeaderMap, String) {
     (state, headers, admin.credential_id)
 }
 
+async fn mcp_worker() -> (HubState, HeaderMap, WorkerId) {
+    let mut state = state();
+    state.config.mcp.enabled = true;
+    state.config.mcp.mode = protocol::McpMode::LightActions;
+    let issued = state
+        .store
+        .create_enrollment_code(Some(600), None, false, protocol::now_ms())
+        .await
+        .unwrap();
+    let request = serde_json::from_value(serde_json::json!({
+        "enrollmentCode": issued.enrollment_code,
+        "workerId": "000000000000000A",
+    }))
+    .unwrap();
+    let (paired, _) = state
+        .store
+        .redeem_pairing_code(request, protocol::now_ms())
+        .await
+        .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        format!("Bearer {}", paired.credential).parse().unwrap(),
+    );
+    (state, headers, paired.worker_id)
+}
+
+fn bearer_headers(token: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+    headers
+}
+
+async fn command_state() -> (HubState, HeaderMap, HeaderMap) {
+    let (state, admin, _) = mcp_admin().await;
+    let enrollment = state
+        .store
+        .create_enrollment_code(None, None, true, protocol::now_ms())
+        .await
+        .unwrap();
+    let (worker, _) = state
+        .store
+        .redeem_pairing_code(
+            protocol::PairWorkerRequest {
+                enrollment_code: enrollment.enrollment_code,
+                worker_id: None,
+            },
+            protocol::now_ms(),
+        )
+        .await
+        .unwrap();
+    (state, admin, bearer_headers(&worker.credential))
+}
+
+fn get_request(path: &str, headers: &HeaderMap) -> axum::http::Request<Body> {
+    let mut request = axum::http::Request::builder().method("GET").uri(path);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    request.body(Body::empty()).unwrap()
+}
+
 #[tokio::test]
-async fn mcp_body_obeys_command_capacity_after_authentication() {
+async fn ordinary_get_commands_share_the_command_permit_pool() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    let (state, admin, worker) = command_state().await;
+    let capacity = state.command_permits.available_permits();
+    let _all = state
+        .command_permits
+        .try_acquire_many(capacity as u32)
+        .unwrap();
+
+    for (path, headers) in [
+        ("/v1/tasks", &admin),
+        ("/v1/spaces", &admin),
+        ("/v1/roles", &admin),
+        ("/v1/capabilities", &admin),
+        ("/v1/webhooks", &admin),
+        ("/v1/admin/credentials", &admin),
+        ("/v1/worker/tasks/0000000000000001/result", &worker),
+    ] {
+        let response = build_router(state.clone())
+            .oneshot(get_request(path, headers))
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{path} bypassed the shared command permit"
+        );
+    }
+
+    let health = build_router(state.clone())
+        .oneshot(get_request("/v1/health", &HeaderMap::new()))
+        .await
+        .unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+
+    let metadata = build_router(state.clone())
+        .oneshot(get_request(
+            "/.well-known/oauth-protected-resource",
+            &HeaderMap::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        metadata.status(),
+        StatusCode::NOT_FOUND,
+        "unauthenticated OAuth metadata must not take a command permit"
+    );
+
+    let mut sse_headers = admin.clone();
+    sse_headers.insert("accept", "text/event-stream".parse().unwrap());
+    let events = build_router(state.clone())
+        .oneshot(get_request("/v1/events", &sse_headers))
+        .await
+        .unwrap();
+    assert_eq!(events.status(), StatusCode::OK);
+
+    let connect = build_router(state.clone())
+        .oneshot(get_request("/v1/worker/connect", &worker))
+        .await
+        .unwrap();
+    assert_eq!(connect.status(), StatusCode::BAD_REQUEST);
+    assert_ne!(
+        connect.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "WSS admission must not take a command permit"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_get_handlers_time_out_after_thirty_seconds() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    let (state, admin, worker) = command_state().await;
+    let capacity = state.command_permits.available_permits();
+    let _gate = state
+        .response_test_gate
+        .clone()
+        .try_acquire_owned()
+        .unwrap();
+
+    for (path, headers) in [
+        ("/v1/tasks", &admin),
+        ("/v1/spaces", &admin),
+        ("/v1/roles", &admin),
+        ("/v1/capabilities", &admin),
+        ("/v1/webhooks", &admin),
+        ("/v1/admin/credentials", &admin),
+        ("/v1/worker/tasks/0000000000000001/result", &worker),
+    ] {
+        let mut response =
+            Box::pin(build_router(state.clone()).oneshot(get_request(path, headers)));
+        assert!(futures::poll!(&mut response).is_pending());
+        assert_eq!(state.command_permits.available_permits(), capacity - 1);
+
+        tokio::time::advance(Duration::from_secs(30)).await;
+        let response = response.await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::REQUEST_TIMEOUT,
+            "{path} did not enforce the command timeout"
+        );
+        assert_eq!(state.command_permits.available_permits(), capacity);
+    }
+}
+
+#[tokio::test]
+async fn mcp_command_obeys_capacity_after_authentication_and_body_read() {
     use axum::extract::State;
     use axum::http::StatusCode;
     let (state, headers, _) = mcp_admin().await;
@@ -58,17 +229,87 @@ async fn mcp_body_obeys_command_capacity_after_authentication() {
         .command_permits
         .try_acquire_many(state.command_permits.available_permits() as u32)
         .unwrap();
-    for (headers, expected) in [
-        (HeaderMap::new(), StatusCode::UNAUTHORIZED),
-        (headers, StatusCode::SERVICE_UNAVAILABLE),
-    ] {
-        let response = mcp::post_mcp(State(state.clone()), headers, Body::empty()).await;
-        assert_eq!(response.status(), expected);
-    }
+    let unauthorized = mcp::post_mcp(State(state.clone()), HeaderMap::new(), Body::empty()).await;
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+    let response = mcp::post_mcp(
+        State(state.clone()),
+        headers,
+        Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
-async fn mcp_cancellation_returns_the_body_permit() {
+async fn mcp_dispatch_obeys_command_capacity_after_body_admission() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    let (mut state, headers, _) = mcp_admin().await;
+    state.command_permits = Arc::new(tokio::sync::Semaphore::new(1));
+    let (held_tx, held_rx) = oneshot::channel::<tokio::sync::OwnedSemaphorePermit>();
+    let stream_state = state.clone();
+    let body = Body::from_stream(futures::stream::once(async move {
+        let waiter_state = stream_state.clone();
+        tokio::spawn(async move {
+            let permit = waiter_state
+                .command_permits
+                .clone()
+                .acquire_owned()
+                .await
+                .unwrap();
+            let _ = held_tx.send(permit);
+        });
+        // Occupy the command permit while the body is still being read.
+        tokio::task::yield_now().await;
+        Ok::<_, std::io::Error>(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
+    }));
+
+    let response = mcp::post_mcp(State(state.clone()), headers, body).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let held = held_rx
+        .await
+        .expect("the queued waiter acquired the command permit");
+    assert_eq!(state.command_permits.available_permits(), 0);
+    drop(held);
+    assert_eq!(state.command_permits.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn mcp_dispatch_times_out_after_thirty_seconds_under_paused_time() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    let (state, headers, worker_id) = mcp_worker().await;
+    let fence = state.fence(&worker_id).await;
+    let capacity = state.command_permits.available_permits();
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "myrlet_report_progress", "arguments": {}}
+    })
+    .to_string();
+    let mut request = Box::pin(mcp::post_mcp(
+        State(state.clone()),
+        headers,
+        Body::from(body),
+    ));
+
+    assert!(futures::poll!(&mut request).is_pending());
+    assert_eq!(state.command_permits.available_permits(), capacity - 1);
+    tokio::time::advance(Duration::from_secs(29)).await;
+    assert!(futures::poll!(&mut request).is_pending());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let response = tokio::time::timeout(Duration::from_secs(1), request)
+        .await
+        .expect("MCP dispatch must honor the 30 s request timeout");
+    assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    drop(fence);
+    assert_eq!(state.command_permits.available_permits(), capacity);
+}
+
+#[tokio::test]
+async fn mcp_body_read_does_not_hold_a_command_permit() {
     let (state, headers, _) = mcp_admin().await;
     let capacity = state.command_permits.available_permits();
     let body = Body::from_stream(futures::stream::pending::<Result<String, std::io::Error>>());
@@ -78,9 +319,70 @@ async fn mcp_cancellation_returns_the_body_permit() {
         body,
     ));
     assert!(futures::poll!(&mut request).is_pending());
-    assert_eq!(state.command_permits.available_permits(), capacity - 1);
+    assert_eq!(
+        state.command_permits.available_permits(),
+        capacity,
+        "a slow body read must not occupy command capacity"
+    );
     drop(request);
     assert_eq!(state.command_permits.available_permits(), capacity);
+}
+
+#[tokio::test]
+async fn live_streams_share_one_pool_before_subscribing_and_release_on_drop() {
+    use axum::extract::{Query, State};
+    use axum::http::StatusCode;
+
+    let (state, headers, _) = mcp_admin().await;
+    let capacity = state.stream_permits.available_permits();
+    let receivers = state.events.live_receiver_count();
+    let held_all = state
+        .stream_permits
+        .try_acquire_many(capacity as u32)
+        .unwrap();
+    let query = || Query(vec![("after_event".to_owned(), "0".to_owned())]);
+
+    let events_rejected = events::events(State(state.clone()), headers.clone(), query())
+        .await
+        .unwrap_err();
+    assert_eq!(events_rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let mcp_rejected = mcp::get_mcp(State(state.clone()), headers.clone()).await;
+    assert_eq!(mcp_rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        state.events.live_receiver_count(),
+        receivers,
+        "rejected streams must not subscribe or allocate replay state"
+    );
+    drop(held_all);
+
+    let held_rest = state
+        .stream_permits
+        .try_acquire_many((capacity - 1) as u32)
+        .unwrap();
+    let events_response = events::events(State(state.clone()), headers.clone(), query())
+        .await
+        .unwrap();
+    assert_eq!(events_response.status(), StatusCode::OK);
+    assert_eq!(state.stream_permits.available_permits(), 0);
+    assert_eq!(state.events.live_receiver_count(), receivers + 1);
+
+    let mcp_rejected = mcp::get_mcp(State(state.clone()), headers.clone()).await;
+    assert_eq!(mcp_rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(state.events.live_receiver_count(), receivers + 1);
+
+    drop(events_response);
+    assert_eq!(state.stream_permits.available_permits(), 1);
+    assert_eq!(state.events.live_receiver_count(), receivers);
+
+    let mcp_response = mcp::get_mcp(State(state.clone()), headers).await;
+    assert_eq!(mcp_response.status(), StatusCode::OK);
+    assert_eq!(state.stream_permits.available_permits(), 0);
+    assert_eq!(state.events.live_receiver_count(), receivers + 1);
+    drop(mcp_response);
+    assert_eq!(state.stream_permits.available_permits(), 1);
+    assert_eq!(state.events.live_receiver_count(), receivers);
+    drop(held_rest);
+    assert_eq!(state.stream_permits.available_permits(), capacity);
 }
 
 #[tokio::test]
@@ -325,61 +627,129 @@ fn worker_write_headers_share_one_reader_and_length_bound() {
     assert_eq!(connection_id(&valid).unwrap(), "conn_current");
 }
 
-/// Large downloads have their own small pool; a fifth concurrent download is refused with
-/// `503` instead of buffering another 128 MiB response behind the command permits.
-#[tokio::test]
-async fn large_downloads_are_bounded_by_the_download_pool() {
-    let state = state();
-    let mut held = Vec::new();
-    for _ in 0..crate::state::MAX_CONCURRENT_DOWNLOADS {
-        held.push(state.download_permits.clone().try_acquire_owned().unwrap());
-    }
-    let refused = run_download(state.clone(), async { Ok::<_, ApiError>(()) }).await;
-    assert!(matches!(
-        refused,
-        Err(ref error) if error.status() == axum::http::StatusCode::SERVICE_UNAVAILABLE
-    ));
-
-    held.pop();
-    let (value, permit) = run_download(state.clone(), async { Ok::<_, ApiError>(()) })
-        .await
-        .unwrap();
-    assert_eq!(value, ());
-    drop(permit);
-}
-
 /// The permit lives as long as the response body, not just its preparation: a slow client
 /// must keep its slot while it drains the buffered bytes.
 #[tokio::test]
 async fn a_download_permit_is_held_until_its_body_is_dropped() {
+    use std::io::{Seek, Write};
+
     let state = state();
-    let permit = state.download_permits.clone().try_acquire_owned().unwrap();
+    let mut file = tempfile::tempfile().unwrap();
+    let bytes = vec![7u8; 200 * 1024];
+    file.write_all(&bytes).unwrap();
+    file.rewind().unwrap();
+    let permit = state.transfer_permits.clone().try_acquire_owned().unwrap();
     let response = download_response(
         Download {
-            body: DownloadBody::Bytes(vec![7u8; 200 * 1024]),
+            body: DownloadBody::File {
+                file,
+                length: bytes.len() as u64,
+            },
             headers: HeaderMap::new(),
         },
         permit,
     );
     let mut stream = response.into_body().into_data_stream();
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS - 1
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS - 1
     );
 
     let first = stream.next().await.unwrap().unwrap();
     assert_eq!(first.len(), 64 * 1024);
     // The body still owns the rest (and the permit) after the first frame.
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS - 1
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS - 1
     );
 
     // Dropping an unread body releases the slot for the next download.
     drop(stream);
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS
+    );
+}
+
+/// A verified Artifact file rewinds after chunked hashing, streams in 64 KiB frames, and
+/// terminates with an error if the file is truncated before the second pass finishes.
+#[tokio::test]
+async fn artifact_file_download_rewinds_and_detects_a_truncated_second_pass() {
+    let state = state();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("artifacts");
+    protocol::ensure_private_dir(&root).unwrap();
+    let task_id = protocol::TaskId::new("0000000000000001").unwrap();
+    let artifact_id = "art_chunked";
+    let path = root.join(task_id.as_str()).join(artifact_id);
+    let bytes: Vec<u8> = (0..(64 * 1024 * 2 + 17))
+        .map(|offset| (offset % 251) as u8)
+        .collect();
+    protocol::write_private_file_atomic(&path, &bytes).unwrap();
+    let metadata = || store::deliverable::ArtifactMetadata {
+        name: "chunked.bin".into(),
+        media_type: Some("application/octet-stream".into()),
+        size_bytes: bytes.len() as u64,
+        sha256: protocol::sha256_hex(&bytes),
+    };
+
+    let artifact = store::deliverable::read_artifact_file(&root, &task_id, artifact_id, metadata())
+        .unwrap()
+        .expect("verified artifact");
+    let length = artifact.size_bytes;
+    let permit = state.transfer_permits.clone().try_acquire_owned().unwrap();
+    let response = download_response(
+        Download {
+            body: DownloadBody::File {
+                file: artifact.file,
+                length,
+            },
+            headers: HeaderMap::new(),
+        },
+        permit,
+    );
+    let mut stream = response.into_body().into_data_stream();
+    let mut chunk_lengths = Vec::new();
+    let mut received = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.expect("complete file stream");
+        chunk_lengths.push(chunk.len());
+        received.extend_from_slice(&chunk);
+    }
+    drop(stream);
+    assert_eq!(chunk_lengths, vec![64 * 1024, 64 * 1024, 17]);
+    assert_eq!(received, bytes);
+
+    let artifact = store::deliverable::read_artifact_file(&root, &task_id, artifact_id, metadata())
+        .unwrap()
+        .expect("verified artifact");
+    let length = artifact.size_bytes;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len((64 * 1024 + 17) as u64)
+        .unwrap();
+    let permit = state.transfer_permits.clone().try_acquire_owned().unwrap();
+    let response = download_response(
+        Download {
+            body: DownloadBody::File {
+                file: artifact.file,
+                length,
+            },
+            headers: HeaderMap::new(),
+        },
+        permit,
+    );
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(stream.next().await.unwrap().unwrap().len(), 64 * 1024);
+    assert_eq!(stream.next().await.unwrap().unwrap().len(), 17);
+    assert!(stream.next().await.expect("truncation error").is_err());
+    assert!(stream.next().await.is_none());
+    drop(stream);
+    assert_eq!(
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS
     );
 }
 
@@ -405,15 +775,15 @@ async fn a_timed_out_download_keeps_capacity_until_its_blocking_work_finishes() 
         Ok::<_, ApiError>(())
     };
 
-    let result = run_download_with_limit(state.clone(), Duration::from_millis(50), download).await;
+    let result = run_transfer_with_limit(state.clone(), Duration::from_millis(50), download).await;
     assert!(matches!(
         result,
         Err(ref error) if error.status() == axum::http::StatusCode::REQUEST_TIMEOUT
     ));
     started_rx.await.expect("the blocking closure started");
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS - 1,
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS - 1,
         "the timed-out blocking work still holds its permit"
     );
 
@@ -423,7 +793,7 @@ async fn a_timed_out_download_keeps_capacity_until_its_blocking_work_finishes() 
         cvar.notify_all();
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while state.download_permits.available_permits() != crate::state::MAX_CONCURRENT_DOWNLOADS {
+    while state.transfer_permits.available_permits() != crate::config::MAX_CONCURRENT_TRANSFERS {
         assert!(
             tokio::time::Instant::now() < deadline,
             "capacity was never released after the blocking work finished"
@@ -436,7 +806,7 @@ async fn a_timed_out_download_keeps_capacity_until_its_blocking_work_finishes() 
 async fn slow_json_readers_hold_capacity_until_their_body_is_dropped() {
     let state = state();
     let mut pages = Vec::new();
-    for _ in 0..state.read_permits.available_permits() {
+    for _ in 0..state.command_permits.available_permits() {
         pages.push(
             read_page(&state, async { Ok(Response::new(Body::from("data"))) })
                 .await
@@ -449,5 +819,25 @@ async fn slow_json_readers_hold_capacity_until_their_body_is_dropped() {
         axum::http::StatusCode::SERVICE_UNAVAILABLE
     );
     pages.pop();
-    assert_eq!(state.read_permits.available_permits(), 1);
+    assert_eq!(state.command_permits.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn prepared_get_releases_command_capacity_before_its_body_is_consumed() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    let (state, admin, _) = command_state().await;
+    let capacity = state.command_permits.available_permits();
+    let response = build_router(state.clone())
+        .oneshot(get_request("/v1/spaces", &admin))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        state.command_permits.available_permits(),
+        capacity,
+        "a prepared GET must not retain shared command capacity while its body is unread"
+    );
+    drop(response);
 }

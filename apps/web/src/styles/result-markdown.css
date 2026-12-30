@@ -17,7 +17,6 @@
 .result-markdown ul,
 .result-markdown ol { padding-left: var(--space-5); }
 .result-markdown a { overflow-wrap: anywhere; color: var(--accent); text-decoration: none; }
-.result-markdown a:hover { text-decoration: underline; }
 .result-markdown code {
   padding: 2px var(--space-1);
   border-radius: var(--radius-xs);
@@ -66,7 +65,7 @@
   margin: 0;
   appearance: none;
   border: 1px solid var(--text-muted);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   &:checked { background: var(--text-secondary); border-color: transparent; }
   &:checked::after {
     content: "";
@@ -97,6 +96,8 @@
   & hr { margin-block: var(--space-5); border-color: var(--border-subtle); }
 }
 @container reader (max-width: 500px) {
+  /* Cloned end padding can extend past the wrap point of a long path. */
+  :is(.bench-result, .round-result) .result-markdown :not(pre) > code { box-decoration-break: slice; }
   :is(.bench-result, .round-result) .result-markdown :is(th, td) {
     min-width: 4.5em;
     padding-inline: var(--space-1);
@@ -105,6 +106,8 @@
   }
 }
 @media (hover: hover) and (pointer: fine) {
+  .result-markdown a:hover { text-decoration: underline; }
+  .result-markdown .result-table-scroll[data-frozen] tbody tr:hover td:first-child { background-color: var(--bg-hover); }
   .result-code:not(:hover, :focus-within) .icon-button { opacity: 0; }
 }
 @media (pointer: coarse) {
@@ -149,6 +152,8 @@
 @container reader (max-width: 480px) {
   .docs-table:has(.result-wide-table) > button { display: flex; margin-inline-start: auto; }
   .docs-table:not([data-grid]) .result-wide-table {
+    /* Contain the visually hidden header inside the reader, not the page. */
+    position: relative;
     display: block;
     & thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     & tbody, & tr { display: block; }
@@ -156,7 +161,7 @@
     & td[data-column]::before { content: attr(data-column) / ""; color: var(--text-secondary); }
   }
 }
-.result-table-scroll:focus-visible { outline-offset: -2px; }
+.result-table-scroll:focus-visible { outline-offset: var(--focus-ring-inset); }
 .result-markdown .result-table-scroll[data-frozen] {
   & :is(th, td):first-child {
     position: sticky;
@@ -165,7 +170,6 @@
     background-color: var(--bg-surface);
     box-shadow: 1px 0 var(--border-subtle);
   }
-  & tbody tr:hover td:first-child { background-color: var(--bg-hover); }
 }
 }
 

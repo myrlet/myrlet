@@ -2,12 +2,10 @@
 .atlas-cluster-row.atlas-pill,
 .history-ledger-toggle,
 .signal-strip.attention,
-.workspace-notices,
 .digest {
   position: absolute;
   pointer-events: auto;
-  background: color-mix(in srgb, var(--bg-raised) 92%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--bg-surface);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--dock-shadow);
@@ -24,21 +22,52 @@
 .atlas-board:has(.atlas-minimap) .atlas-stage { margin: 0; width: 100%; }
 .atlas-minimap { border-color: var(--border-default); border-radius: var(--radius-xl); box-shadow: var(--dock-shadow); }
 
-.workspace-notices {
+/* Keep passive updates out of the stage's layout and pointer path. Stack
+   simultaneous failures below the bar rather than covering recovery controls. */
+.workspace-notice-stack {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-chrome);
+  padding-top: var(--dock-clear);
+  pointer-events: none;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.workspace-notices, .workspace-logout-error {
+  flex: none;
+  display: flex;
+  align-items: center;
   justify-content: center;
-  gap: var(--space-1) var(--space-5);
-  padding: var(--space-1) var(--space-2);
-  border-top: 1px solid var(--status-pending-border);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  max-width: calc(100% - var(--dock-left) - var(--dock-right));
+  font-size: var(--type-fact);
+  line-height: 1.5;
+}
+.workspace-notices:empty { display: none; }
+/* Make room for the actual notice height rather than covering drawer controls. */
+.workspace-root:has(.workspace-drawer, .workspace-page) .workspace-notice-stack:has(.workspace-health) {
+  position: relative;
+  top: var(--dock-clear);
+  padding-top: 0;
+  flex: none;
+}
+.workspace-notices {
+  padding-inline: var(--space-2);
+  border: 1px solid var(--status-pending-border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   background: var(--status-pending-bg);
   color: var(--status-pending-fg);
-  font-size: var(--text-xs);
 }
-.workspace-notices > span { display: flex; align-items: center; gap: var(--space-1); }
-.workspace-notices svg { flex: none; }
+.workspace-notices > span { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 var(--space-2); }
+.workspace-health > span:first-of-type { font-weight: 600; }
+.workspace-catalog-error { padding-block: var(--space-1); }
+.workspace-notices button, .workspace-logout-error { pointer-events: auto; }
+.workspace-logout-error { margin-top: var(--space-2); }
+.workspace-logout-error-text { flex: 1 1 34ch; overflow-wrap: anywhere; }
 
-.workspace-notices,
 .signal-strip.attention,
 .digest {
   top: calc(var(--dock-clear) + var(--space-3));
@@ -48,8 +77,12 @@
   width: fit-content;
   max-width: 90vw;
   height: auto;
-  min-height: var(--control-default);
+  min-height: var(--workbench-control-min);
 }
+.signal-strip.attention { height: auto; }
+
+.workspace-notices:not(:empty) ~ .signal-strip.attention,
+.workspace-logout-error ~ .signal-strip.attention { position: static; transform: none; }
 
 .timeline-tools,
 .signal-strip { display: flex; gap: var(--space-2); align-items: center; min-height: 30px; }
@@ -66,10 +99,13 @@
   border-radius: var(--radius-md);
   font: inherit;
   cursor: pointer;
+  min-height: var(--workbench-control-min);
 }
-.timeline-tools button:hover,
-.signal-strip button:hover,
-.digest-body button:enabled:hover { background: var(--bg-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .timeline-tools button:hover,
+  .signal-strip button:hover,
+  .digest-body button:enabled:hover { background: var(--bg-hover); }
+}
 .signal-strip,
 .digest-body {
   border-bottom: 1px solid var(--border-subtle);
@@ -80,7 +116,6 @@
 }
 .signal-strip { flex: none; overflow-x: auto; white-space: nowrap; }
 .signal-strip > * { flex: none; }
-.signal-strip.attention button[data-decision="true"] { color: var(--accent); font-weight: 550; }
 
 .digest { top: auto; bottom: var(--dock-foot); z-index: var(--z-chrome); }
 .digest .signal-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-1); overflow: visible; border: none; }
@@ -108,17 +143,12 @@
   overflow-wrap: anywhere;
 }
 .digest-body button:enabled { color: var(--text-primary); }
-.digest-body button:focus-visible { outline-offset: -2px; }
+.digest-body button:focus-visible { outline-offset: var(--focus-ring-inset); }
 .digest-body button:disabled { cursor: default; }
 .digest-body time { font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; }
 
 /* ---- Host-driven Workspace State Rules (replaces body:has / root:has) */
 .workspace-root[data-overlay-open="true"] .workspace-view-layer * { animation-play-state: paused; }
-
-.workspace-root[data-hub-offline="true"] .atlas-edge[data-live="true"],
-.workspace-root[data-hub-offline="true"] .overview-plan-running {
-  animation: none !important;
-}
 
 .workspace-root[data-modal-open="true"] :is(.atlas-cluster-left, .topology-column .history-ledger:not([data-open="true"]), .signal-strip.attention),
 .workspace-root[data-drawer-open="true"] .topology-column .history-ledger:not([data-open="true"]) {
@@ -163,13 +193,15 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+  min-height: var(--workbench-control-min);
+  padding-inline: var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-well);
 }
 .schedule-ruler-label { font-size: 10.5px; color: var(--text-muted); flex: none; }
 .schedule-ruler-track {
   position: relative;
+  isolation: isolate;
   flex: 1;
   height: 16px;
   border-radius: var(--radius-pill);
@@ -178,16 +210,28 @@
 .schedule-ruler-dot {
   position: absolute;
   top: 50%;
+  display: grid;
+  place-items: center;
+  width: var(--workbench-control-min);
+  height: var(--workbench-control-min);
+  margin: calc(var(--workbench-control-min) / -2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+/* Keep each visible mark above the transparent hit areas of nearby triggers. */
+.schedule-ruler-dot::before {
+  content: "";
+  z-index: 1;
   width: 9px;
   height: 9px;
-  padding: 0;
   border: 1.5px solid var(--bg-surface);
   border-radius: 50%;
   background: var(--accent);
-  transform: translate(-50%, -50%);
-  cursor: pointer;
 }
-.schedule-ruler-dot[data-selected] { transform: translate(-50%, -50%) scale(1.35); background: var(--status-idle-fg); }
+.schedule-ruler-dot[data-selected]::before { transform: scale(1.35); background: var(--status-idle-fg); }
+.schedule-ruler-dot:focus-visible { outline-offset: calc(var(--space-2) - var(--workbench-control-min) / 2); }
 .history-wave-strip {
   display: flex;
   align-items: flex-end;

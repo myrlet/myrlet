@@ -14,7 +14,7 @@ use crate::auth::{authenticate, require_admin, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::ids;
-use crate::http::{read_bounded_json, run_bounded};
+use crate::http::{run_bounded, run_command, run_command_response};
 use crate::state::{now_ms, HubState};
 
 /// `GET /v1/spaces`: the whole catalog for Owner/Admin, or only readable Spaces for a
@@ -24,15 +24,18 @@ pub async fn list_spaces(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let list = if caller.is_global() {
-        state.store.list_spaces().await?
-    } else {
-        state
-            .store
-            .list_spaces_for_worker(caller.worker_scope()?)
-            .await?
-    };
-    Ok(Json(list).into_response())
+    run_command_response(&state, async {
+        let list = if caller.is_global() {
+            state.store.list_spaces().await?
+        } else {
+            state
+                .store
+                .list_spaces_for_worker(caller.worker_scope()?)
+                .await?
+        };
+        Ok(Json(list).into_response())
+    })
+    .await
 }
 
 /// `GET /v1/spaces/{id}`: one catalog entry when readable by the caller.
@@ -43,17 +46,20 @@ pub async fn get_space(
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
     let id = ids::space_id(id)?;
-    let space = if caller.is_global() {
-        Some(state.store.get_space(id).await?)
-    } else {
-        state
-            .store
-            .worker_get_space(caller.worker_scope()?, id)
-            .await?
-    };
-    space
-        .map(|space| Json(space).into_response())
-        .ok_or_else(ApiError::not_found)
+    run_command_response(&state, async {
+        let space = if caller.is_global() {
+            Some(state.store.get_space(id).await?)
+        } else {
+            state
+                .store
+                .worker_get_space(caller.worker_scope()?, id)
+                .await?
+        };
+        space
+            .map(|space| Json(space).into_response())
+            .ok_or_else(ApiError::not_found)
+    })
+    .await
 }
 
 /// `POST /v1/spaces`: create one catalog entry (Admin only).
@@ -63,12 +69,16 @@ pub async fn create_space(
     body: Body,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: CreateSpaceRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (space, event) = state.store.create_space(request, now_ms()).await?;
-        state.publish_event(Some(event));
-        Ok((StatusCode::CREATED, Json(space)).into_response())
-    })
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: CreateSpaceRequest| async move {
+            let (space, event) = state.store.create_space(request, now_ms()).await?;
+            state.publish_event(Some(event));
+            Ok((StatusCode::CREATED, Json(space)).into_response())
+        },
+    )
     .await
 }
 
@@ -80,13 +90,17 @@ pub async fn update_space(
     body: Body,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let id = ids::space_id(id)?;
-        let request: UpdateSpaceRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (space, event) = state.store.update_space(id, request, now_ms()).await?;
-        state.publish_event(Some(event));
-        Ok(Json(space).into_response())
-    })
+    let id = ids::space_id(id)?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: UpdateSpaceRequest| async move {
+            let (space, event) = state.store.update_space(id, request, now_ms()).await?;
+            state.publish_event(Some(event));
+            Ok(Json(space).into_response())
+        },
+    )
     .await
 }
 
@@ -114,8 +128,11 @@ pub async fn list_space_grants(
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
     let space_id = ids::space_id(space_id)?;
-    let grants = state.store.list_space_grants(space_id).await?;
-    Ok(Json(grants).into_response())
+    run_command_response(&state, async {
+        let grants = state.store.list_space_grants(space_id).await?;
+        Ok(Json(grants).into_response())
+    })
+    .await
 }
 
 /// `PUT /v1/spaces/{id}/grants/{workerId}`: create or change one explicit grant (Admin).
@@ -126,17 +143,21 @@ pub async fn put_space_grant(
     body: Body,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let space_id = ids::space_id(space_id)?;
-        let worker_id = ids::worker_id(worker_id)?;
-        let request: PutSpaceGrantRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (grant, event) = state
-            .store
-            .put_space_grant(space_id, worker_id, request, now_ms())
-            .await?;
-        state.publish_event(event);
-        Ok(Json(grant).into_response())
-    })
+    let space_id = ids::space_id(space_id)?;
+    let worker_id = ids::worker_id(worker_id)?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: PutSpaceGrantRequest| async move {
+            let (grant, event) = state
+                .store
+                .put_space_grant(space_id, worker_id, request, now_ms())
+                .await?;
+            state.publish_event(event);
+            Ok(Json(grant).into_response())
+        },
+    )
     .await
 }
 

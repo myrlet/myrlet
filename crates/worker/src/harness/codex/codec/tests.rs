@@ -241,3 +241,111 @@ fn a_malformed_steer_result_is_not_acceptance_or_a_turn_start() {
         }]
     ));
 }
+
+#[test]
+fn expired_steer_correlations_are_bounded_and_cleared_on_settlement() {
+    let window = crate::harness::state::STEER_CORRELATION_WINDOW;
+    let mut codec = opened();
+    decode(
+        &mut codec,
+        r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1"}}}"#,
+    );
+    for op in 1..=window + 1 {
+        codec.encode(op, &Command::Steer("late".into())).unwrap();
+    }
+    assert_eq!(codec.steer_ids.len(), window as usize);
+    assert_eq!(codec.pending.len(), window as usize);
+    assert!(!codec.steer_ids.values().any(|op| *op == 1));
+    assert!(!codec
+        .pending
+        .values()
+        .any(|pending| matches!(pending, Pending::Steer(1))));
+
+    codec.round_settled();
+    assert!(codec.steer_ids.is_empty());
+    assert!(!codec
+        .pending
+        .values()
+        .any(|pending| matches!(pending, Pending::Steer(_))));
+}
+
+#[test]
+fn round_settlement_clears_steers_but_preserves_delayed_start_reconciliation() {
+    let mut codec = opened();
+    let start: Value =
+        serde_json::from_slice(&codec.encode(1, &Command::Prompt("one".into())).unwrap()).unwrap();
+    let start_id = start["id"].as_i64().unwrap();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1"}}}"#
+        )
+        .events,
+        vec![Native::TurnStarted]
+    );
+    let steer: Value =
+        serde_json::from_slice(&codec.encode(2, &Command::Steer("more".into())).unwrap()).unwrap();
+    let steer_id = steer["id"].as_i64().unwrap();
+    let client_id = steer["params"]["clientUserMessageId"].as_str().unwrap();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"completed"}}}"#
+        )
+        .events,
+        vec![Native::Settled { interrupted: false }]
+    );
+
+    codec.round_settled();
+
+    assert!(decode(
+        &mut codec,
+        &format!(r#"{{"id":{steer_id},"result":{{"turnId":"tu1"}}}}"#)
+    )
+    .events
+    .is_empty());
+    assert!(decode(
+        &mut codec,
+        &format!(
+            r#"{{"method":"item/started","params":{{"threadId":"th1","turnId":"tu1","item":{{"type":"userMessage","clientId":"{client_id}","content":[]}}}}}}"#
+        )
+    )
+    .events
+    .is_empty());
+
+    assert_eq!(
+        decode(
+            &mut codec,
+            &format!(
+                r#"{{"id":{start_id},"result":{{"turn":{{"id":"tu1","status":"inProgress","items":[]}}}}}}"#
+            )
+        )
+        .events,
+        vec![Native::Response {
+            op: 1,
+            result: Ok(NativeReply::default())
+        }],
+        "the delayed prompt ACK still reconciles its own operation"
+    );
+
+    let next: Value =
+        serde_json::from_slice(&codec.encode(3, &Command::Prompt("two".into())).unwrap()).unwrap();
+    let next_id = next["id"].as_i64().unwrap();
+    assert_eq!(
+        decode(
+            &mut codec,
+            &format!(
+                r#"{{"id":{next_id},"result":{{"turn":{{"id":"tu2","status":"inProgress","items":[]}}}}}}"#
+            )
+        )
+        .events,
+        vec![
+            Native::Response {
+                op: 3,
+                result: Ok(NativeReply::default())
+            },
+            Native::TurnStarted
+        ],
+        "the next Round accepts its own turn"
+    );
+}

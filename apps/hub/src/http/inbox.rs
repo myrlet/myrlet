@@ -54,9 +54,17 @@ pub async fn summary(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = authorize_shared(&state, &headers).await?;
-    let (limit, cursor) = query::inbox_summary(query)?;
+    let (limit, cursor, space_id) = query::inbox_summary(query)?;
     crate::http::read_page(&state, async {
-        let page = state.store.inbox_summary(caller, limit, cursor).await?;
+        let page = match space_id {
+            Some(space_id) => {
+                state
+                    .store
+                    .inbox_summary_for_space(caller, limit, cursor, space_id)
+                    .await?
+            }
+            None => state.store.inbox_summary(caller, limit, cursor).await?,
+        };
         Ok(Json(page).into_response())
     })
     .await
@@ -190,16 +198,8 @@ pub async fn answer_message(
     let (key, caller) = super::authorize_command(&state, &headers).await?;
     let id = ids::message_id(id)?;
 
-    // Keep command concurrency bounded while giving body reading and the post-body answer
-    // phase separate request-timeout budgets. A slow body can no longer consume the budget
-    // needed to relay the Append and persist its accepted/rejected/uncertain outcome.
-    let permit = super::acquire_ingress_permit(&state, &state.command_permits)?;
-    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
-    let request: AnswerMessageRequest =
-        tokio::time::timeout(timeout, read_bounded_json(body, MAX_BODY_BYTES))
-            .await
-            .map_err(|_| ApiError::request_timeout())??;
-    let message = answer_message_in_process(&state, caller, key, id, request, Some(permit)).await?;
+    let request: AnswerMessageRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+    let message = answer_message_in_process(&state, caller, key, id, request).await?;
     Ok(Json(message).into_response())
 }
 
@@ -211,13 +211,8 @@ pub(crate) async fn answer_message_in_process(
     key: String,
     id: String,
     request: AnswerMessageRequest,
-    permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<InboxMessage, ApiError> {
-    let permit = match permit {
-        Some(_) if state.is_shutting_down() => return Err(ApiError::service_unavailable()),
-        Some(permit) => permit,
-        None => super::acquire_ingress_permit(state, &state.command_permits)?,
-    };
+    let permit = super::acquire_ingress_permit(state, &state.command_permits)?;
     let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     // Gates and preflight happen before any Append; a timeout here can safely cancel with
     // no side effect. Acquisition order is fixed (idempotency gate before message gate).
@@ -240,9 +235,9 @@ pub(crate) async fn answer_message_in_process(
     };
 
     // From here on the Append frame may be written. Run relay + durable record in a
-    // detached task owning the gates and command permit: dropping this HTTP future on
-    // timeout or client disconnect cannot discard the relay's outcome, and the gates are
-    // not released until the answer and idempotency row are committed. The outer timeout
+    // detached task owning the gates and command permit: dropping this HTTP future
+    // on timeout or client disconnect cannot discard the relay's outcome, and neither gate
+    // is released until the answer and idempotency row are committed. The outer timeout
     // still bounds the HTTP response; a retry with the same key waits on the held gate and
     // then replays the committed response.
     let task_state = state.clone();

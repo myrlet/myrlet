@@ -285,11 +285,14 @@ pub enum AdapterError {
     },
 }
 
-/// The exact startup prompt: one instruction naming the mandatory Context command
+/// The exact startup prompt: read Context and execute the Task in the same turn
 /// (`harness-integration.md#startup-prompt`). All reusable behavior and the Task assignment
 /// come from that Context, never from adapter text.
 pub fn build_startup_prompt(task_id: &TaskId) -> String {
-    format!("Run myrlet context {task_id}.\n")
+    format!(
+        "Run myrlet context {task_id}.\n\
+         Follow the returned instructions and execute the assigned Task in this turn.\n"
+    )
 }
 
 /// One adapter per configured Executor instance: the native Harness Adapter for a kind

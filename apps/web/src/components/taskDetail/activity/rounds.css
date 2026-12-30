@@ -17,6 +17,7 @@
 }
 .activity-round-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -36,8 +37,11 @@
 .activity-round-metrics {
   margin-inline-start: auto;
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  justify-content: flex-end;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-1) var(--space-2);
   color: var(--text-muted);
   font-size: var(--type-meta);
 }
@@ -71,7 +75,7 @@
   background: var(--border-subtle);
   overflow: hidden;
 }
-.activity-round-tok-bar i { display: block; height: 100%; }
+.activity-round-tok-bar i { display: block; height: 100%; min-width: 0; }
 .activity-round-trigger {
   display: flex;
   align-items: baseline;
@@ -85,6 +89,7 @@
 .activity-round-trigger svg { flex: none; transform: translateY(2px); opacity: 0.75; }
 .activity-round-trigger span {
   min-width: 0;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -92,12 +97,16 @@
 }
 .activity-round-outcome {
   margin: 0;
+  overflow-wrap: anywhere;
   padding-inline-start: calc(7px + var(--space-2));
   color: var(--text-primary);
   font-size: var(--type-body);
   line-height: 1.6;
 }
 .activity-round-more-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-compact);
   margin-inline-start: var(--space-2);
   border: 0;
   padding: 0;
@@ -107,7 +116,12 @@
   cursor: pointer;
   transition: var(--transition-colors);
 }
-.activity-round-more-link:hover { color: var(--accent); }
+@media (hover: hover) and (pointer: fine) {
+  .activity-round-more-link:hover { color: var(--accent); }
+}
+@media (max-width: 640px), (any-pointer: coarse) {
+  .activity-round-more-link { min-height: var(--workbench-control-min); }
+}
 .activity-round-trace {
   padding-inline-start: calc(7px + var(--space-2));
 }
@@ -123,14 +137,15 @@
 .activity-trace-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 24px;
+  gap: var(--space-1);
+  min-height: var(--control-compact);
   padding: 0 var(--space-3) 0 var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
   background: var(--bg-well);
   color: var(--text-secondary);
   font: 500 var(--type-meta)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   transition: var(--transition-colors);
 }
 .activity-trace-bar:hover .activity-trace-pill { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-default); }

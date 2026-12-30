@@ -19,6 +19,8 @@ and managed through the Admin routes (`GET`/`POST /v1/webhooks`, `GET`/`PATCH`/`
 /v1/webhooks/{id}`) or the flat CLI commands (`myrlet list webhooks`, `show webhook:<id>`,
 `create webhook:<id>`, `update webhook:<id>`, `delete webhook:<id>`). A dynamic create, update,
 or delete takes effect immediately in the unified dispatcher without restarting the Hub.
+The dynamic `webhooks` table holds at most 64 rows; creating a 65th entry returns
+`409 WebhookLimitExceeded`, while updates and deletes remain allowed at the cap.
 
 `webhooks` in [`hub/hub.yaml`](storage.md#hubyaml) remains available for immutable /
 infrastructure-as-code deployments. Static entries are read at Hub startup only and are
@@ -110,7 +112,10 @@ one in-memory Standard Webhooks dispatcher:
 
 - **Request:** `POST` to the configured `url` with `Content-Type: application/json` and the
   unified Standard Webhooks body:
-  `{"eventId","name","timestamp","data","cursor":null}` (capped at 256 KiB).
+  `{"eventId","name","timestamp","data","cursor":null,"onboardingHint"}` (capped at 256 KiB).
+  `onboardingHint` always points to `prompt:hub` and adds the event Space's
+  `prompt:space:<id>`, `doc:space:<id>:memory`, and `doc:space:<id>:board` when `space_id` is
+  present, as specified by [Unified Notifications — Unified Standard Webhooks push dispatcher](mcp-events.md#unified-standard-webhooks-push-dispatcher).
 - **Headers (Standard Webhooks):**
   - `webhook-id`: the occurrence `eventId` (`evt_` + 32 lowercase hex chars), reused across
     retries so receivers can deduplicate.
@@ -142,7 +147,9 @@ store or replay API. Receivers that require completeness must reconcile against 
 webhook using the same Standard Webhooks body, headers, optional `Authorization: Bearer`
 header, optional custom static headers, optional `webhook-signature`, 10 s timeout, and
 transport policy. It is allowed for a disabled entry, makes exactly one attempt with no
-retries, and bypasses the background queue and in-flight budget. Passing `--test` to
+retries, and bypasses the background queue and in-flight budget. One shared command permit
+covers target validation, static/SQLite lookup and the outbound attempt. A saturated
+[command pool](storage.md#fixed-constants) returns `503`. Passing `--test` to
 `myrlet create webhook:<id>` runs this connectivity test immediately after creation and prints
 both the created webhook record and the test result in one step.
 

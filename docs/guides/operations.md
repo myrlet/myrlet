@@ -1,12 +1,10 @@
 # Operations
 
-By the end of this guide you will be able to check whether the Hub and Workers are healthy, observe the fleet, find logs and data, drain or stop a Worker safely, and diagnose the most common failures. The underlying state model is owned by the [architecture contract](../architecture/README.md); exact commands by the [CLI reference](../../skills/myrlet/references/cli.md).
+Check Hub and Worker health, diagnose a waiting Task, or find your way around the [Web workspace](#web-workspace). For the underlying state model, see the [architecture contract](../architecture/README.md). For command syntax, see the [CLI reference](../../skills/myrlet/references/cli.md).
 
 ## Health and readiness
 
 `GET /v1/health` is the unauthenticated liveness probe. It answers once the Hub is serving with `{ status, version?, revision? }`: `status` is `"ok"`, `version` is the Hub package version, and `revision` is the embedded Git revision when built from a checkout.
-
-The Web UI **Settings** menu displays the running Hub version and short embedded Git revision when available at the bottom of **Hub Configuration**, alongside Remote MCP status; `/v1/health` returns the same version and revision.
 
 For a resident Worker, check WSS connectivity, approval, draining, free Slots and eligibility. An approved Pull Worker can claim directly **without** a live WSS connection, subject to grants, inventory and Slot checks. Inspect the fleet:
 
@@ -19,7 +17,7 @@ A pending Worker can be healthy and connected while claiming nothing. A disconne
 
 ### Run local diagnostics
 
-`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, `MYRLET_HOME` ownership and permissions across managed paths, local Hub/Worker data usage (including `hub.sqlite` and WAL size when present, with warnings for a WAL above 64 MiB or critically low free disk), and a bounded unauthenticated Remote MCP OAuth reachability probe (`404` is skipped because OAuth metadata is unavailable when Remote MCP or OAuth is disabled; otherwise the check validates `authorization_servers` and requires the issuer's OIDC discovery to return a matching `issuer` and valid `jwks_uri`). It never prints a credential or token.
+`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, `MYRLET_HOME` ownership and permissions across managed paths, local Hub/Worker data usage (including `hub.sqlite` and WAL size when present, with warnings for a WAL above 64 MiB or critically low free disk), and a bounded unauthenticated Remote MCP OAuth reachability probe (`404` is skipped because OAuth metadata is unavailable when Remote MCP or OAuth is disabled; otherwise the check validates `authorization_servers` and requires the issuer's OIDC discovery to return a matching `issuer` and valid `jwks_uri`). It never prints a credential or token. Human output ends with a one-line onboarding hint; `--json` output never includes it.
 
 ```bash
 myrlet doctor
@@ -58,10 +56,6 @@ myrlet --json rounds '<task-id>'
 myrlet --json watch
 ```
 
-In the Web UI, **Overview** shows reported progress, deliverables and instructions. If a Task has no deliverables, the latest settled Round’s output, when available, is labeled separately. Open **Activity** to inspect all events or select a Round to read its plan, output and attributed events. Choose **All rounds** to return to the full timeline.
-
-For a held Task, check **Overview** for the condition each upstream Task must meet. For a queued Task, the same view shows how many online Workers qualify. They may still have all Slots occupied. Choose **Inspect workers** to check the Task’s Space under **Runtime & access**. Changing the Space there leaves the canvas filter in place.
-
 `stats` reports online/offline/pending Worker counts, Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict. An `idle` Task still occupies its Slot: do not count it as free capacity.
 
 `stats --usage` reports Task terminal-state counts (`finished`, `failed`, `cancelled`), total Rounds, token totals with cache hit rate, settled-Round duration percentiles (`median`, `p90`, `max`), summed observed tool duration/calls/errors with tool latency share and tool error rate, and a per-Worker task/token breakdown. `--space <id>` and `--since <duration|rfc3339>` (for example `--since 24h` or an RFC3339 timestamp) filter the Task cohort by `createdAtMs`; both require `--usage`. Unknown token observations stay unknown rather than zero, and an empty store or window reports zero counts with `null` percentiles, tool fields, and cache hit rate. `--json` prints the complete structured response.
@@ -71,6 +65,70 @@ For Prometheus, use a `readonly` API credential in a protected `bearer_token_fil
 Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. Events carry `eventSeq` and `epochId`; the CLI resumes reconnects from the last sequence, and `--after-event <seq>` replays retained missed events, while `resyncRequired` means the gap exceeded the in-memory ring or the Hub restarted. Re-read current state over HTTP before acting.
 
 Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as a signal to reread the Task and `rounds`; it is not a durable event log, carries no payload for replay, and a missed hint changes nothing about the stored facts.
+
+## Web workspace
+
+In the Web UI, **Overview** shows reported progress, deliverables and instructions. If a Task has no deliverables, the latest settled Round’s output, when available, is labeled separately. Open **Activity** to inspect all events or select a Round to read its plan, output and attributed events. Choose **All rounds** to return to the full timeline.
+
+For a held Task, check **Overview** for the condition each upstream Task must meet. For a queued Task, the same view shows how many online Workers qualify. They may still have all Slots occupied. Choose **Inspect workers** to check the Task’s Space under **Runtime & access**. Changing the Space there leaves the canvas filter in place.
+
+### Topology canvas
+
+Pan and zoom **Topology** to trace dependencies. Switch to **List** and use **Group by** to group Tasks by **Worker**, **Role** or **Status** (default). Choose **Worker → Slots and timeline** to inspect occupancy and timing. Click a row or press `Enter` to open its Task. In **Search** (`⌘K` or `Ctrl+K`), use the arrow keys to highlight a Task and `Shift+Enter` to locate it in the current view when available. Open **History** for terminal and archived Tasks.
+
+Drag empty space or scroll to pan. Drag a card to reposition it. Pinch or hold `Ctrl`/`⌘` while scrolling to zoom. Press `0` to reset to 100% or `F` to fit the loaded graph. Moving cards never changes Tasks or dependencies.
+
+Zoom adjusts information density without making text unreadable:
+
+- below 55%, cards are **compact**;
+- from 55% through 115%, cards are **regular**;
+- above 115%, cards are **expanded**.
+
+Below 75%, the status and title remain visible. Hovering, focusing, or selecting a Task dims unrelated cards and edges while keeping its connected dependency lineage at full contrast; **More → Related nodes** isolates that lineage until cleared.
+
+The optional **Minimap** encodes graph extent, the current viewport, and selection rather than Task status, and opens automatically only when the graph extends beyond a large stage. The **Minimap** control toggles it; clicking or dragging pans the canvas, arrow keys move the viewport, Enter recenters, and the collapse control or Escape hides it. At 120 or more nodes it also searches by title, ID, or `@handle`.
+
+Resize **History** below the canvas by dragging its top edge or pressing `↑` or `↓` on the separator. `Home` and `End` set the minimum and maximum height. Press `Enter` or double-click to toggle it. `Escape` cancels a resize or closes History.
+
+In a Task’s **Overview → Artifacts**, choose **Preview** for images (up to 10 MiB), Markdown, text, JSON, CSV, logs or single-file HTML (up to 2 MiB). HTML opens in a sandbox. The embedded Hub’s security policy blocks inline scripts, so interactive controls may be unavailable. Press `Esc` or use the close button to return. Select the filename to download larger or unsupported files.
+
+### Metrics workbench
+
+Select a Space and open **Metrics** in the top right. From **All Tasks**, **Metrics** opens the Space picker. Choose a Space to open its metrics directly. Press `Escape` to return to the workspace.
+
+Opening the workbench or choosing **Refresh metrics** captures one frozen sample; it does not poll. The sample is bounded to the newest 200 loaded Tasks in the selected Space, plus the Space usage aggregate and the latest 50 Space Chat messages for handoff receipts. The workbench labels partial sampling or reads and marks a detached Hub snapshot as stale:
+
+- **Wall time** decomposes valid finished-Task wall time into queue time (creation to claim, including any earlier held time), active Round time, and post-claim wait (startup, gaps between Rounds, and closing). Bars show cumulative shares; columns are independent P50 values and are not additive.
+- **Rounds** groups settled Rounds by the Task’s stored Role and shows R1, R2, R3, and R4+ medians for active duration, uncached input plus output, and cache reads. R4+ pools later Rounds, and an ongoing session’s settled Rounds are included.
+- **Rework** limits the development cohort to finished `dev` and `dev-codex` Tasks: 1–2 Rounds is clean, 3+ is whole-Task rework, and R3+ shows incremental rework. Round count is a proxy, not a defect verdict; other Roles, including standing reviewers, are excluded. Failed and cancelled outcomes and Space Chat handoff receipts appear separately, and an Inbox handoff is not a failure.
+- **Efficiency** groups finished Tasks by declared Role with active-time and Round P50, mean uncached input plus output per Task with complete usage, and cache hit rate. **Finished** means closed, not accepted.
+- **Capacity** summarizes global Worker inventory and the selected Space’s queued count. It separates running, idle, other held, and free Slots; idle still occupies a Slot, and free Slots may not match queued work. Only online, claim-admitting, reconciled inventory contributes to totals; offline, draining, unknown, or conflicting inventory is not counted as free.
+
+Metrics use only the stored `role`; a missing Role appears as **Unspecified** and is never inferred from Worker identity or tags. Unknown or incomplete observations remain unknown rather than zero, and a disconnected snapshot cannot establish current Worker capacity.
+
+### Board and Memory
+
+Select a Space and open **Board & Memory** (on phones, under **Settings → Preferences**). Use **Board** for current work, blockers and next steps, and **Memory** for lasting decisions. Without a Space selected, only **Hub memory** is available.
+
+Check **Revisions** before editing. If someone saves first, compare the changes and copy your draft before reloading. See the [Space Board template](agent-integration.md#maintain-the-space-board) for a handoff example.
+
+### Space Chat
+
+Choose a Space and open **Space Chat** (on phones, under **Settings → Preferences**). Expand **Recent handoffs** or search the loaded messages. Check the Hub receipt for each recipient: a tag in the message does not confirm delivery.
+
+A plain message wakes no Task. Mentioning `@task:<id>`, `@role:<name>` or `@<handle>` can send the message to a live Task through `append` and start a new Round if it’s idle. This never creates a Task.
+
+### Inbox
+
+**Inbox** is shared across Spaces. Open **Pending Decisions**, select a request and check the originating Task. Choose an option or write a reply, then select **Review** and **Confirm**. You can answer only once. Check **Delivery** for the outcome. Even an accepted reply does not prove the Task acted on it.
+
+Opening a message does not mark it read. **Mark read for all** and **Mark unread for all** update **Shared Unread** for everyone without changing the decision.
+
+### Settings
+
+The gear opens Settings directly. Use **This Browser → Preferences** for appearance and keyboard shortcuts. Under **Spaces & Work**, manage Spaces, Roles, Prompts and Workers, or inspect Schedules. Use the CLI to submit Tasks and author Schedules.
+
+Under **Hub Configuration**, manage capabilities, Admin access, Worker approval policy and webhooks. **Preferences** shows Remote MCP status and, when available, the Hub version and short revision. Compare the version and revision with `/v1/health`.
 
 ## Outbound webhooks
 
@@ -116,7 +174,7 @@ myrlet list event-subscriptions
 myrlet delete event-subscription:sub_0123456789abcdef0123456789abcdef
 ```
 
-Each delivery is a Standard Webhooks JSON `POST` (`{"eventId","name","timestamp","data","cursor":null}`) carrying `webhook-id`, `webhook-timestamp`, and, when a `secret` is set, `webhook-signature: v1,<base64>` (HMAC-SHA256 over `"<eventId>.<timestamp>.<raw body>"`). Verify the signature before trusting it, and deduplicate on `webhook-id` (`eventId`), which is reused across retries of the same occurrence.
+Each delivery is a Standard Webhooks JSON `POST` (`{"eventId","name","timestamp","data","cursor":null,"onboardingHint"}`) carrying `webhook-id`, `webhook-timestamp`, and, when a `secret` is set, `webhook-signature: v1,<base64>` (HMAC-SHA256 over `"<eventId>.<timestamp>.<raw body>"`). `onboardingHint` points to `prompt:hub` and, for Space-scoped events, that Space's `prompt:space:<id>`, `doc:space:<id>:memory`, and `doc:space:<id>:board` before the receiver acts. Verify the signature before trusting it, and deduplicate on `webhook-id` (`eventId`), which is reused across retries of the same occurrence.
 
 Delivery is best-effort and unordered. The Hub verifies TLS, ignores proxy settings and does not follow redirects. After a missed notification or restart, reconcile with `show`, `list` or `owner brief` before acting. See [delivery and retries](../architecture/webhooks.md#delivery).
 

@@ -4,13 +4,11 @@
 //! These cases assert HTTP status, cookie attributes, same-origin enforcement, and the
 //! SSE revalidation contract. Store tests own the underlying serialization semantics.
 
-#![allow(unused_imports)]
-
 use std::time::{Duration, Instant};
 
 use axum::http::header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE};
 
-use crate::common::{self, *};
+use crate::common::*;
 
 #[tokio::test]
 async fn health_is_public_and_reports_liveness() {
@@ -18,6 +16,15 @@ async fn health_is_public_and_reports_liveness() {
     let (status, body) = hub.request("GET", "/v1/health", None, None, None).await;
     assert_eq!(status, 200);
     assert_eq!(body["status"], "ok");
+    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"), "{body}");
+    if let Some(revision) = body.get("revision") {
+        let revision = revision.as_str().expect("revision is a string");
+        assert!(
+            matches!(revision.len(), 40 | 64)
+                && revision.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "revision is a full Git object id: {body}"
+        );
+    }
     assert!(body.get("hubId").is_none());
 }
 
@@ -132,48 +139,6 @@ async fn web_login_rejects_a_wrong_token_and_cross_origin_requests() {
 }
 
 #[tokio::test]
-async fn a_saturated_kdf_pool_fails_fast_without_taking_global_command_permits() {
-    let hub = start().await;
-    let _ = create_web_token(&hub).await;
-    // Hold every costed-verification slot, as four slow logins would.
-    let mut held = Vec::new();
-    while let Ok(permit) = hub.state().web_login_permits.clone().try_acquire_owned() {
-        held.push(permit);
-    }
-    assert!(!held.is_empty());
-    let global_before = hub.state().command_permits.available_permits();
-
-    // A burst is refused immediately: it never waits while holding a global command permit.
-    let mut logins = Vec::new();
-    for _ in 0..16 {
-        let base = hub.base.clone();
-        logins.push(tokio::spawn(async move {
-            reqwest::Client::new()
-                .post(format!("{base}/v1/auth/web/login"))
-                .header(ORIGIN, base.as_str())
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .body("password=whatever")
-                .send()
-                .await
-                .unwrap()
-                .status()
-                .as_u16()
-        }));
-    }
-    for login in logins {
-        assert_eq!(login.await.unwrap(), 503);
-    }
-    assert_eq!(
-        hub.state().command_permits.available_permits(),
-        global_before,
-        "a login burst must not consume global command permits"
-    );
-    // Unrelated authenticated API traffic is still served while the KDF pool is saturated.
-    assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
-    drop(held);
-}
-
-#[tokio::test]
 async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_finishes() {
     let hub = start().await;
     // A deliberately expensive but schema-valid verifier keeps the blocking derivation
@@ -196,17 +161,10 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
     assert!(reply.ok);
     hub.state().publish_events(events);
 
-    // Hold three of the four slots, leaving exactly one for the request we cancel.
-    let mut held = Vec::new();
-    for _ in 0..3 {
-        held.push(
-            hub.state()
-                .web_login_permits
-                .clone()
-                .try_acquire_owned()
-                .expect("one of the four KDF slots is free"),
-        );
-    }
+    // Leave just enough of the shared request budget for one derivation.
+    let permits = &hub.state().command_permits;
+    let cost = permits.available_permits() / 4;
+    let _held = permits.try_acquire_many((3 * cost) as u32).unwrap();
 
     let base = hub.base.clone();
     let origin = base.clone();
@@ -226,7 +184,7 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
 
     // Wait until the request owns the last slot, which it moves into the blocking closure.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while hub.state().web_login_permits.available_permits() != 0 {
+    while permits.available_permits() != 0 {
         assert!(
             Instant::now() < deadline,
             "the login request never acquired the last KDF slot"
@@ -239,7 +197,7 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
     login.abort();
     assert!(login.await.unwrap_err().is_cancelled());
     assert_eq!(
-        hub.state().web_login_permits.available_permits(),
+        permits.available_permits(),
         0,
         "cancelling the request released a KDF slot while the derivation was still running"
     );
@@ -250,15 +208,14 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
 
     // The detached derivation eventually finishes and returns its slot.
     let deadline = Instant::now() + Duration::from_secs(60);
-    while hub.state().web_login_permits.available_permits() == 0 {
+    while permits.available_permits() == 0 {
         assert!(
             Instant::now() < deadline,
             "the detached KDF task never released its slot"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(hub.state().web_login_permits.available_permits(), 1);
-    drop(held);
+    assert_eq!(permits.available_permits(), cost);
 }
 
 #[tokio::test]
@@ -460,6 +417,190 @@ async fn a_cookie_authenticated_write_requires_a_matching_origin() {
         .await
         .unwrap();
     assert_eq!(same_origin.status().as_u16(), 201);
+}
+
+#[tokio::test]
+async fn cookie_writes_require_exact_same_origin_across_methods_and_routes() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let cookie = login(&hub, &token).await;
+    let (worker_id, _) = hub.pair().await;
+    let created = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"ops","name":"Operations"}"#),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+
+    let cases = [
+        (
+            "POST",
+            "/v1/spaces".to_string(),
+            Some(r#"{"id":"web-created","name":"Web Created"}"#),
+            201,
+        ),
+        (
+            "PATCH",
+            "/v1/spaces/ops".to_string(),
+            Some(r#"{"name":"Changed"}"#),
+            200,
+        ),
+        (
+            "PUT",
+            format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(r#"{"level":"read"}"#),
+            200,
+        ),
+        ("DELETE", "/v1/spaces/ops".to_string(), None, 200),
+        (
+            "POST",
+            "/v1/capabilities".to_string(),
+            Some(r#"{"name":"docker","description":"host feature"}"#),
+            201,
+        ),
+    ];
+    let wrong_scheme = hub.base.replacen("http://", "https://", 1);
+    for (method, path, body, _) in &cases {
+        for origin in [
+            None,
+            Some("https://evil.example"),
+            Some("null"),
+            Some(wrong_scheme.as_str()),
+        ] {
+            let (status, response) =
+                cookie_request(&hub, method, path, &cookie, origin, *body).await;
+            assert_eq!(status, 403, "{method} {path} origin={origin:?}: {response}");
+            assert_eq!(response["error"], "Forbidden", "{method} {path}");
+        }
+    }
+
+    // None of the refused writes changed Hub state.
+    assert_eq!(
+        hub.get_admin("/v1/spaces/ops").await.1["name"],
+        "Operations"
+    );
+    assert_eq!(hub.get_admin("/v1/spaces/web-created").await.0, 404);
+    assert_eq!(
+        hub.get_admin("/v1/spaces/ops/grants").await.1["grants"],
+        json!([])
+    );
+    assert!(hub.get_admin("/v1/capabilities").await.1["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|capability| capability["name"] != "docker"));
+
+    // Reads with a cross-origin Origin are not state-changing and stay allowed.
+    let (status, _) = cookie_request(
+        &hub,
+        "GET",
+        "/v1/snapshot",
+        &cookie,
+        Some("https://evil.example"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "safe reads do not require a same-origin Origin"
+    );
+
+    // The same writes succeed with the Hub's own Origin.
+    for (method, path, body, expected) in &cases {
+        let (status, response) =
+            cookie_request(&hub, method, path, &cookie, Some(&hub.base), *body).await;
+        assert_eq!(status, *expected, "{method} {path}: {response}");
+    }
+}
+
+#[tokio::test]
+async fn https_web_login_and_logout_keep_httponly_samesite_secure_and_clearing_flags() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let authority = hub.base.strip_prefix("http://").unwrap();
+    let origin = format!("https://{authority}");
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+
+    // Behind a TLS-terminating proxy the effective scheme is HTTPS, so the browser cookie
+    // carries Secure in addition to the fixed HttpOnly, SameSite, Path, and Max-Age flags.
+    let response = http
+        .post(format!("{}/v1/auth/web/login", hub.base))
+        .header(ORIGIN, &origin)
+        .header("X-Forwarded-Proto", "https")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!("password={token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 303);
+    let set_cookie = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("myrlet_admin="))
+        .expect("a login Set-Cookie");
+    for attribute in [
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Max-Age=31536000",
+        "Secure",
+    ] {
+        assert!(set_cookie.contains(attribute), "{attribute}: {set_cookie}");
+    }
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+
+    // The effective scheme participates in the Origin check: plain http does not match.
+    let wrong_scheme = http
+        .post(format!("{}/v1/auth/web/login", hub.base))
+        .header(ORIGIN, &hub.base)
+        .header("X-Forwarded-Proto", "https")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!("password={token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_scheme.status().as_u16(), 403);
+
+    // Clearing the cookie keeps the same protective attributes and expires it.
+    let response = http
+        .post(format!("{}/v1/auth/web/logout", hub.base))
+        .header(ORIGIN, &origin)
+        .header("X-Forwarded-Proto", "https")
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+    let cleared = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("myrlet_admin="))
+        .expect("a clearing Set-Cookie");
+    for attribute in [
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Max-Age=0",
+        "Secure",
+    ] {
+        assert!(cleared.contains(attribute), "{attribute}: {cleared}");
+    }
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        401,
+        "logout also invalidates the session server-side"
+    );
 }
 
 #[tokio::test]
@@ -688,6 +829,32 @@ async fn issue_device_credential(hub: &Hub) -> (String, String) {
         approved["credentialId"].as_str().unwrap().to_string(),
         approved["credential"].as_str().unwrap().to_string(),
     )
+}
+
+/// Send one Web-cookie request with an explicit `Origin` and optional JSON body.
+async fn cookie_request(
+    hub: &Hub,
+    method: &str,
+    path: &str,
+    cookie: &str,
+    origin: Option<&str>,
+    body: Option<&str>,
+) -> (u16, Value) {
+    let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+    let mut request = reqwest::Client::new()
+        .request(method, format!("{}{path}", hub.base))
+        .header(COOKIE, cookie);
+    if let Some(origin) = origin {
+        request = request.header(ORIGIN, origin);
+    }
+    if let Some(body) = body {
+        request = request
+            .header("Content-Type", "application/json")
+            .body(body.to_owned());
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
 }
 
 #[tokio::test]

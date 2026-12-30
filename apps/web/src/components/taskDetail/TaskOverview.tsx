@@ -63,13 +63,13 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
           )}
         </div>
       )}
-      {rounds.length >= 2 && <RoundComparison key={task.id} rounds={rounds} task={task} open={openActivity}
+      {rounds.length >= 2 && <RoundComparison key={`rounds:${task.id}`} rounds={rounds} task={task} open={openActivity}
         autoExpand={!hasOutput && !result && !waiting && !error && !draft && !held && !queued &&
           task.status !== "cancelled" && task.status !== "failed"} />}
       {hasOutput ? <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
         : !draft && !held && !queued && (
           error ? <p role="alert">{error} <button className="task-section-link" onClick={retry}>Retry</button></p>
-            : result ? <DetailSection title={`Round ${latest} result`} actions={
+            : result ? <DetailSection className="round-result" title={`Round ${latest} result`} actions={
               <button className="task-section-link" onClick={() => openActivity(latest ?? undefined)}>View round <ArrowUpRight size={14} /></button>
             }>
               <MarkdownText markdown={result} onCopyText={onCopyText} />

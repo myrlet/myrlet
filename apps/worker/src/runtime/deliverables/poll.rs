@@ -1,9 +1,13 @@
 use std::sync::Arc;
 
 use protocol::TaskId;
+use tokio::sync::Semaphore;
 
 use super::{Flow, RuntimeCore};
 use crate::runtime::REPORT_POLL;
+
+/// Bound concurrent Deliverable uploads across all Tasks after a Hub outage.
+const DELIVERABLE_UPLOAD_CONCURRENCY: usize = 4;
 
 impl RuntimeCore {
     /// Retry pending Deliverable writes independently of Finish/Progress reconciliation.
@@ -15,6 +19,7 @@ impl RuntimeCore {
         let mut ticker = tokio::time::interval(REPORT_POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut uploads = tokio::task::JoinSet::new();
+        let upload_permits = Arc::new(Semaphore::new(DELIVERABLE_UPLOAD_CONCURRENCY));
         loop {
             tokio::select! {
                 _ = ticker.tick() => {
@@ -38,9 +43,13 @@ impl RuntimeCore {
                         let Ok(guard) = entry.deliverables.clone().try_lock_owned() else {
                             continue;
                         };
+                        let Ok(permit) = Arc::clone(&upload_permits).try_acquire_owned() else {
+                            break;
+                        };
                         let core = Arc::clone(&self);
                         let connection_id = connection_id.clone();
                         uploads.spawn(async move {
+                            let _permit = permit;
                             let _guard = guard;
                             core.sync_deliverables(&task_id, &connection_id).await;
                         });

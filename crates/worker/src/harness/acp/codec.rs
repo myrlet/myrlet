@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::harness::codec::{line, rpc, rpc_error, rpc_request, rpc_result, text, Decoded, Rpc};
@@ -43,7 +44,41 @@ enum Pending {
     Load { op: Op, message: String },
 }
 
+/// History-derived ACP protocol state persisted at a Round boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::harness) struct RecoveryState {
+    next_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cwd: Option<PathBuf>,
+    can_load: bool,
+    needs_load: bool,
+}
+
 impl Codec {
+    pub(in crate::harness) fn recovery_state(&self) -> RecoveryState {
+        RecoveryState {
+            next_id: self.next_id,
+            session_id: self.session_id.clone(),
+            cwd: self.cwd.clone(),
+            can_load: self.can_load,
+            needs_load: self.needs_load,
+        }
+    }
+
+    pub(in crate::harness) fn from_recovery(state: RecoveryState) -> Self {
+        Self {
+            next_id: state.next_id,
+            session_id: state.session_id,
+            cwd: state.cwd,
+            can_load: state.can_load,
+            needs_load: state.needs_load,
+            ..Self::default()
+        }
+    }
+
     /// A JSON-RPC request not owned by an [`Op`] (the initialize/session-open handshake).
     pub fn request(&mut self, method: &str, params: Value) -> (i64, Vec<u8>) {
         rpc_request(&mut self.next_id, method, params)
@@ -114,7 +149,6 @@ impl Codec {
             Rpc::Response { id, result } => {
                 self.next_id = self.next_id.max(id);
                 let is_prompt = result
-                    .as_ref()
                     .ok()
                     .and_then(|value| text(value, "stopReason"))
                     .is_some()
@@ -137,7 +171,7 @@ impl Codec {
         }
     }
 
-    fn finish_recovered_prompt(&mut self, result: Result<Value, String>, decoded: &mut Decoded) {
+    fn finish_recovered_prompt(&mut self, result: Result<&Value, &str>, decoded: &mut Decoded) {
         // The old caller no longer exists. Preserve Round evidence, never its ACK.
         self.prompt_finished(0, result, decoded);
         decoded
@@ -227,7 +261,7 @@ impl Codec {
                     Err(error) => {
                         decoded.events.push(Native::Response {
                             op,
-                            result: Err(error),
+                            result: Err(error.to_owned()),
                         });
                     }
                 },
@@ -239,13 +273,13 @@ impl Codec {
                 // uncorrelated late answer settle that newer prompt.
                 None if self.prompt_in_flight
                     && self.pending.is_empty()
-                    && result
-                        .as_ref()
-                        .map_or(true, |value| text(value, "stopReason").is_some()) =>
+                    && result.map_or(true, |value| text(value, "stopReason").is_some()) =>
                 {
                     self.finish_recovered_prompt(result, &mut decoded);
                 }
-                None => decoded.rpc.push((id, result)),
+                None => decoded
+                    .rpc
+                    .push((id, result.cloned().map_err(str::to_owned))),
             },
             Rpc::Ignored => {}
         }

@@ -1,5 +1,5 @@
 import "./settings-dialog.css";
-import { createContext, useContext, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { Button, IconButton } from "./Button";
 import { useInlineConfirmation } from "./useInlineConfirmation";
@@ -8,7 +8,7 @@ import { Dialog } from "./Dialog";
 export interface SettingsNavItem {
   readonly id: string;
   readonly label: string;
-  readonly group: "Spaces & Work" | "Hub Configuration";
+  readonly group: "This Browser" | "Spaces & Work" | "Hub Configuration";
   readonly icon: ReactNode;
 }
 
@@ -20,9 +20,24 @@ export interface SettingsWorkbenchNavValue {
 
 export const SettingsWorkbenchNavContext = createContext<SettingsWorkbenchNavValue | null>(null);
 
-// Each section mounts a new navigation strip. Reveal its selection without moving focus.
-function revealSection(node: HTMLButtonElement | null) {
-  node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+const narrowSettings = typeof window !== "undefined" && window.matchMedia?.("(max-width: 768px)");
+function subscribeWidth(update: () => void) {
+  if (!narrowSettings) return () => {};
+  narrowSettings.addEventListener("change", update);
+  return () => narrowSettings.removeEventListener("change", update);
+}
+
+// Sections and their entity lists remount on handoff. Reveal the selection without moving focus.
+export function revealSettingsSelection(node: HTMLButtonElement | null) {
+  if (!node) return;
+  const reveal = () => node.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  reveal();
+  // Entity lists can stack above their details on narrow screens.
+  const rail = node.closest("nav, aside");
+  if (!rail || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(reveal);
+  observer.observe(rail);
+  return () => observer.disconnect();
 }
 
 export function useSettingsDraft(dirty: boolean) {
@@ -52,8 +67,8 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
   description?: ReactNode;
   icon?: ReactNode;
   meta?: ReactNode;
-  onRefresh: () => void;
-  busy: boolean;
+  onRefresh?: () => void;
+  busy?: boolean;
   onClose: () => void;
   initialFocus?: RefObject<HTMLElement | null>;
   returnFocus?: RefObject<HTMLElement | null>;
@@ -69,9 +84,13 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
   const close = closeRef ?? fallback;
   const nav = useContext(SettingsWorkbenchNavContext);
   const requestClose = () => beforeLeave(onClose);
+  const narrow = useSyncExternalStore(subscribeWidth, () => !!narrowSettings && narrowSettings.matches);
+  function switchTo(id: string) {
+    if (nav && nav.activeId !== id) beforeLeave(() => nav.onSelect(id));
+  }
   const useWorkbench = nav !== null;
   const groups = useWorkbench
-    ? (["Spaces & Work", "Hub Configuration"] as const)
+    ? (["This Browser", "Spaces & Work", "Hub Configuration"] as const)
         .map((group) => ({ group, items: nav.items.filter((item) => item.group === group) }))
         .filter((entry) => entry.items.length > 0)
     : [];
@@ -84,16 +103,16 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
           <h2 className="dialog-title">{label}</h2>
           {meta}
         </div>
-        <IconButton label={`Refresh ${label}`} title="Refresh" onClick={onRefresh} disabled={busy}>
+        {onRefresh && <IconButton label={`Refresh ${label}`} title="Refresh" onClick={onRefresh} disabled={busy}>
           <RefreshCw size={15} className={busy ? "spin" : undefined} aria-hidden />
-        </IconButton>
+        </IconButton>}
         <IconButton ref={close} label={`Close ${label}`} title="Close (Esc)" onClick={requestClose}><X size={16} aria-hidden /></IconButton>
         {description && <p className="dialog-description">{description}</p>}
       </header>
       {error && <div className="px-4 pt-2">
         <div className="alert alert-error flex items-center justify-between gap-2" role="alert">
           <span>{error}</span>
-          <Button size="sm" onClick={onRefresh} disabled={busy}>Retry</Button>
+          {onRefresh && <Button size="sm" onClick={onRefresh} disabled={busy}>Retry</Button>}
         </div>
       </div>}
       {children}
@@ -110,19 +129,25 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
       {useWorkbench ? (
         <div className="settings-workbench-layout">
           <nav className="settings-workbench-nav" aria-label="Settings sections">
-            {groups.map(({ group, items }) => (
-              <div key={group} className="settings-workbench-group">
+            {narrow ? (
+              <label>Settings
+                <select aria-label="Settings section" value={nav.activeId} onChange={event => switchTo(event.target.value)}>
+                  {groups.map(({ group, items }) => <optgroup key={group} label={group}>
+                    {items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                  </optgroup>)}
+                </select>
+              </label>
+            ) : groups.map(({ group, items }) => (
+              <div key={group} className="settings-workbench-group" role="group" aria-label={group}>
                 <div className="settings-workbench-group-label">{group}</div>
                 {items.map((item) => (
                   <button
                     key={item.id}
-                    ref={nav.activeId === item.id ? revealSection : undefined}
+                    ref={nav.activeId === item.id ? revealSettingsSelection : undefined}
                     type="button"
                     className="settings-workbench-nav-item"
                     aria-current={nav.activeId === item.id ? "page" : undefined}
-                    onClick={() => {
-                      if (item.id !== nav.activeId) beforeLeave(() => nav.onSelect(item.id));
-                    }}
+                    onClick={() => switchTo(item.id)}
                   >
                     {item.icon}
                     <span>{item.label}</span>

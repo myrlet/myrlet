@@ -197,7 +197,28 @@ impl Client {
         after: Option<u32>,
         limit: Option<u32>,
     ) -> Result<RoundPage, ClientError> {
-        let path = page_path(format!("/v1/tasks/{id}/rounds"), after, limit);
+        self.rounds_since(id, after, limit, None).await
+    }
+
+    /// Read one ascending Round page with an optional inclusive `startedAtMs` lower bound.
+    pub async fn rounds_since(
+        &self,
+        id: &TaskId,
+        after: Option<u32>,
+        limit: Option<u32>,
+        since_ms: Option<i64>,
+    ) -> Result<RoundPage, ClientError> {
+        let path = query_path(format!("/v1/tasks/{id}/rounds"), |pairs| {
+            if let Some(after) = after {
+                pairs.append_pair("after", &after.to_string());
+            }
+            if let Some(limit) = limit {
+                pairs.append_pair("limit", &limit.to_string());
+            }
+            if let Some(since_ms) = since_ms {
+                pairs.append_pair("sinceMs", &since_ms.to_string());
+            }
+        });
         self.get_json(&path).await
     }
 

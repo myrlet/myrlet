@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -12,7 +13,7 @@ use serde_json::{json, Value};
 use tokio::sync::Notify;
 
 use super::super::config::McpOAuthConfig;
-use super::OAuthVerifier;
+use super::{CachedJwks, OAuthVerifier, VerifyError, JWKS_TTL, MAX_REFRESH_WAITERS};
 
 struct TestKey {
     key: EcdsaKeyPair,
@@ -65,10 +66,15 @@ fn token(key: &TestKey, issuer: &str) -> String {
     format!("{input}.{}", b64(signature.as_ref()))
 }
 
-#[tokio::test]
-async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
-    let old_key = test_key();
-    let new_key = test_key();
+fn seed_cache(verifier: &OAuthVerifier, key: &TestKey, age: Duration) {
+    let keys = crate::mcp::jwt::parse_jwks(&key.jwks).unwrap();
+    *verifier.cache.lock().unwrap() = Some(CachedJwks {
+        keys,
+        fetched_at: Instant::now() - age,
+    });
+}
+
+async fn blocked_jwks_server(jwks: Value) -> (String, Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let fetch_started = Arc::new(Notify::new());
     let release_fetch = Arc::new(Notify::new());
@@ -77,28 +83,19 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
     let app = Router::new().route(
         "/jwks.json",
         get({
-            let old_jwks = old_key.jwks.clone();
-            let new_jwks = new_key.jwks.clone();
             let calls = Arc::clone(&calls);
             let fetch_started = Arc::clone(&fetch_started);
             let release_fetch = Arc::clone(&release_fetch);
             move || {
-                let old_jwks = old_jwks.clone();
-                let new_jwks = new_jwks.clone();
                 let calls = Arc::clone(&calls);
                 let fetch_started = Arc::clone(&fetch_started);
                 let release_fetch = Arc::clone(&release_fetch);
+                let jwks = jwks.clone();
                 async move {
-                    let call = calls.fetch_add(1, Ordering::SeqCst);
-                    if call == 0 {
-                        Json(old_jwks)
-                    } else {
-                        if call == 1 {
-                            fetch_started.notify_one();
-                            release_fetch.notified().await;
-                        }
-                        Json(new_jwks)
-                    }
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    fetch_started.notify_one();
+                    release_fetch.notified().await;
+                    Json(jwks)
                 }
             }
         }),
@@ -106,29 +103,32 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let config = McpOAuthConfig {
-        issuer: base.clone(),
+    (base, calls, fetch_started, release_fetch)
+}
+
+fn verifier_for(base: &str) -> Arc<OAuthVerifier> {
+    Arc::new(OAuthVerifier::new(McpOAuthConfig {
+        issuer: base.to_owned(),
         public_resource_url: "https://hub.example.test".to_owned(),
         audience: Some("myrlet-mcp".to_owned()),
         jwks_url: Some(format!("{base}/jwks.json")),
         allowed_subjects: vec!["alice".to_owned()],
         allowed_emails: Vec::new(),
-    };
-    let verifier = Arc::new(OAuthVerifier::new(config));
-    let old_token = token(&old_key, &base);
+    }))
+}
+
+#[tokio::test]
+async fn invalid_refresh_claims_cooldown_before_waiting_for_an_inflight_fetch() {
+    let old_key = test_key();
+    let new_key = test_key();
+    let (base, calls, fetch_started, release_fetch) =
+        blocked_jwks_server(new_key.jwks.clone()).await;
+    let verifier = verifier_for(&base);
     let new_token = token(&new_key, &base);
 
-    verifier
-        .verify(&old_token, &["alice".to_owned()], &[])
-        .await
-        .expect("the old key primes the JWKS cache");
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // The old cache is inside TTL but past the one-second invalid-signature gate.
+    seed_cache(&verifier, &old_key, Duration::from_secs(2));
 
-    // The invalid-signature refresh path only runs after the one-second freshness gate.
-    tokio::time::sleep(Duration::from_millis(1_100)).await;
-
-    // Request A verifies the rotated token, misses the old cache, and blocks while
-    // holding the refresh lock in its outbound JWKS fetch.
     let request_a = tokio::spawn({
         let verifier = Arc::clone(&verifier);
         let token = new_token.clone();
@@ -137,38 +137,149 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
     tokio::time::timeout(Duration::from_secs(5), fetch_started.notified())
         .await
         .expect("request A reaches the blocked JWKS refresh");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(verifier.invalid_refresh.lock().unwrap().is_some());
 
-    // Drive the second verification all the way to the refresh lock before releasing A.
-    // The stale cache is still fresh, so current_keys does not need the refresh lock.
+    // B observes the claimed cooldown and fails immediately instead of entering the
+    // single-flight refresh waiter path behind A.
     let allowed = ["alice".to_owned()];
     let request_b = verifier.verify(&new_token, &allowed, &[]);
     tokio::pin!(request_b);
-    assert!(futures::poll!(&mut request_b).is_pending());
-    release_fetch.notify_one();
+    assert!(matches!(
+        futures::poll!(&mut request_b),
+        std::task::Poll::Ready(Err(VerifyError::Invalid(message)))
+            if message == "token signature verification failed"
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        verifier.refresh_waiters.available_permits(),
+        MAX_REFRESH_WAITERS
+    );
 
+    release_fetch.notify_one();
     let verified_a = tokio::time::timeout(Duration::from_secs(5), request_a)
         .await
         .expect("request A completes")
         .expect("request A task")
         .expect("request A verifies against the refreshed JWKS");
     assert_eq!(verified_a.subject.as_deref(), Some("alice"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
 
-    let verified_b = tokio::time::timeout(Duration::from_secs(5), request_b)
+#[tokio::test]
+async fn invalid_refresh_reuses_newer_cached_jwks_during_cooldown() {
+    let key = test_key();
+    let verifier = loopback_verifier("http://127.0.0.1:9/jwks.json");
+    seed_cache(&verifier, &key, Duration::from_secs(1));
+    let previous = Instant::now() - Duration::from_secs(2);
+    *verifier.invalid_refresh.lock().unwrap() = Some(Instant::now());
+
+    let cached = verifier
+        .refresh_after_invalid(previous)
         .await
-        .expect("request B completes")
-        .expect("request B reuses the newer cached JWKS during the cooldown");
-    assert_eq!(verified_b.subject.as_deref(), Some("alice"));
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        2,
-        "both requests share one outbound JWKS refresh"
+        .expect("newer cache lookup succeeds")
+        .expect("the newer cache is reused during cooldown");
+    assert_eq!(cached.keys.len(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_refresh_waiters_share_one_fetch_outside_the_state_lock() {
+    let old_key = test_key();
+    let new_key = test_key();
+    let (base, calls, fetch_started, release_fetch) =
+        blocked_jwks_server(new_key.jwks.clone()).await;
+    let verifier = verifier_for(&base);
+    seed_cache(&verifier, &old_key, JWKS_TTL + Duration::from_secs(1));
+
+    let leader = tokio::spawn({
+        let verifier = Arc::clone(&verifier);
+        async move { verifier.current_keys().await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), fetch_started.notified())
+        .await
+        .expect("leader reaches the blocked JWKS refresh");
+    assert!(
+        verifier.refresh.try_lock().is_ok(),
+        "network I/O must not hold the JWKS coordination lock"
     );
 
-    verifier
+    let followers: Vec<_> = (0..3)
+        .map(|_| {
+            tokio::spawn({
+                let verifier = Arc::clone(&verifier);
+                async move { verifier.current_keys().await }
+            })
+        })
+        .collect();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while verifier.refresh_waiters.available_permits() != MAX_REFRESH_WAITERS - 3 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("followers join the same in-flight refresh");
+    release_fetch.notify_one();
+
+    tokio::time::timeout(Duration::from_secs(5), leader)
+        .await
+        .expect("leader completes")
+        .expect("leader task")
+        .expect("leader refreshes the JWKS");
+    for follower in followers {
+        tokio::time::timeout(Duration::from_secs(5), follower)
+            .await
+            .expect("follower completes")
+            .expect("follower task")
+            .expect("follower reuses the shared JWKS refresh");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let new_token = token(&new_key, &base);
+    let verified = verifier
         .verify(&new_token, &["alice".to_owned()], &[])
         .await
-        .expect("the refreshed cache remains usable");
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+        .expect("the refreshed cache verifies the rotated token");
+    assert_eq!(verified.subject.as_deref(), Some("alice"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn refresh_waiter_overflow_fails_fast_with_service_unavailable() {
+    let old_key = test_key();
+    let new_key = test_key();
+    let (base, calls, fetch_started, release_fetch) =
+        blocked_jwks_server(new_key.jwks.clone()).await;
+    let verifier = verifier_for(&base);
+    seed_cache(&verifier, &old_key, JWKS_TTL + Duration::from_secs(1));
+
+    let leader = tokio::spawn({
+        let verifier = Arc::clone(&verifier);
+        async move { verifier.current_keys().await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), fetch_started.notified())
+        .await
+        .expect("leader reaches the blocked JWKS refresh");
+
+    let full = verifier
+        .refresh_waiters
+        .try_acquire_many(MAX_REFRESH_WAITERS as u32)
+        .expect("test reserves every waiter permit");
+    let error = tokio::time::timeout(Duration::from_secs(1), verifier.current_keys())
+        .await
+        .expect("overflow fails without waiting for the fetch")
+        .expect_err("an over-cap refresh waiter is rejected");
+    assert_eq!(error, VerifyError::Overloaded);
+    let api_error = crate::mcp::oauth_authentication_error(error);
+    assert_eq!(api_error.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    drop(full);
+    release_fetch.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), leader)
+        .await
+        .expect("leader completes")
+        .expect("leader task")
+        .expect("leader refreshes the JWKS");
 }
 
 fn compact(header: &str, claims: &str) -> String {
@@ -214,7 +325,7 @@ async fn private_jwks_literals_are_refused_before_connect() {
     .await
     .expect("private address check does not wait on the network")
     .expect_err("link-local JWKS URL is refused");
-    assert!(error.contains("not public"), "{error}");
+    assert!(error.to_string().contains("not public"), "{error}");
 }
 
 #[tokio::test]
@@ -268,7 +379,7 @@ async fn discovery_jwks_uri_on_another_origin_is_not_fetched() {
         .verify(&token, &["alice".to_owned()], &[])
         .await
         .expect_err("cross-origin jwks_uri is refused");
-    assert!(error.contains("same origin"), "{error}");
+    assert!(error.to_string().contains("same origin"), "{error}");
     assert_eq!(jwks_hits.load(Ordering::SeqCst), 0);
 }
 

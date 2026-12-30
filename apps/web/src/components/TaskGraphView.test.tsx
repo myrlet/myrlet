@@ -57,12 +57,18 @@ describe("TaskGraphView relation framing", () => {
   it("exposes the camera tools directly and restores focus after closing the map", () => {
     const view = renderGraph(TASKS, { current: null }, { selectedTaskId: null });
     const toolbar = view.getByRole("toolbar", { name: "Dependency graph controls" });
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
+    stageSize(stage);
+    fireEvent.resize(window);
     const map = view.getByRole("button", { name: "Minimap" });
+    expect(map.getAttribute("aria-disabled")).toBe("true");
+    wheel(stage, { deltaX: 600 });
+    expect(map.hasAttribute("aria-disabled")).toBe(false);
     expect(toolbar.querySelectorAll("button")).toHaveLength(7);
     fireEvent.click(view.getByRole("button", { name: "More canvas tools" }));
     expect(view.getByRole("button", { name: "Arrange tasks" }).hasAttribute("aria-disabled")).toBe(false);
     expect(view.getByRole("button", { name: "Related nodes" }).getAttribute("aria-disabled")).toBe("true");
-    expect(toolbar.querySelectorAll("button")).toHaveLength(10);
+    expect(toolbar.querySelectorAll("button")).toHaveLength(11);
     fireEvent.keyDown(map, { key: "Home" });
     expect(document.activeElement).toBe(view.getByRole("button", { name: "Zoom out" }));
     fireEvent.keyDown(view.getByRole("group", { name: "More canvas tools" }), { key: "Escape" });
@@ -429,6 +435,7 @@ describe("TaskGraphView narrow stage", () => {
 
   it("lists every Task as a compact scrollable surface on a 390px stage", () => {
     const view = renderNarrow(linked, 390, 720);
+    fireEvent.click(view.getByRole("button", { name: "Compact list" }));
     settleCamera();
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
     expect(stage?.classList.contains("atlas-stage-compact")).toBe(true);
@@ -448,19 +455,24 @@ describe("TaskGraphView narrow stage", () => {
     const running = makeSnapshot("running", { status: "running", dependencies: [{ taskId: "done", condition: "finished" }] });
     const waiting = makeSnapshot("waiting", { status: "held", dependencies: [{ taskId: "running", condition: "idle" }] });
     const view = renderNarrow([finished, running, waiting], 390, 844);
+    fireEvent.click(view.getByRole("button", { name: "Compact list" }));
     const order = Array.from(view.container.querySelectorAll<HTMLElement>(".atlas-compact-row"), row => row.dataset.taskId);
     expect(order).toEqual(["running", "waiting", "done"]);
   });
 
-  it("keeps finished references and the update time without duplicating telemetry on phones", () => {
+  it("shows one compact signal per task and keeps the handle in the accessible name", () => {
     const task = makeSnapshot("done", { title: "Completed", status: "finished", handle: "dev-12" });
     const view = renderNarrow([task, ...linked], 390, 844);
+    fireEvent.click(view.getByRole("button", { name: "Compact list" }));
     settleCamera();
     const row = view.container.querySelector('.atlas-compact-row[data-task-id="done"]');
-    expect(row?.querySelector(".compact-references .triage-handle")?.textContent).toBe("@dev-12");
-    expect(row?.querySelector(".compact-references .atlas-compact-updated")?.textContent).toBeTruthy();
-    expect(row?.querySelector(".atlas-compact-meta")).toBeNull();
-    expect(view.container.querySelector('.atlas-compact-row[data-status="running"] .atlas-compact-meta')).toBeTruthy();
+    const name = row?.querySelector(".atlas-compact-select")?.getAttribute("aria-label");
+    expect(name).toContain("@dev-12");
+    expect(name).toContain(`Updated ${row?.querySelector(".atlas-compact-signal")?.textContent}`);
+    for (const button of view.container.querySelectorAll(".atlas-compact-select")) {
+      expect(button.children).toHaveLength(3);
+      expect(button.querySelector(".atlas-compact-signal")?.textContent).toBeTruthy();
+    }
   });
 
   it("surfaces a blocked dependency state in compact Held rows", () => {
@@ -479,14 +491,17 @@ describe("TaskGraphView narrow stage", () => {
       ],
     });
     const view = renderNarrow([waiting], 390, 720);
+    fireEvent.click(view.getByRole("button", { name: "Compact list" }));
     const row = view.container.querySelector<HTMLElement>('.atlas-compact-row[data-task-id="waiting"]');
-    const blockers = row?.querySelector(".compact-blockers")?.textContent ?? "";
+    const blockers = row?.querySelector(".atlas-compact-signal")?.textContent ?? "";
+    expect(blockers).toContain("Blocked by 3 tasks");
     expect(blockers).toContain("Running");
     expect(blockers).toContain("Held");
   });
 
   it("keeps keyboard selection on a row and opens its relations in place", () => {
     const view = renderNarrow(linked, 390, 720);
+    fireEvent.click(view.getByRole("button", { name: "Compact list" }));
     settleCamera();
     const rows = view.container.querySelectorAll<HTMLElement>(".atlas-compact-row");
     const sourceRow = rows[0];
@@ -519,17 +534,21 @@ describe("TaskGraphView narrow stage", () => {
     expect(view.container.querySelectorAll(".atlas-compact-row")).toHaveLength(0);
   });
 
-  it("switches to the compact list when the stage reaches the narrow breakpoint", () => {
-    const view = renderNarrow(linked, 800, 900);
-    settleCamera();
-    const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
-    expect(stage?.classList.contains("atlas-stage-compact")).toBe(true);
-    expect(view.container.querySelector(".atlas-world")).toBeNull();
-    expect(view.container.querySelectorAll(".atlas-compact-row")).toHaveLength(linked.length);
+  it.each([768, 390])("starts with the interactive graph at %ipx and keeps the camera across List", width => {
+    const view = renderNarrow(linked, width, 844);
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
+    expect(stage.querySelectorAll(".atlas-node")).toHaveLength(linked.length);
+    expect(view.getByRole("button", { name: "Minimap" }).getAttribute("aria-pressed")).toBe("false");
+    wheel(stage, { deltaX: 42 });
+    const before = transformOf(view.container);
+    fireEvent.click(view.getByRole("button", { name: "Compact list" }));
+    expect(stage.querySelectorAll(".atlas-compact-row")).toHaveLength(linked.length);
+    fireEvent.click(view.getByRole("button", { name: "Return to canvas" }));
+    expect(transformOf(view.container)).toBe(before);
   });
 });
 
-it("uses readable rows for enlarged text and restores the original canvas when text shrinks", () => {
+it("offers readable rows for enlarged text without replacing the canvas", () => {
   const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
   const held = makeSnapshot("held", { status: "held", dependencies: [{ taskId: "task-a", condition: "finished" }],
     blockedBy: [{ taskId: "task-a", condition: "finished", status: "running" }] });
@@ -546,9 +565,12 @@ it("uses readable rows for enlarged text and restores the original canvas when t
   settleCamera();
   const original = transformOf(view.container);
   resize(26);
+  expect(transformOf(view.container)).toBe(original);
+  fireEvent.click(view.getByRole("button", { name: "Compact list" }));
   expect(stage.querySelector(".atlas-world")).toBeNull();
-  expect(stage.querySelector(".compact-blockers")?.textContent).toContain("Running");
+  expect(stage.querySelector('[data-status="held"] .atlas-compact-signal')?.textContent).toContain("Running");
   resize(13);
+  fireEvent.click(view.getByRole("button", { name: "Return to canvas" }));
   expect(transformOf(view.container)).toBe(original);
 });
 
@@ -650,7 +672,7 @@ it("keeps all large-board tasks on the minimap and locates an offscreen title by
   stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
   fireEvent(window, new Event("resize"));
   settleCamera();
-  fireEvent.click(view.getByRole("button", { name: "Minimap" }));
+  expect(view.getByRole("button", { name: "Minimap" }).getAttribute("aria-pressed")).toBe("true");
   expect(view.container.querySelectorAll(".atlas-minimap-node")).toHaveLength(tasks.length);
   const input = view.getByLabelText("Locate mapped task");
   fireEvent.change(input, { target: { value: "Batch 199" } });
@@ -667,7 +689,7 @@ it("keeps non-matches on the map as context but excludes them from keyboard loca
   stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
   fireEvent(window, new Event("resize"));
   settleCamera();
-  fireEvent.click(view.getByRole("button", { name: "Minimap" }));
+  expect(view.getByRole("button", { name: "Minimap" }).getAttribute("aria-pressed")).toBe("true");
   expect(view.container.querySelectorAll(".atlas-minimap-node[data-filtered]")).toHaveLength(119);
   const input = view.getByLabelText("Locate mapped task");
   fireEvent.change(input, { target: { value: "Batch 119" } });

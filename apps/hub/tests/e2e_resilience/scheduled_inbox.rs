@@ -25,6 +25,7 @@ async fn overdue_schedule_and_operator_marker_survive_restart() {
     enroll_and_pair(&admin, &worker, &owner_home, &url);
     let worker_id = worker_json(&admin)["workerId"].as_str().unwrap().to_owned();
     let locator = format!("worker:{worker_id}");
+    admin.run(&["--json", "approve", &locator]);
     admin.run(&["--json", "update", &locator, "--permission-tier", "owner"]);
     let owner_run = |args: &[&str]| -> std::process::Output {
         Command::new(&myrlet)
@@ -71,7 +72,6 @@ async fn overdue_schedule_and_operator_marker_survive_restart() {
 
     // The sending Worker must hold the claim on the originating Task. Start the paired
     // Worker briefly to claim and finish one Task, then stop it so the Schedule stays queued.
-    admin.run(&["--json", "approve", &locator]);
     write_worker_yaml(&owner_home, &bare_yaml(&url));
     let mut origin_worker = spawn_daemon(
         &worker,

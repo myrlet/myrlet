@@ -1,16 +1,6 @@
-/**
- * Board relationship rendering for the three real Hub edges, with living
- * status-aware styling and connection port dots on DAG nodes only.
- *
- * - Upstream -> Running or Starting: muted blue dashed stroke.
- * - Upstream -> Held: crisp amber dashed stroke calling out the block.
- * - Terminal (Finished / Failed / Cancelled): calm muted gray receding into background.
- * - Port dots appear exclusively at endpoints of real edges (never on
- *   standalone tasks).
- */
+/** Direction and quiet status tones for recorded relationships only. */
 
 import { memo, useState } from "react";
-import { TrailAnt } from "../TrailAnt";
 
 import { isTaskTerminal } from "../../model/taskState";
 import type { AtlasEdge, AtlasEdgeKind, AtlasSubgraph } from "../workAtlasLayout";
@@ -36,17 +26,19 @@ const colors = {
 const edgePillText = (kind: AtlasEdgeKind): string | null =>
   kind === "dependency" ? "dep" : kind === "source" ? "retry" : null;
 
-function AtlasEdgeMarkers() {
+// Only the four marker definitions need to change on zoom, not every edge.
+export function AtlasEdgeMarkers({ scale }: { scale: number }) {
+  const size = 10 / Math.max(.25, scale);
   return (
-    <defs>
+    <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}><defs>
       {Object.entries(colors).map(([tone, color]) => (
         <marker key={tone} id={`atlas-arrow-${tone}`} viewBox="0 0 12 12" markerUnits="userSpaceOnUse"
-          refX="6" refY="6" markerWidth="12" markerHeight="12" orient="auto">
+          refX="7" refY="6" markerWidth={size} markerHeight={size} orient="auto">
           <path d="M2 1.75 7 6 2 10.25 M2 6 H6.5" stroke={color} strokeWidth="1.9"
             strokeLinecap="round" strokeLinejoin="round" fill="none" />
         </marker>
       ))}
-    </defs>
+    </defs></svg>
   );
 }
 
@@ -55,16 +47,15 @@ interface AtlasEdgeLayerProps {
   readonly height: number;
   readonly edges: readonly AtlasEdge[];
   readonly subgraph: AtlasSubgraph | null;
-  readonly traceFrom?: string | null;
 }
 
-function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: AtlasEdgeLayerProps) {
+function AtlasEdgeLayerView({ width, height, edges, subgraph }: AtlasEdgeLayerProps) {
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
   // Paint each shared port once. Give the inspected path priority so a quiet
   // sibling cannot cover its arrow, even when their last segments coincide.
   const sources = new Map<string, AtlasEdge>();
   const targets = new Map<string, AtlasEdge>();
-  const priority = (edge: AtlasEdge) => edge.key === hoveredEdgeKey ? 2 : subgraph?.edgeKeys.has(edge.key) ? 1 : 0;
+  const priority = (edge: AtlasEdge) => subgraph?.edgeKeys.has(edge.key) ? 2 : edge.key === hoveredEdgeKey ? 1 : 0;
   function claim(ports: Map<string, AtlasEdge>, key: string, edge: AtlasEdge) {
     const current = ports.get(key);
     if (!current || priority(edge) > priority(current)) ports.set(key, edge);
@@ -72,16 +63,6 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: Atlas
   for (const edge of edges) {
     claim(sources, `${edge.sourceX},${edge.sourceY}`, edge);
     claim(targets, `${edge.targetX},${edge.targetY}`, edge);
-  }
-  const traced: AtlasEdge[] = [];
-  if (traceFrom && subgraph && !hoveredEdgeKey) {
-    for (const edge of edges) {
-      if (edge.targetId !== traceFrom && edge.sourceId !== traceFrom) continue;
-      if (!subgraph.edgeKeys.has(edge.key)) continue;
-      if (traced.some(other => other.targetX === edge.targetX && other.targetY === edge.targetY)) continue;
-      traced.push(edge);
-      if (traced.length === 3) break;
-    }
   }
   return (
     <svg
@@ -91,9 +72,8 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: Atlas
       aria-hidden="true"
       style={{ position: "absolute", left: 0, top: 0, zIndex: "var(--z-canvas)", overflow: "visible", pointerEvents: "none" }}
     >
-      <AtlasEdgeMarkers />
       {edges.map((edge) => {
-        const highlighted = hoveredEdgeKey === edge.key || !!subgraph?.edgeKeys.has(edge.key);
+        const highlighted = subgraph ? subgraph.edgeKeys.has(edge.key) : hoveredEdgeKey === edge.key;
         const dimmed = subgraph !== null && !highlighted;
         const tone = edgeTone(edge);
         const pillText = edgePillText(edge.kind);
@@ -101,18 +81,10 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: Atlas
 
         const ink = highlighted ? "running" : tone;
         const strokeColor = colors[ink];
-        const portOpacity = dimmed ? 0.18 : highlighted ? 1 : tone === "terminal" ? 0.68 : 0.8;
-        const strokeWidth =
-          highlighted
-            ? 2
-            : tone === "running"
-              ? 1.85
-              : tone === "blocked"
-                ? 1.85
-                : tone === "terminal"
-                  ? 1.35
-                  : 1.5;
-
+        // Keep neutral routes readable against the canvas; only unrelated
+        // routes recede while the operator is inspecting a lineage.
+        const baseOpacity = dimmed ? 0.14 : highlighted ? 1 : 0.8;
+        const portOpacity = dimmed ? 0.18 : baseOpacity;
         const dashArray =
           tone === "running"
             ? "7 5"
@@ -121,19 +93,6 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: Atlas
               : edge.kind === "source"
                 ? "2 4"
                 : undefined;
-
-        const baseOpacity =
-          dimmed
-            ? 0.14
-            : highlighted
-              ? 1
-              : tone === "running"
-                ? 0.6
-                : tone === "blocked"
-                  ? 0.55
-                  : tone === "terminal"
-                    ? 0.26
-                    : 0.35;
 
         return (
           <g key={edge.key} data-edge-tone={tone}>
@@ -147,7 +106,7 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: Atlas
               d={edge.path}
               fill="none"
               stroke={strokeColor}
-              strokeWidth={strokeWidth}
+              strokeWidth={`calc(${highlighted ? 2 : 1.5}px / var(--edge-scale))`}
               strokeDasharray={dashArray}
               opacity={baseOpacity}
             />
@@ -158,12 +117,11 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: Atlas
               d={edge.path}
               fill="none"
               stroke="transparent"
-              strokeWidth={16}
+              strokeWidth="calc(16px / var(--edge-scale))"
               opacity={portOpacity}
               markerEnd={targets.get(`${edge.targetX},${edge.targetY}`) === edge ? `url(#atlas-arrow-${ink})` : undefined}
               style={{ pointerEvents: "stroke", cursor: pillText === null ? "default" : "help" }}
-              onPointerDown={(event) => event.stopPropagation()}
-              onPointerEnter={() => setHoveredEdgeKey(edge.key)}
+              onPointerEnter={event => { if (event.pointerType !== "touch") setHoveredEdgeKey(edge.key); }}
               onPointerLeave={() =>
                 setHoveredEdgeKey((current) => (current === edge.key ? null : current))
               }
@@ -190,18 +148,12 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: Atlas
             ) : null}
 
             {sources.get(`${edge.sourceX},${edge.sourceY}`) === edge && (
-              <circle className="atlas-port-dot" cx={edge.sourceX} cy={edge.sourceY} r={2.5}
+              <circle className="atlas-port-dot" cx={edge.sourceX} cy={edge.sourceY} r="calc(2px / var(--edge-scale))"
                 fill={strokeColor} opacity={portOpacity} />
             )}
           </g>
         );
       })}
-      {traced.map(edge => (
-        <g className="atlas-trail" key={`${traceFrom}-${edge.key}`} style={{ offsetPath: `path("${edge.path}")` }}>
-          <ellipse rx="10" ry="6.5" fill="var(--bg-canvas)" />
-          <g transform="translate(-10.5 -7)"><TrailAnt /></g>
-        </g>
-      ))}
     </svg>
   );
 }

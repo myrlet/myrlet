@@ -263,6 +263,56 @@ mod tests {
     }
 
     #[test]
+    fn staged_copy_is_private_and_remains_independent_of_the_source() {
+        let dir = task_dir();
+        let task = dir.path().join("task_1");
+        let source = dir.path().join("report.txt");
+        std::fs::write(&source, b"original bytes").unwrap();
+        let staged = stage_artifact(&source, &task, "art_private").expect("stage");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(task.join("artifacts"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(&staged.staged_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+
+        std::fs::write(&source, b"changed bytes").unwrap();
+        std::fs::remove_file(&source).unwrap();
+        assert_eq!(
+            std::fs::read(&staged.staged_path).unwrap(),
+            b"original bytes"
+        );
+        assert_eq!(staged.sha256, protocol::sha256_hex(b"original bytes"));
+    }
+
+    #[test]
+    fn a_missing_source_leaves_no_staging_directory() {
+        let dir = task_dir();
+        let task = dir.path().join("task_1");
+        let missing = dir.path().join("missing.bin");
+        assert!(matches!(
+            stage_artifact(&missing, &task, "art_missing"),
+            Err(StagingError::UnsafeSource)
+        ));
+        assert!(!task.join("artifacts").exists());
+    }
+
+    #[test]
     fn rejects_invalid_ids_names_and_directories() {
         let dir = task_dir();
         let source = dir.path().join("x.bin");

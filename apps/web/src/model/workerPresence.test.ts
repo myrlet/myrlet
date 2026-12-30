@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { makeWorker } from "../test/fixtures";
+import { matchCapabilities } from "./taskRouting";
 import { isWorkerOnline, isWorkerSchedulable } from "./workerPresence";
 
 describe("isWorkerOnline", () => {
@@ -27,5 +28,16 @@ describe("isWorkerOnline", () => {
     expect(isWorkerOnline(pending)).toBe(true);
     expect(isWorkerSchedulable(pending)).toBe(false);
     expect(isWorkerSchedulable({ ...pending, approval: "approved" })).toBe(true);
+  });
+
+  it("keeps a draining Worker online without offering its capabilities for new claims", () => {
+    const worker = makeWorker("gpu", {
+      draining: true, activeTasks: 1,
+      inventory: { slots: 16, capabilities: ["gpu"], executors: [{ kind: "pi", models: [] }] },
+    });
+    expect(isWorkerOnline(worker)).toBe(true);
+    expect(isWorkerSchedulable(worker)).toBe(false);
+    expect(matchCapabilities([worker], ["gpu"])).toEqual({ eligible: [], missing: ["gpu"] });
+    expect(matchCapabilities([{ ...worker, draining: false }], ["gpu"]).missing).toEqual([]);
   });
 });

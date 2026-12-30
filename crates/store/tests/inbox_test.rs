@@ -2,10 +2,13 @@
 //! Owner-tier shared reads, the Admin-only read marker, explicit decisions, one durable
 //! answer, withdrawal, replay, bounded discovery, invalidations, and persistence.
 
+use std::sync::Arc;
+
 use protocol::{
     inbox_answer_request_id, AnswerMessageRequest, ControlOperation, ControlOutcome,
     CreateMessageRequest, InboxChoice, InboxDecision, InboxResponder, PermissionTier,
-    TaskControlReply, TaskId, UpdateMessageRequest, WorkerId,
+    PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, TaskControlReply, TaskId,
+    UpdateMessageRequest, WorkerId,
 };
 use store::access::Coordinator;
 use store::inbox::AnswerPreparation;
@@ -791,6 +794,166 @@ async fn withdrawal_retires_only_the_senders_unanswered_request() {
     ));
 }
 
+/// The answer path deliberately separates preflight from durable recording so the Hub can
+/// relay an Append between them. A withdrawal can race that recording boundary, but the
+/// single writer accepts exactly one terminal lifecycle field: answer or withdrawal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_answer_record_and_withdraw_keep_one_terminal_state() {
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let (sender_id, sender_credential) = enrolled(&store).await;
+    let task_id = claimed_task(&store, &sender_id).await;
+    let sender = Coordinator::worker(sender_id, &sender_credential);
+    let message = store
+        .inbox_create(
+            "answer-withdraw".into(),
+            sender.clone(),
+            decide("Choose one", task_id.clone(), &[("accept", "Accept")]),
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+    let request = choice("accept");
+    let AnswerPreparation::Ready(ready) = store
+        .inbox_answer_preflight(
+            "answer-race".into(),
+            Coordinator::admin(),
+            message.id.clone(),
+            request.clone(),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a pending decision must reach answer preflight");
+    };
+    let reply = append_reply(task_id, &message.id, ControlOutcome::Accepted);
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+
+    let answer_store = Arc::clone(&store);
+    let answer_barrier = Arc::clone(&barrier);
+    let answer_message_id = message.id.clone();
+    let answer_job = tokio::spawn(async move {
+        answer_barrier.wait().await;
+        answer_store
+            .inbox_answer_record(
+                "answer-race".into(),
+                store::inbox::AnswerCommit {
+                    caller_scope: Coordinator::admin().idempotency_caller().to_owned(),
+                    responder: ready.responder,
+                },
+                answer_message_id,
+                request,
+                reply,
+                T0 + 10,
+            )
+            .await
+    });
+
+    let withdraw_store = Arc::clone(&store);
+    let withdraw_message_id = message.id.clone();
+    let withdraw_job = tokio::spawn(async move {
+        barrier.wait().await;
+        withdraw_store
+            .inbox_update(
+                "withdraw-race".into(),
+                sender,
+                withdraw_message_id,
+                UpdateMessageRequest::Withdraw(true),
+                T0 + 11,
+            )
+            .await
+    });
+
+    let answered = answer_job.await.unwrap();
+    let withdrawn = withdraw_job.await.unwrap();
+    let answer_won = answered.is_ok();
+    assert_ne!(
+        answer_won,
+        withdrawn.is_ok(),
+        "answer and withdrawal cannot both commit: answer={answered:?}, withdraw={withdrawn:?}"
+    );
+    if answer_won {
+        let (message, event, replay) = answered.unwrap();
+        assert!(!replay);
+        assert!(event.is_some());
+        assert!(message.answer.is_some());
+        assert_eq!(message.withdrawn_at_ms, None);
+        assert!(matches!(withdrawn, Err(StoreError::InboxAlreadyAnswered)));
+    } else {
+        let (message, event, replay) = withdrawn.unwrap();
+        assert!(!replay);
+        assert!(event.is_some());
+        assert!(message.answer.is_none());
+        assert!(message.withdrawn_at_ms.is_some());
+        assert!(matches!(answered, Err(StoreError::InboxWithdrawn)));
+    }
+
+    let stored = store
+        .inbox_get(Coordinator::admin(), message.id)
+        .await
+        .unwrap();
+    assert_eq!(stored.answer.is_some(), answer_won);
+    assert_eq!(stored.withdrawn_at_ms.is_some(), !answer_won);
+    assert!(!stored.is_decision_pending());
+}
+
+#[tokio::test]
+async fn a_repaired_pending_worker_cannot_withdraw_its_old_decision_request() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (sender_id, sender_credential) = enrolled(&store).await;
+    let task_id = claimed_task(&store, &sender_id).await;
+    let sender = Coordinator::worker(sender_id.clone(), &sender_credential);
+    let message = store
+        .inbox_create(
+            "pre-revocation".into(),
+            sender,
+            decide("Still needed?", task_id, &[]),
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+
+    store
+        .revoke_worker(sender_id.clone(), T0 + 1)
+        .await
+        .unwrap();
+    let (repaired_id, repaired_credential) = pair_as(&store, sender_id.as_str()).await;
+    assert_eq!(repaired_id, sender_id);
+    let repaired = Coordinator::worker(sender_id.clone(), &repaired_credential);
+
+    let denied = store
+        .inbox_update(
+            "repaired-withdraw".into(),
+            repaired.clone(),
+            message.id.clone(),
+            UpdateMessageRequest::Withdraw(true),
+            T0 + 2,
+        )
+        .await;
+    assert!(matches!(denied, Err(StoreError::Forbidden)), "{denied:?}");
+    assert!(store
+        .inbox_get(Coordinator::admin(), message.id.clone())
+        .await
+        .unwrap()
+        .withdrawn_at_ms
+        .is_none());
+
+    store.approve_worker(sender_id, T0 + 3).await.unwrap();
+    let (withdrawn, _, replay) = store
+        .inbox_update(
+            "approved-withdraw".into(),
+            repaired,
+            message.id,
+            UpdateMessageRequest::Withdraw(true),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(withdrawn.withdrawn_at_ms, Some(T0 + 4));
+}
+
 #[tokio::test]
 async fn summary_aggregates_pending_decisions_and_unread_notices_across_pages() {
     let store = HubStore::open_in_memory().unwrap();
@@ -974,6 +1137,71 @@ async fn demotion_removes_shared_inbox_visibility() {
 }
 
 #[tokio::test]
+async fn inbox_summary_for_space_filters_before_grouping_and_paging() {
+    let store = HubStore::open_in_memory().unwrap();
+    common::space::create_space(&store, "ops").await;
+    let (worker_id, credential) = enrolled(&store).await;
+    let mut two_slots = inventory(&[]);
+    two_slots.slots = 2;
+    store
+        .record_inventory(worker_id.clone(), two_slots, T0)
+        .await
+        .unwrap();
+    store
+        .put_space_grant(
+            SpaceId::new("ops"),
+            worker_id.clone(),
+            PutSpaceGrantRequest {
+                level: SpaceAccessLevel::Collaborate,
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let general = claimed_task(&store, &worker_id).await;
+    let mut ops_definition = definition("Ops task");
+    ops_definition.space_id = SpaceId::new("ops");
+    let ops = submit(&store, "ops-task", ops_definition).await;
+    store
+        .claim_task(worker_id.clone(), claim_slot(&ops, "slot-2"), T0)
+        .await
+        .unwrap();
+
+    let caller = Coordinator::worker(worker_id, &credential);
+    for (key, task_id, markdown) in [
+        ("general-message", general.clone(), "General notice"),
+        ("ops-message", ops.clone(), "Ops notice"),
+    ] {
+        store
+            .inbox_create(key.into(), caller.clone(), create(markdown, task_id), T0)
+            .await
+            .unwrap();
+    }
+
+    let all = store
+        .inbox_summary(Coordinator::admin(), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(all.tasks.len(), 2);
+
+    let ops_page = store
+        .inbox_summary_for_space(Coordinator::admin(), 20, None, SpaceId::new("ops"))
+        .await
+        .unwrap();
+    assert_eq!(ops_page.tasks.len(), 1);
+    assert_eq!(ops_page.tasks[0].task_id, ops);
+    assert_eq!(ops_page.tasks[0].unread_notice_count, 1);
+
+    let general_page = store
+        .inbox_summary_for_space(Coordinator::admin(), 20, None, SpaceId::new("general"))
+        .await
+        .unwrap();
+    assert_eq!(general_page.tasks.len(), 1);
+    assert_eq!(general_page.tasks[0].task_id, general);
+}
+
+#[tokio::test]
 async fn messages_and_answers_survive_a_reopen() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("hub/hub.sqlite");
@@ -1086,4 +1314,406 @@ async fn escaped_content_shortens_a_page_without_losing_equal_time_messages() {
         .collect();
     assert_eq!(ids.len(), 7);
     assert!(ids.windows(2).all(|pair| pair[0] > pair[1]));
+}
+
+#[tokio::test]
+async fn admin_sets_and_clears_the_shared_read_marker_for_every_reader() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (sender_id, sender_credential) = enrolled(&store).await;
+    let task_id = claimed_task(&store, &sender_id).await;
+    let sender = Coordinator::worker(sender_id, &sender_credential);
+    let (owner_id, owner_credential) = owner(&store).await;
+    let owner_reader = Coordinator::worker(owner_id, &owner_credential);
+
+    let (notice, _, _) = store
+        .inbox_create(
+            "shared-read-notice".into(),
+            sender.clone(),
+            create("FYI", task_id.clone()),
+            T0,
+        )
+        .await
+        .unwrap();
+    let (decision, _, _) = store
+        .inbox_create(
+            "shared-read-decision".into(),
+            sender,
+            decide("Proceed?", task_id, &[("yes", "Yes")]),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+
+    // Reads never mark a message, for Admin or any other global reader.
+    assert_eq!(
+        store
+            .inbox_get(Coordinator::admin(), notice.id.clone())
+            .await
+            .unwrap()
+            .read_at_ms,
+        None
+    );
+    assert_eq!(
+        store
+            .inbox_get(owner_reader.clone(), notice.id.clone())
+            .await
+            .unwrap()
+            .read_at_ms,
+        None
+    );
+    let summary = store
+        .inbox_summary(owner_reader.clone(), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(summary.tasks[0].pending_decision_count, 1);
+    assert_eq!(summary.tasks[0].unread_notice_count, 1);
+
+    // Even an Owner-tier Worker cannot set or clear the Admin-only shared marker.
+    for (key, read) in [("owner-read", true), ("owner-clear", false)] {
+        assert!(matches!(
+            store
+                .inbox_update(
+                    key.into(),
+                    owner_reader.clone(),
+                    notice.id.clone(),
+                    UpdateMessageRequest::Read(read),
+                    T0 + 2,
+                )
+                .await,
+            Err(StoreError::Forbidden)
+        ));
+    }
+    assert_eq!(
+        store
+            .inbox_get(Coordinator::admin(), notice.id.clone())
+            .await
+            .unwrap()
+            .read_at_ms,
+        None
+    );
+
+    // Admin set: one stamp is shared by every reader, and the pending decision is unaffected.
+    let (marked, event, replay) = store
+        .inbox_update(
+            "mark".into(),
+            Coordinator::admin(),
+            notice.id.clone(),
+            UpdateMessageRequest::Read(true),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(marked.read_at_ms, Some(T0 + 3));
+    assert_eq!(
+        event.expect("shared marker invalidation").kind,
+        "inbox.changed"
+    );
+    for reader in [Coordinator::admin(), owner_reader.clone()] {
+        assert_eq!(
+            store
+                .inbox_get(reader, notice.id.clone())
+                .await
+                .unwrap()
+                .read_at_ms,
+            Some(T0 + 3)
+        );
+    }
+    let pending = store
+        .inbox_get(owner_reader.clone(), decision.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(pending.read_at_ms, None);
+    assert!(pending.is_decision_pending());
+    let summary = store
+        .inbox_summary(owner_reader.clone(), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(summary.tasks[0].pending_decision_count, 1);
+    assert_eq!(summary.tasks[0].unread_notice_count, 0);
+
+    // Admin clear: `read: false` removes the stamp for everyone and re-surfaces the notice.
+    let (cleared, event, replay) = store
+        .inbox_update(
+            "clear".into(),
+            Coordinator::admin(),
+            notice.id.clone(),
+            UpdateMessageRequest::Read(false),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(cleared.read_at_ms, None);
+    assert_eq!(
+        event.expect("shared marker invalidation").kind,
+        "inbox.changed"
+    );
+    for reader in [Coordinator::admin(), owner_reader.clone()] {
+        assert_eq!(
+            store
+                .inbox_get(reader, notice.id.clone())
+                .await
+                .unwrap()
+                .read_at_ms,
+            None
+        );
+    }
+    let summary = store
+        .inbox_summary(owner_reader.clone(), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(summary.tasks[0].pending_decision_count, 1);
+    assert_eq!(summary.tasks[0].unread_notice_count, 1);
+
+    // Repeating the already-stored value changes nothing and publishes nothing.
+    let (same, event, replay) = store
+        .inbox_update(
+            "clear-again".into(),
+            Coordinator::admin(),
+            notice.id,
+            UpdateMessageRequest::Read(false),
+            T0 + 5,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(same.read_at_ms, None);
+    assert!(event.is_none());
+}
+
+#[tokio::test]
+async fn withdrawal_between_answer_preflight_and_record_keeps_the_withdrawal() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (sender_id, sender_credential) = enrolled(&store).await;
+    let task_id = claimed_task(&store, &sender_id).await;
+    let sender = Coordinator::worker(sender_id, &sender_credential);
+    let message = store
+        .inbox_create(
+            "race".into(),
+            sender.clone(),
+            decide("Ship it?", task_id.clone(), &[("ship", "Ship")]),
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+
+    // The Hub preflights, relays the Append, then records. A withdrawal that commits
+    // between preflight and record wins; the stale answer record is rejected.
+    let AnswerPreparation::Ready(ready) = store
+        .inbox_answer_preflight(
+            "answer-race".into(),
+            Coordinator::admin(),
+            message.id.clone(),
+            choice("ship"),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a pending decision must pass answer preflight");
+    };
+    let (withdrawn, event, replay) = store
+        .inbox_update(
+            "withdraw-race".into(),
+            sender,
+            message.id.clone(),
+            UpdateMessageRequest::Withdraw(true),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(withdrawn.withdrawn_at_ms, Some(T0 + 1));
+    assert_eq!(
+        event.expect("withdrawal invalidation").kind,
+        "inbox.changed"
+    );
+
+    let refused = store
+        .inbox_answer_record(
+            "answer-race".into(),
+            store::inbox::AnswerCommit {
+                caller_scope: Coordinator::admin().idempotency_caller().to_owned(),
+                responder: ready.responder,
+            },
+            message.id.clone(),
+            choice("ship"),
+            append_reply(task_id, &message.id, ControlOutcome::Accepted),
+            T0 + 2,
+        )
+        .await;
+    assert!(
+        matches!(refused, Err(StoreError::InboxWithdrawn)),
+        "{refused:?}"
+    );
+
+    // No answer was recorded, and the same key still sees the withdrawal instead of a replay.
+    let stored = store
+        .inbox_get(Coordinator::admin(), message.id.clone())
+        .await
+        .unwrap();
+    assert!(stored.answer.is_none());
+    assert_eq!(stored.withdrawn_at_ms, Some(T0 + 1));
+    assert!(matches!(
+        store
+            .inbox_answer_preflight(
+                "answer-race".into(),
+                Coordinator::admin(),
+                message.id,
+                choice("ship"),
+            )
+            .await,
+        Err(StoreError::InboxWithdrawn)
+    ));
+}
+
+#[tokio::test]
+async fn mixed_inbox_pages_keep_every_lifecycle_state_across_cursors() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (sender_id, sender_credential) = enrolled(&store).await;
+    let task_id = claimed_task(&store, &sender_id).await;
+    let sender = Coordinator::worker(sender_id, &sender_credential);
+
+    let mut created = Vec::new();
+    let (unread_notice, _, _) = store
+        .inbox_create(
+            "unread-notice".into(),
+            sender.clone(),
+            create("unread", task_id.clone()),
+            T0,
+        )
+        .await
+        .unwrap();
+    created.push(unread_notice.clone());
+    let (pending, _, _) = store
+        .inbox_create(
+            "pending".into(),
+            sender.clone(),
+            decide("Pending?", task_id.clone(), &[("yes", "Yes")]),
+            T0,
+        )
+        .await
+        .unwrap();
+    created.push(pending.clone());
+    let (read_notice, _, _) = store
+        .inbox_create(
+            "read-notice".into(),
+            sender.clone(),
+            create("read later", task_id.clone()),
+            T0,
+        )
+        .await
+        .unwrap();
+    created.push(read_notice.clone());
+    let (answered, _, _) = store
+        .inbox_create(
+            "answered".into(),
+            sender.clone(),
+            decide("Answer me", task_id.clone(), &[("yes", "Yes")]),
+            T0,
+        )
+        .await
+        .unwrap();
+    created.push(answered.clone());
+    let (withdrawn, _, _) = store
+        .inbox_create(
+            "withdrawn".into(),
+            sender.clone(),
+            decide("Withdraw me", task_id.clone(), &[]),
+            T0,
+        )
+        .await
+        .unwrap();
+    created.push(withdrawn.clone());
+    let (tail_notice, _, _) = store
+        .inbox_create(
+            "tail-notice".into(),
+            sender.clone(),
+            create("tail", task_id.clone()),
+            T0,
+        )
+        .await
+        .unwrap();
+    created.push(tail_notice);
+
+    answer(
+        &store,
+        "answer-d",
+        Coordinator::admin(),
+        &answered.id,
+        task_id.clone(),
+        choice("yes"),
+    )
+    .await
+    .unwrap();
+    store
+        .inbox_update(
+            "withdraw-e".into(),
+            sender,
+            withdrawn.id.clone(),
+            UpdateMessageRequest::Withdraw(true),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    store
+        .inbox_update(
+            "mark-read".into(),
+            Coordinator::admin(),
+            read_notice.id.clone(),
+            UpdateMessageRequest::Read(true),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+
+    let mut expected: Vec<(i64, String)> = created
+        .iter()
+        .map(|message| (message.created_at_ms, message.id.clone()))
+        .collect();
+    expected.sort_by(|left, right| right.cmp(left));
+
+    let mut seen = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .inbox_list(Coordinator::admin(), 2, cursor)
+            .await
+            .unwrap();
+        let full = page.messages.len() == 2;
+        seen.extend(page.messages);
+        match page.next_cursor {
+            Some(raw) => {
+                assert!(full, "a non-final page must be full");
+                cursor = Some(protocol::InboxCursor::decode(&raw).unwrap());
+            }
+            None => break,
+        }
+    }
+    assert_eq!(seen.len(), created.len());
+    let order: Vec<(i64, String)> = seen
+        .iter()
+        .map(|message| (message.created_at_ms, message.id.clone()))
+        .collect();
+    assert_eq!(order, expected);
+
+    let find = |id: &str| {
+        seen.iter()
+            .find(|message| message.id == id)
+            .expect("message present")
+    };
+    assert!(find(&pending.id).is_decision_pending());
+    let answered = find(&answered.id);
+    assert_eq!(
+        answered.answer.as_ref().unwrap().choice_id.as_deref(),
+        Some("yes")
+    );
+    assert!(!answered.is_decision_pending());
+    let withdrawn = find(&withdrawn.id);
+    assert_eq!(withdrawn.withdrawn_at_ms, Some(T0 + 1));
+    assert!(withdrawn.answer.is_none());
+    assert!(!withdrawn.is_decision_pending());
+    assert_eq!(find(&read_notice.id).read_at_ms, Some(T0 + 2));
+    assert_eq!(find(&unread_notice.id).read_at_ms, None);
 }

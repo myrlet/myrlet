@@ -5,11 +5,6 @@ use super::*;
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
 
-/// Concurrent large downloads (raw archive and Artifact bytes). These responses may hold
-/// up to the fixed 128 MiB artifact/archive bounds in memory each, so they get their own
-/// smaller budget instead of sharing the 128-command pool.
-pub const MAX_CONCURRENT_DOWNLOADS: usize = 4;
-
 /// One live Worker WSS session. Its opaque `connection_id` is the current connection token
 /// every Worker HTTP write must present; a superseded session is dropped and closed.
 pub struct LiveWorker {

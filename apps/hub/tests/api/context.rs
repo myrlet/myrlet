@@ -1,7 +1,5 @@
 //! Scoped Prompt management and claim delivery over HTTP.
 
-#![allow(unused_imports)]
-
 use protocol::MAX_CONTEXT_BYTES;
 use std::time::Duration;
 
@@ -165,6 +163,7 @@ async fn prompt_management_enforces_authorization_and_not_found() {
             .0,
         200
     );
+    hub.approve(&worker_id).await;
     hub.set_tier(&worker_id, "owner").await;
     let owner_read = hub.get_as("/v1/prompts", &credential).await;
     assert_eq!(owner_read.0, 200, "{}", owner_read.1);
@@ -498,6 +497,115 @@ async fn admin_cruds_named_prompts_with_independent_scoped_collisions() {
     assert_eq!(
         hub.get_admin("/v1/prompts/space:review").await.1["text"],
         "Space review prompt."
+    );
+
+    // Deleting the Space removes only its scoped Prompt, not the same-named independent key.
+    assert_eq!(
+        put(
+            &hub,
+            "/v1/prompts/review",
+            r#"{"text":"Independent review prompt."}"#
+        )
+        .await
+        .0,
+        200
+    );
+    let removed_space = hub
+        .request(
+            "DELETE",
+            "/v1/spaces/review",
+            Some(common::ADMIN),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(removed_space.0, 200, "{}", removed_space.1);
+    assert_eq!(hub.get_admin("/v1/prompts/space:review").await.0, 404);
+    assert_eq!(
+        hub.get_admin("/v1/prompts/review").await.1["text"],
+        "Independent review prompt."
+    );
+}
+
+#[tokio::test]
+async fn named_prompt_key_and_text_bounds_are_exact_and_all_verbs_validate_ids() {
+    let hub = start().await;
+    let max_key = "k".repeat(protocol::MAX_PROMPT_KEY_CHARS);
+    let exact_text = "é".repeat(protocol::MAX_PROMPT_TEXT_BYTES / "é".len());
+    assert_eq!(exact_text.len(), protocol::MAX_PROMPT_TEXT_BYTES);
+
+    let created = put(
+        &hub,
+        &format!("/v1/prompts/{max_key}"),
+        &json!({ "text": exact_text }).to_string(),
+    )
+    .await;
+    assert_eq!(created.0, 200, "{}", created.1);
+    assert_eq!(created.1["id"], max_key);
+    assert_eq!(created.1["name"], max_key);
+    assert_eq!(created.1["text"], exact_text);
+    assert_eq!(created.1["isDefault"], false);
+
+    let oversized = format!("{exact_text}a");
+    let rejected = put(
+        &hub,
+        &format!("/v1/prompts/{max_key}"),
+        &json!({ "text": oversized }).to_string(),
+    )
+    .await;
+    assert_eq!(rejected.0, 400, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "InvalidInput");
+    assert_eq!(
+        hub.get_admin(&format!("/v1/prompts/{max_key}")).await.1["text"],
+        exact_text
+    );
+
+    let too_long_key = format!("{max_key}k");
+    for invalid in [
+        too_long_key.as_str(),
+        "space",
+        "worker",
+        ".review",
+        "review:extra",
+        "space:",
+        "worker:not-a-worker",
+    ] {
+        let path = format!("/v1/prompts/{invalid}");
+        let put_response = hub
+            .request(
+                "PUT",
+                &path,
+                Some(common::ADMIN),
+                None,
+                Some(r#"{"text":"x"}"#),
+            )
+            .await;
+        assert_eq!(put_response.0, 400, "PUT {invalid}: {}", put_response.1);
+        assert_eq!(put_response.1["error"], "InvalidInput", "PUT {invalid}");
+
+        let get_response = hub.get_admin(&path).await;
+        assert_eq!(get_response.0, 400, "GET {invalid}: {}", get_response.1);
+        assert_eq!(get_response.1["error"], "InvalidInput", "GET {invalid}");
+
+        let delete_response = delete(&hub, &path, common::ADMIN).await;
+        assert_eq!(
+            delete_response.0, 400,
+            "DELETE {invalid}: {}",
+            delete_response.1
+        );
+        assert_eq!(
+            delete_response.1["error"], "InvalidInput",
+            "DELETE {invalid}"
+        );
+    }
+
+    let listed = hub.get_admin("/v1/prompts").await;
+    assert_eq!(listed.0, 200, "{}", listed.1);
+    assert_eq!(listed.1["prompts"].as_array().unwrap().len(), 1);
+    assert_eq!(listed.1["prompts"][0]["id"], max_key);
+    assert_eq!(
+        listed.1["prompts"][0]["byteLength"],
+        protocol::MAX_PROMPT_TEXT_BYTES
     );
 }
 
