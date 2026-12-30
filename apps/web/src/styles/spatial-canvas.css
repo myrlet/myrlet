@@ -7,7 +7,7 @@
 :root {
   --workspace-card-line: color-mix(in srgb, var(--border-default) 80%, var(--border-strong));
   --workspace-dots: radial-gradient(circle, color-mix(in srgb, var(--border-strong) 24%, transparent) .85px, transparent 1px);
-  --island-margin: 14px;
+  --island-margin: var(--dock-edge);
 }
 
 /* Camera controls and the minimap share the bottom-left column. */
@@ -30,7 +30,7 @@
   height: var(--control-compact);
   padding: 0;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--type-fact);

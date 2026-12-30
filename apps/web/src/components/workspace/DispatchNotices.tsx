@@ -69,7 +69,7 @@ function CatchUp() {
 
 export function DispatchNotices({ connected, showAttention = true }: { connected: boolean; showAttention?: boolean }) {
   const [showAllIssues, setShowAllIssues] = useState(false);
-  const { tasks, estimates, observations, inspect, messages } = useDispatchFacts();
+  const { noticeTasks: tasks, estimates, observations, inspect, messages } = useDispatchFacts();
   const { workers, factsById } = useTaskCardFacts();
   const nowMs = useTaskClock();
   const { openWorkersWorkbench, openOverlay } = useWorkspaceStore.getState();

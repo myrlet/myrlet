@@ -97,7 +97,7 @@ export function TaskCardStatus({ state, stale }: { readonly state: TaskStatus; r
 
 export function TaskStatusIcon({
   status,
-  size = 15,
+  size = 16,
   label,
 }: {
   readonly status: TaskStatus;

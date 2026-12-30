@@ -354,6 +354,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             onSelectRound={round => openView("Activity", round)}
             onInspectWorkers={onInspectWorkers}
             overviewRounds={history.rounds}
+            selectedRound={selectedRound}
+            hasMoreRounds={history.hasMore}
+            loadingMoreRounds={history.loadingMore}
+            onLoadMoreRounds={history.loadMore}
           />
           <ContextDivider />
           {(readingReport || saved) && (

@@ -41,7 +41,7 @@
   max-width: 100%;
   justify-content: flex-end;
   align-items: center;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-1) var(--space-2);
   color: var(--text-muted);
   font-size: var(--type-meta);
 }
@@ -75,7 +75,7 @@
   background: var(--border-subtle);
   overflow: hidden;
 }
-.activity-round-tok-bar i { display: block; height: 100%; }
+.activity-round-tok-bar i { display: block; height: 100%; min-width: 0; }
 .activity-round-trigger {
   display: flex;
   align-items: baseline;
@@ -137,8 +137,8 @@
 .activity-trace-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 24px;
+  gap: var(--space-1);
+  min-height: var(--control-compact);
   padding: 0 var(--space-3) 0 var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);

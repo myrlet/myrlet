@@ -238,7 +238,7 @@ export function AuthenticatedWorkspace({
       inboxSummaryByTask={inbox.summaryByTask}
       onOpenInboxForTask={inboxEnabled ? openInboxForTask : undefined}
     >
-      <DispatchProvider client={hub.clientRef.current} tasks={tasks} feed={feed} connected={connection === "connected"} inspect={inspect} byWorker={viewingSlots}>
+      <DispatchProvider client={hub.clientRef.current} tasks={tasks} noticeTasks={model.scopedTasks} feed={feed} connected={connection === "connected"} inspect={inspect} byWorker={viewingSlots}>
       <ActivityUiCacheProvider>
         <div
           className="workspace-root"

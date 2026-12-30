@@ -24,7 +24,7 @@
 .activity-error-pill {
   display: inline-flex;
   align-items: center;
-  height: 24px;
+  min-height: var(--control-compact);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
@@ -40,7 +40,7 @@
   color: var(--bg-surface);
 }
 .activity-filter-select {
-  height: 26px;
+  height: var(--control-compact);
   padding: 0 var(--space-2);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
@@ -134,8 +134,8 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: var(--control-compact);
+  height: var(--control-compact);
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);

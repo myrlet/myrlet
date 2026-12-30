@@ -1,5 +1,5 @@
 import { ArrowDownWideNarrow } from "lucide-react";
-import { useMemo, useRef, useState, type CSSProperties } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ActivityItem } from "../../api/types";
 import { formatDurationMs } from "../../format";
 import { activityDurationMs } from "../../model/activityTiming";
@@ -19,7 +19,6 @@ export function ToolDurations({ items, onLocate }: {
   }).sort((a, b) => b.ms - a.ms || a.item.seq - b.item.seq) : [], [items, open]);
   if (!items.some(item => item.kind === "toolCall" && activityDurationMs(item) != null)) return null;
   const label = "Tool calls by duration";
-  const maxMs = calls[0]?.ms ?? 0;
   return (
     <DropdownMenu label={label} className="tool-durations" finalFocus={() => !jumping.current}
       onOpenChange={next => { if (next) jumping.current = false; setOpen(next); }}
@@ -32,11 +31,9 @@ export function ToolDurations({ items, onLocate }: {
         const error = item.data.isError === true;
         const preview = activityPreview(item);
         const time = formatDurationMs(ms);
-        const share = maxMs > 0 ? Math.max(4, Math.round((ms / maxMs) * 100)) : 0;
         const description = `Jump to ${name} #${item.seq} · ${time}${error ? " · error" : ""}${preview ? ` · ${preview}` : ""}`;
         return <MenuItem key={item.seq} title={description} aria-label={description} data-tool={item.seq}
           className="activity-overflow-item tool-duration-item" data-error={error || undefined}
-          style={{ "--tool-share": `${share}%` } as CSSProperties}
           onClick={() => { jumping.current = true; onLocate(item.seq); }}>
           <span className="mono">#{item.seq}</span>
           <span className="truncate">{name}{error && " · error"}{preview && ` · ${preview}`}</span>

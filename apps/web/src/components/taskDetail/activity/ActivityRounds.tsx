@@ -214,9 +214,9 @@ export function ActivityRounds({ entries, rounds, task, clientRef, onCopyText, l
                 <span className="activity-round-tok-meter" title={tokTitle}>
                   {tokTotal > 0 && (
                     <span className="activity-round-tok-bar" aria-hidden>
-                      {tokIn > 0 && <i style={{ width: `${Math.max(6, (tokIn / tokTotal) * 100)}%`, background: "var(--usage-input)" }} />}
-                      {tokCache > 0 && <i style={{ width: `${Math.max(6, (tokCache / tokTotal) * 100)}%`, background: "var(--usage-cache-read)" }} />}
-                      {tokOut > 0 && <i style={{ width: `${Math.max(6, (tokOut / tokTotal) * 100)}%`, background: "var(--usage-output)" }} />}
+                      {tokIn > 0 && <i style={{ flex: tokIn, background: "var(--usage-input)" }} />}
+                      {tokCache > 0 && <i style={{ flex: tokCache, background: "var(--usage-cache-read)" }} />}
+                      {tokOut > 0 && <i style={{ flex: tokOut, background: "var(--usage-output)" }} />}
                     </span>
                   )}
                   <span>{formatTokens(tokens)}</span>

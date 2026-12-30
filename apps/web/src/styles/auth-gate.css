@@ -77,7 +77,7 @@
 }
 .auth-error svg { flex: none; margin-top: var(--space-half); }
 
-.auth-help summary { cursor: pointer; line-height: 1.6; font-weight: 500; }
+.auth-help summary { cursor: pointer; display: flex; align-items: center; min-height: var(--control-compact); line-height: 1.6; font-weight: 500; }
 .auth-help code { display: block; margin-top: var(--space-1); overflow-wrap: anywhere; }
 
 @media (hover: hover) and (pointer: fine) {

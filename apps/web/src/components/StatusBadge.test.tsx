@@ -39,7 +39,7 @@ describe("TaskCardStatus", () => {
 });
 
 describe("TaskStatusBadge labeled variant", () => {
-  it("pairs each 15px icon with its visible status label", () => {
+  it("pairs each 16px icon with its visible status label", () => {
     for (const status of STATUSES) {
       const { container, unmount } = render(<TaskStatusBadge state={status} />);
       const badge = container.querySelector(".status-badge");
@@ -47,8 +47,8 @@ describe("TaskStatusBadge labeled variant", () => {
 
       expect(badge?.getAttribute("data-variant")).toBe("labeled");
       expect(badge?.querySelector(".status-label")?.textContent).toBe(LABELS[status]);
-      expect(icon?.getAttribute("width")).toBe("15");
-      expect(icon?.getAttribute("height")).toBe("15");
+      expect(icon?.getAttribute("width")).toBe("16");
+      expect(icon?.getAttribute("height")).toBe("16");
       unmount();
     }
   });

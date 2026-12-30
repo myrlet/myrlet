@@ -82,9 +82,7 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
             </>
           ) : (
             <>
-              <DialogClose aria-label={props.fromTask ? "Back to task" : "Back to canvas"}>
-                <ArrowLeft size={15} />{props.fromTask ? "Task" : "Canvas"}
-              </DialogClose>
+              {props.fromTask && <DialogClose aria-label="Back to task"><ArrowLeft size={15} />Task</DialogClose>}
               <span>Workers</span>
             </>
           )}
