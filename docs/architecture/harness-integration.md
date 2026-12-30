@@ -60,10 +60,11 @@ The wire contract for ordered lifecycle reports, Round Result/Usage reporting, R
 
 The Worker passes its configured Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE`, and sets `MYRLET_CREDENTIAL_MODE=worker` so Myrlet CLI calls select only the launching Worker's credential for that Hub. It does not change provider trust settings or inject credentials, and it removes `MYRLET_ADMIN_TOKEN` from the inherited environment. The mode selects an identity; it is not credential isolation within one OS account. See [configuration](storage.md#environment-variables).
 
-All adapters share one startup-prompt builder and pass its byte-stable output unchanged to every Executor kind. It is the only Myrlet-authored instruction injected at launch: exactly one sentence naming the mandatory Context command with the registered Task ID substituted.
+All adapters share one startup-prompt builder and pass its byte-stable output unchanged to every Executor kind. It is the only Myrlet-authored instruction injected at launch: two lines in one turn. The first line names the mandatory Context command with the registered Task ID so Process Executors can extract it. The second asks the Harness to act on that Context in the same turn.
 
 ```text
 Run myrlet context <task-id>.
+Follow the returned instructions and execute the assigned Task in this turn.
 ```
 
 No Prompt text, Task prompt, reporting rule, source-Task continuation, retry note, or other adapter-authored instruction is inlined. [`myrlet context`](context.md#context) returns the complete reusable guidance from the three claim-snapshotted scoped Prompts plus the submitted Task and its runtime facts in one local call. The captured instructions stay fixed; runtime paths reflect the locally open Round. Append remains explicit user/Owner input and is never synthesized by Myrlet.
