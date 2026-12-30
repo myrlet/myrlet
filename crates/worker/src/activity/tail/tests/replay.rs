@@ -134,17 +134,25 @@ fn oversized_pending_payloads_become_explicit_omitted_items() {
     let path = directory.path().join("activity.json");
     let mut checkpoint = ActivityCheckpoint::fresh();
     for index in 0..70 {
+        let mut item = protocol::ActivityItem::new(
+            index,
+            protocol::ActivityData::Message(protocol::MessageData {
+                role: protocol::MessageRole::Assistant,
+                status: ActivityStatus::Running,
+                text: "x".repeat(64 * 1024),
+                is_synthetic: None,
+            }),
+        );
+        item.round_number = Some(2);
+        item.source_type = Some("assistant".to_owned());
+        item.source_subtype = Some("text".to_owned());
+        item.source_id = Some(format!("message-{index}"));
+        item.parent_seq = Some(index.saturating_sub(1));
+        item.timestamp_ms = Some(10_000 + index as i64);
+        item.received_at_ms = Some(20_000 + index as i64);
         checkpoint.pending.push(PendingCorrelation {
             key: format!("message-{index}"),
-            item: protocol::ActivityItem::new(
-                index,
-                protocol::ActivityData::Message(protocol::MessageData {
-                    role: protocol::MessageRole::Assistant,
-                    status: ActivityStatus::Running,
-                    text: "x".repeat(64 * 1024),
-                    is_synthetic: None,
-                }),
-            ),
+            item,
         });
     }
 
@@ -171,20 +179,42 @@ fn oversized_pending_payloads_become_explicit_omitted_items() {
         )),
         "overflowing correlation payloads must remain explicit omitted items"
     );
+    for (original, restored) in checkpoint.pending.iter().zip(&restored.pending) {
+        assert_eq!(restored.key, original.key);
+        assert_eq!(restored.item.seq, original.item.seq);
+        assert_eq!(restored.item.round_number, original.item.round_number);
+        assert_eq!(restored.item.source_type, original.item.source_type);
+        assert_eq!(restored.item.source_subtype, original.item.source_subtype);
+        assert_eq!(restored.item.source_id, original.item.source_id);
+        assert_eq!(restored.item.parent_seq, original.item.parent_seq);
+        assert_eq!(restored.item.timestamp_ms, original.item.timestamp_ms);
+        assert_eq!(restored.item.received_at_ms, original.item.received_at_ms);
+    }
 }
 
 #[test]
 fn an_oversized_checkpoint_is_refused_without_replacing_the_prior_file() {
     let directory = checkpoint_dir();
     let path = directory.path().join("activity.json");
-    let mut prior = ActivityCheckpoint::fresh();
-    prior.offset = 42;
-    prior.next_seq = 7;
-    save_activity_checkpoint(&path, &prior).unwrap();
-    let prior_bytes = std::fs::read(&path).unwrap();
+    let mut at_limit = ActivityCheckpoint::fresh();
+    at_limit.offset = 42;
+    at_limit.next_seq = 7;
+    at_limit.tool_metrics_tracked = true;
+    at_limit.facts.model = Some(String::new());
+    let base_len = serde_json::to_vec(&at_limit).unwrap().len();
+    at_limit.facts.model = Some("m".repeat(MAX_CHECKPOINT_BYTES - base_len));
+    assert_eq!(
+        serde_json::to_vec(&at_limit).unwrap().len(),
+        MAX_CHECKPOINT_BYTES
+    );
 
-    let mut oversized = ActivityCheckpoint::fresh();
-    oversized.facts.model = Some("m".repeat(MAX_CHECKPOINT_BYTES + 1));
+    save_activity_checkpoint(&path, &at_limit).unwrap();
+    let prior_bytes = std::fs::read(&path).unwrap();
+    assert_eq!(prior_bytes.len(), MAX_CHECKPOINT_BYTES);
+    assert_eq!(load_activity_checkpoint(&path).unwrap(), at_limit);
+
+    let mut oversized = at_limit.clone();
+    oversized.facts.model.as_mut().unwrap().push('m');
     let error = save_activity_checkpoint(&path, &oversized).unwrap_err();
     assert!(error.contains("exceeds"), "{error}");
     assert_eq!(
@@ -192,7 +222,64 @@ fn an_oversized_checkpoint_is_refused_without_replacing_the_prior_file() {
         prior_bytes,
         "a refused candidate must leave the previous checkpoint intact"
     );
-    assert_eq!(load_activity_checkpoint(&path).unwrap(), prior);
+    assert_eq!(load_activity_checkpoint(&path).unwrap(), at_limit);
+}
+
+#[test]
+fn checkpoint_compacts_pending_then_trims_terminal_tombstones_to_fit() {
+    let directory = checkpoint_dir();
+    let path = directory.path().join("activity.json");
+    let mut checkpoint = ActivityCheckpoint::fresh();
+    checkpoint.next_seq = 1;
+    for index in 0..70u64 {
+        checkpoint.pending.push(PendingCorrelation {
+            key: format!("pending-{index}"),
+            item: protocol::ActivityItem::new(
+                index,
+                protocol::ActivityData::Message(protocol::MessageData {
+                    role: protocol::MessageRole::Assistant,
+                    status: ActivityStatus::Running,
+                    text: "x".repeat(64 * 1024),
+                    is_synthetic: None,
+                }),
+            ),
+        });
+    }
+    let total_terminal = MAX_CORRELATION_ENTRIES;
+    checkpoint.terminal = (0..total_terminal)
+        .map(|seq| TerminalCorrelation {
+            key: format!("terminal-{seq:04}-{}", "k".repeat(1200)),
+            seq: (100 + seq) as u64,
+        })
+        .collect();
+
+    save_activity_checkpoint(&path, &checkpoint).unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() <= MAX_CHECKPOINT_BYTES as u64);
+    let restored = load_activity_checkpoint(&path).unwrap();
+    assert_eq!(restored.pending.len(), checkpoint.pending.len());
+    assert!(
+        restored
+            .pending
+            .iter()
+            .any(|entry| matches!(&entry.item.data, protocol::ActivityData::Omitted(_))),
+        "pending payloads are compacted before terminal tombstones are dropped"
+    );
+    assert!(
+        restored.terminal.len() < total_terminal,
+        "terminal trimming is still needed after pending compaction"
+    );
+    assert_eq!(
+        restored.terminal.len() as u64 + restored.omitted_terminal_correlations,
+        total_terminal as u64
+    );
+    assert_eq!(
+        restored.terminal.last().map(|entry| entry.seq),
+        Some((100 + total_terminal - 1) as u64),
+        "the newest tombstone is retained"
+    );
+
+    save_activity_checkpoint(&path, &restored).unwrap();
+    assert_eq!(load_activity_checkpoint(&path).unwrap(), restored);
 }
 
 #[test]
