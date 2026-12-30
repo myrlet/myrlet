@@ -1,6 +1,5 @@
 //! Shared output rendering and JSON input helpers for command domains.
 
-use std::fs;
 use std::io::{self, Write};
 
 use crate::CliError;
@@ -25,8 +24,11 @@ pub(crate) fn render_result(result: io::Result<()>) -> Result<(), CliError> {
 }
 
 pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, CliError> {
-    let text = fs::read_to_string(path)
-        .map_err(|error| CliError::Runtime(format!("failed to read {path}: {error}")))?;
+    let text = crate::input::read_file_text(
+        path,
+        protocol::MAX_REQUEST_BODY_BYTES,
+        &format!("JSON file {path:?}"),
+    )?;
     serde_json::from_str(&text)
         .map_err(|error| CliError::Runtime(format!("failed to decode {path}: {error}")))
 }

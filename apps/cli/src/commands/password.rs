@@ -8,6 +8,8 @@
 
 use std::io::{self, IsTerminal, Write};
 
+use protocol::MAX_PASSWORD_BYTES;
+
 /// Read and confirm a new passphrase, with terminal echo disabled for both reads.
 pub(super) fn read_confirmed_password() -> Result<String, String> {
     if !io::stdin().is_terminal() {
@@ -42,13 +44,8 @@ pub(super) fn read_secret_line(prompt: &str) -> Result<String, String> {
             EchoOff::new().map_err(|error| format!("could not disable terminal echo: {error}"))?;
         return read_hidden(prompt);
     }
-    let mut line = String::new();
-    let read = io::stdin()
-        .read_line(&mut line)
-        .map_err(|error| format!("could not read the secret: {error}"))?;
-    if read == 0 {
-        return Err("no credential was provided on standard input".to_string());
-    }
+    let line =
+        crate::input::read_stdin_line(MAX_PASSWORD_BYTES, "credential").map_err(input_error)?;
     let trimmed = line.trim().to_string();
     if trimmed.is_empty() {
         return Err("no credential was provided on standard input".to_string());
@@ -63,26 +60,25 @@ fn read_hidden(prompt: &str) -> Result<String, String> {
         .write_all(prompt.as_bytes())
         .and_then(|()| stderr.flush())
         .map_err(|error| format!("could not write the prompt: {error}"))?;
-    let mut line = String::new();
-    let read = io::stdin()
-        .read_line(&mut line)
-        .map_err(|error| format!("could not read the passphrase: {error}"))?;
+    let line = crate::input::read_stdin_line(MAX_PASSWORD_BYTES, "passphrase").map_err(input_error);
     // The passphrase is not echoed by the terminal, so finish the prompt line explicitly.
     let _ = writeln!(io::stderr());
-    if read == 0 {
+    let line = line?;
+    if line.is_empty() {
         return Err(
             "input ended before a passphrase was entered; the credential was not \
                     changed"
                 .to_string(),
         );
     }
-    if line.ends_with('\n') {
-        line.pop();
-        if line.ends_with('\r') {
-            line.pop();
-        }
-    }
     Ok(line)
+}
+
+fn input_error(error: crate::CliError) -> String {
+    match error {
+        crate::CliError::Runtime(message) | crate::CliError::Usage(message) => message,
+        crate::CliError::Timeout => "input read timed out".to_string(),
+    }
 }
 
 /// Restore the terminal's original local-mode flags on drop or on SIGINT/SIGTERM.

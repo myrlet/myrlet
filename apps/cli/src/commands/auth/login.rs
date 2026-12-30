@@ -74,6 +74,11 @@ fn read_credential(
 ) -> Result<(String, Option<String>, bool), CliError> {
     let secret = match stdin_line {
         Some(line) => {
+            let line = crate::input::read_bounded_text(
+                line.as_bytes(),
+                protocol::MAX_PASSWORD_BYTES,
+                "credential",
+            )?;
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 return Err(CliError::Runtime(

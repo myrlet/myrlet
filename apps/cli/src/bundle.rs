@@ -3,8 +3,6 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 use protocol::{
@@ -15,7 +13,7 @@ use serde_json::{Map, Value};
 use crate::template;
 use crate::CliError;
 
-const MAX_BUNDLE_BYTES: u64 = 1024 * 1024;
+const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 
 /// Read, expand, validate, and topologically order one JSON or YAML Bundle template.
 ///
@@ -25,19 +23,7 @@ pub(crate) fn prepare_bundle(
     path: &str,
     variables: &BTreeMap<String, String>,
 ) -> Result<TaskBundleImportRequest, CliError> {
-    let file = File::open(path)
-        .map_err(|error| CliError::Runtime(format!("failed to read {path}: {error}")))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_BUNDLE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| CliError::Runtime(format!("failed to read {path}: {error}")))?;
-    if bytes.len() as u64 > MAX_BUNDLE_BYTES {
-        return Err(CliError::Runtime(format!(
-            "bundle {path} exceeds the {MAX_BUNDLE_BYTES}-byte limit"
-        )));
-    }
-    let text = String::from_utf8(bytes)
-        .map_err(|error| CliError::Runtime(format!("failed to read {path}: {error}")))?;
+    let text = crate::input::read_file_text(path, MAX_BUNDLE_BYTES, &format!("bundle {path:?}"))?;
     let mut document = decode_document(path, &text)?;
     template::expand_value(&mut document, variables)
         .map_err(|error| CliError::Runtime(format!("invalid bundle {path}: {error}")))?;
