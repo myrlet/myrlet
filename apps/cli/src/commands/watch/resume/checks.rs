@@ -3,7 +3,7 @@
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{TaskId, TaskReadResponse, TaskStatus, WorkerApprovalStatus, WorkerId};
+use protocol::{TaskId, TaskRecord, TaskStatus, WorkerApprovalStatus, WorkerId};
 
 use super::super::{is_not_found, runtime};
 use crate::output::{WatchTerminal, WatchWorkerEvent, WatchWorkerEventKind};
@@ -14,29 +14,37 @@ pub(crate) enum Check<T> {
     Resolved(T),
     Unresolved,
 }
+
+/// A missing or temporarily unavailable Task leaves the candidate pending.
+pub(crate) async fn read_task(
+    client: &Client,
+    task_id: &TaskId,
+    end: Instant,
+) -> Result<Option<TaskRecord>, CliError> {
+    if Instant::now() >= end {
+        return Ok(None);
+    }
+    match tokio::time::timeout_at(end, client.get_task(task_id)).await {
+        Ok(Ok(protocol::TaskReadResponse::Full { task, .. })) => Ok(Some(task)),
+        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(None),
+        Ok(Err(error)) => Err(runtime(error)),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Confirm a replayed failed-Task signal through the full Task read.
 pub(crate) async fn failed_task(
     client: &Client,
     task_id: &TaskId,
     end: Instant,
 ) -> Result<Check<Option<WatchTerminal>>, CliError> {
-    if Instant::now() >= end {
+    let Some(task) = read_task(client, task_id, end).await? else {
         return Ok(Check::Unresolved);
-    }
-    match tokio::time::timeout_at(end, client.get_task(task_id)).await {
-        Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if task.archived_at_ms.is_none() && matches!(task.status, TaskStatus::Failed) =>
-        {
-            Ok(Check::Resolved(Some(WatchTerminal::task(
-                task.id.to_string(),
-                task.status,
-            ))))
-        }
-        Ok(Ok(_)) => Ok(Check::Resolved(None)),
-        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(Check::Unresolved),
-        Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(Check::Unresolved),
-    }
+    };
+    let failed = task.archived_at_ms.is_none() && task.status == TaskStatus::Failed;
+    Ok(Check::Resolved(failed.then(|| {
+        WatchTerminal::task(task.id.to_string(), task.status)
+    })))
 }
 
 /// Confirm a replayed settlement signal through the authoritative Task read.
@@ -46,28 +54,18 @@ pub(crate) async fn settled_task(
     observed_at_ms: i64,
     end: Instant,
 ) -> Result<Check<Option<WatchTerminal>>, CliError> {
-    if Instant::now() >= end {
+    let Some(task) = read_task(client, task_id, end).await? else {
         return Ok(Check::Unresolved);
-    }
-    match tokio::time::timeout_at(end, client.get_task(task_id)).await {
-        Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if task.archived_at_ms.is_none()
-                && task.rounds.settled > 0
-                && task
-                    .rounds
-                    .settled_received_at_ms
-                    .is_none_or(|received| received >= observed_at_ms) =>
-        {
-            Ok(Check::Resolved(Some(WatchTerminal::round(
-                task.id.to_string(),
-                task.rounds.settled,
-            ))))
-        }
-        Ok(Ok(_)) => Ok(Check::Resolved(None)),
-        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(Check::Unresolved),
-        Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(Check::Unresolved),
-    }
+    };
+    let rounds = task.rounds;
+    let settled = task.archived_at_ms.is_none()
+        && rounds.settled > 0
+        && rounds
+            .settled_received_at_ms
+            .is_none_or(|received| received >= observed_at_ms);
+    Ok(Check::Resolved(settled.then(|| {
+        WatchTerminal::round(task.id.to_string(), rounds.settled)
+    })))
 }
 
 /// Confirm replayed Worker offline and pending-approval signals through the Worker list.

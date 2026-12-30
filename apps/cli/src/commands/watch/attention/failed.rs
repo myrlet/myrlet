@@ -6,9 +6,9 @@ use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskStatus};
+use protocol::{SnapshotTaskSummary, TaskId, TaskStatus};
 
-use super::super::{is_not_found, runtime, TARGET_POLL_INTERVAL, TARGET_READ_CONCURRENCY};
+use super::super::{poll_end, resume::read_task, TARGET_READ_CONCURRENCY};
 use crate::output::WatchTerminal;
 use crate::CliError;
 
@@ -52,8 +52,7 @@ impl FailedWatch {
             return Ok(Vec::new());
         }
         let ordered = std::mem::take(&mut self.pending);
-        let cycle_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(cycle_end, |deadline| deadline.min(cycle_end));
+        let end = poll_end(deadline);
         let mut results = stream::iter(ordered.into_iter().enumerate().map(
             |(index, task_id)| async move {
                 let outcome = verify_failed(client, &task_id, watermark, end).await;
@@ -90,24 +89,14 @@ async fn verify_failed(
     watermark: i64,
     end: Instant,
 ) -> Result<FailedCheck, CliError> {
-    if Instant::now() >= end {
+    let Some(task) = read_task(client, task_id, end).await? else {
         return Ok(FailedCheck::Pending);
-    }
-    match tokio::time::timeout_at(end, client.get_task(task_id)).await {
-        Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if matches!(task.status, TaskStatus::Failed) =>
-        {
-            match task.terminal_at_ms {
-                Some(terminal_at_ms) if terminal_at_ms >= watermark => Ok(FailedCheck::New(
-                    WatchTerminal::task(task.id.to_string(), task.status),
-                )),
-                Some(_) => Ok(FailedCheck::Historical),
-                None => Ok(FailedCheck::Pending),
-            }
+    };
+    Ok(match (task.status, task.terminal_at_ms) {
+        (TaskStatus::Failed, Some(time)) if time >= watermark => {
+            FailedCheck::New(WatchTerminal::task(task.id.to_string(), task.status))
         }
-        Ok(Ok(_)) => Ok(FailedCheck::Pending),
-        Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(FailedCheck::Pending),
-        Ok(Err(error)) => Err(runtime(error)),
-        Err(_) => Ok(FailedCheck::Pending),
-    }
+        (TaskStatus::Failed, Some(_)) => FailedCheck::Historical,
+        _ => FailedCheck::Pending,
+    })
 }

@@ -229,43 +229,27 @@ impl EventResume {
         if self.pending.is_some() {
             return Ok(());
         }
-        let wake_at = (Instant::now() + delay).min(deadline.unwrap_or(Instant::now() + delay));
-        loop {
-            if self.closed {
-                tokio::time::sleep_until(wake_at).await;
-                return if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    Err(CliError::Timeout)
-                } else {
-                    Ok(())
-                };
-            }
-            if Instant::now() >= wake_at {
-                return if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    Err(CliError::Timeout)
-                } else {
-                    Ok(())
-                };
-            }
+        let wake_at = Instant::now() + delay;
+        let wake_at = deadline.map_or(wake_at, |end| end.min(wake_at));
+        while Instant::now() < wake_at {
             tokio::select! {
-                message = self.rx.recv() => {
-                    match message {
-                        Some(message) => {
-                            if let Some(event) = self.classify(message) {
-                                self.pending = Some(event);
-                                return Ok(());
-                            }
-                        }
-                        None => self.closed = true,
+                message = self.rx.recv(), if !self.closed => {
+                    let Some(message) = message else {
+                        self.closed = true;
+                        continue;
+                    };
+                    if let Some(event) = self.classify(message) {
+                        self.pending = Some(event);
+                        return Ok(());
                     }
                 }
-                _ = tokio::time::sleep_until(wake_at) => {
-                    return if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                        Err(CliError::Timeout)
-                    } else {
-                        Ok(())
-                    };
-                }
+                _ = tokio::time::sleep_until(wake_at) => break,
             }
+        }
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            Err(CliError::Timeout)
+        } else {
+            Ok(())
         }
     }
 }
