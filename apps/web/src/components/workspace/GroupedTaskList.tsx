@@ -1,6 +1,6 @@
 import "./grouped-tasks.css";
-import { lazy, startTransition, Suspense, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronRight, GanttChart, Shield } from "lucide-react";
+import { lazy, memo, startTransition, Suspense, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronRight, GanttChart, Search, Shield, X } from "lucide-react";
 import type { SnapshotTaskSummary, TokenUsage, WorkerRecord } from "../../api/types";
 import { formatCompactDateTime, formatCount, formatDuration, formatTimestamp, slotLabel, TASK_STATUS_META } from "../../format";
 import { liveActiveMs } from "../../model/dispatch";
@@ -136,10 +136,29 @@ export default function GroupedTaskList(props: Props) {
   const group = useWorkspaceStore(s => s.listGroup);
   const slots = useWorkspaceStore(s => s.slotsOpen);
   const setSlots = useWorkspaceStore(s => s.setSlotsOpen);
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   return <section className="grouped-tasks" aria-label="Task groups" data-group={group}>
     <div className="grouped-toolbar">
       <span>Group by:</span>
       <GroupSwitch group={group} />
+      {!slots && (
+        <label className="grouped-search">
+          <Search size={13} aria-hidden />
+          <input
+            type="search"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Filter tasks…"
+            aria-label="Filter list tasks"
+          />
+          {query && (
+            <button type="button" className="grouped-search-clear" aria-label="Clear filter" onClick={() => setQuery("")}>
+              <X size={12} aria-hidden />
+            </button>
+          )}
+        </label>
+      )}
       {group === "worker" && <Button size="sm" aria-label="Slots and timeline" title="Slots and timeline"
         aria-pressed={slots} onClick={() => startTransition(() => setSlots(!slots))}>
         <GanttChart size={15} aria-hidden /><span>Slots and timeline</span>
@@ -149,13 +168,32 @@ export default function GroupedTaskList(props: Props) {
       <Suspense fallback={<div className="surface-loading" role="status">Loading slots…</div>}>
         <Slots {...props} />
       </Suspense>
-    ) : <TaskRows {...props} group={group} />}
+    ) : <TaskRows {...props} group={group} filterQuery={deferredQuery} onClearFilter={() => setQuery("")} />}
   </section>;
 }
 
-function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { group: ListGroup }) {
+function TaskRows({ tasks, selectedTaskId, onSelectTask, group, filterQuery, onClearFilter }: Props & {
+  group: ListGroup;
+  filterQuery: string;
+  onClearFilter: () => void;
+}) {
   const { workerById, factsById, observeCard } = useTaskCardFacts();
-  const { groups, order } = useMemo(() => groupedTasks(tasks, group, workerById), [tasks, group, workerById]);
+  const filteredTasks = useMemo(() => {
+    const term = filterQuery.trim().toLowerCase();
+    if (!term) return tasks;
+    return tasks.filter(task => {
+      const worker = workerPresentation(task, workerById, null).label;
+      return (
+        task.title.toLowerCase().includes(term) ||
+        task.id.toLowerCase().includes(term) ||
+        (task.handle?.toLowerCase().includes(term) ?? false) ||
+        (task.role?.toLowerCase().includes(term) ?? false) ||
+        TASK_STATUS_META[task.status].label.toLowerCase().includes(term) ||
+        worker.toLowerCase().includes(term)
+      );
+    });
+  }, [tasks, filterQuery, workerById]);
+  const { groups, order } = useMemo(() => groupedTasks(filteredTasks, group, workerById), [filteredTasks, group, workerById]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const list = useRef<HTMLDivElement>(null);
   const focused = useRef<{ row: HTMLButtonElement; top: number; index: number } | null>(null);
@@ -204,58 +242,12 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
     buttons[next]?.focus();
   }
 
-  if (!order.length) return <AtlasEmptyBoard activeStatusLabel={null} showAll={false} onClearFilter={() => {}}
+  if (!order.length) return <AtlasEmptyBoard activeStatusLabel={filterQuery.trim() ? `Filter: ${filterQuery.trim()}` : null}
+    showAll={Boolean(filterQuery.trim())} onClearFilter={onClearFilter}
     standaloneHistoryCount={tasks.length} historyTitle="No unarchived Tasks in this list" />;
 
-  function row(task: SnapshotTaskSummary) {
-    const facts = factsById.get(task.id);
-    const tags = facts && facts.updatedAtMs >= task.updatedAtMs
-      ? facts.tags.filter(tag => !task.role || tag !== `role:${task.role}`) : null;
-    const worker = workerPresentation(task, workerById, null);
-    const title = task.title || task.id;
-    const status = TASK_STATUS_META[task.status].label;
-    const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
-    const rawModel = facts?.runModel ?? task.executorKind ?? null;
-    const modelLabel = rawModel ? compactModelLabel(rawModel) : null;
-    const usage = task.rounds.usage ?? facts?.rounds.usage ?? null;
-    const totalTokens = tokenCount(usage);
-    const outputLabel = facts?.links.length
-      ? `${facts.links[0].shortLabel}${facts.links.length > 1 ? ` +${facts.links.length - 1}` : ""}`
-      : facts?.totalArtifacts
-        ? `${facts.totalArtifacts} ${facts.totalArtifacts === 1 ? "file" : "files"}`
-        : facts?.resultExcerpt
-          ? "Result"
-          : null;
-    const outputTitle = facts?.links.length
-      ? facts.links.map(link => link.fullLabel).join(", ")
-      : facts?.firstArtifact ?? facts?.resultExcerpt ?? undefined;
-
-    return <button key={task.id} className="grouped-task-row grouped-grid" type="button" ref={observeCard}
-      data-status={task.status} data-salience={taskSalience(task.status)}
-      data-task-id={task.id} data-selected={(selectedTaskId ?? readingId) === task.id || undefined}
-      aria-label={`${title} — ${status} · ${worker.label}${task.role ? ` · ${task.role}` : ""}`}
-      aria-description={tags?.length ? `Tags: ${tags.join(", ")}` : undefined}
-      onClick={() => onSelectTask(task.id, order)}>
-      {group === "status" ? (
-        <span className="task-card-status" data-status={task.status}>
-          <TaskStatusIcon status={task.status} size={16} label={status} />
-        </span>
-      ) : <TaskCardStatus state={task.status} />}
-      <span className="grouped-identity">
-        <span className="grouped-title truncate" title={title}>{title}</span>
-        {tags?.length ? <span className="grouped-tag truncate" title={tags.join(", ")}>{tags[0]}{tags.length > 1 && ` +${tags.length - 1}`}</span> : null}
-      </span>
-      <ProgressCell task={task} />
-      {group !== "role" && <span className="grouped-role truncate" title={task.role ?? "No role"}>{task.role ?? "—"}</span>}
-      {group !== "worker" ? <WorkerName worker={worker} /> : <span className="grouped-slot truncate">{slot ?? "—"}</span>}
-      <span className="grouped-model truncate" title={rawModel ?? undefined}>{modelLabel ?? "—"}</span>
-      <span className="grouped-output truncate" data-kind={facts?.links.length ? "link" : undefined} title={outputTitle}>{outputLabel ?? "—"}</span>
-      <span className="grouped-rounds">{formatCount(task.rounds.observed)}</span>
-      <span className="grouped-tokens" title={tokenTitle(usage)}>{totalTokens != null ? formatCompactTokens(totalTokens) : "—"}</span>
-      <span className="grouped-active">{task.status === "running" ? <ActiveTime task={task} /> : formatActiveTime(task.rounds)}</span>
-      <time className="truncate" title={formatTimestamp(task.updatedAtMs)}>{formatCompactDateTime(task.updatedAtMs)}</time>
-    </button>;
-  }
+  const activeId = selectedTaskId ?? readingId;
+  const selectRow = useCallback((id: string) => onSelectTask(id, order), [onSelectTask, order]);
 
   return <div className="grouped-body" ref={list} onKeyDown={move}
     onFocus={({ target }) => {
@@ -291,8 +283,84 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
             <span className="grouped-count">{formatCount(rows.length)}</span>
           </button>
         </h2>,
-        ...(isCollapsed ? [] : rows.map(row)),
+        ...(isCollapsed ? [] : rows.map(task => (
+          <GroupedTaskRow
+            key={task.id}
+            task={task}
+            group={group}
+            facts={factsById.get(task.id)}
+            workerById={workerById}
+            selected={activeId === task.id}
+            observeCard={observeCard}
+            onSelect={selectRow}
+          />
+        ))),
       ];
     })}
   </div>;
 }
+
+const GroupedTaskRow = memo(function GroupedTaskRow({
+  task,
+  group,
+  facts,
+  workerById,
+  selected,
+  observeCard,
+  onSelect,
+}: {
+  task: SnapshotTaskSummary;
+  group: ListGroup;
+  facts: ReturnType<typeof useTaskCardFacts>["factsById"] extends ReadonlyMap<string, infer V> ? V | undefined : never;
+  workerById: ReadonlyMap<string, WorkerRecord>;
+  selected: boolean;
+  observeCard?: ReturnType<typeof useTaskCardFacts>["observeCard"];
+  onSelect: (id: string) => void;
+}) {
+  const tags = facts && facts.updatedAtMs >= task.updatedAtMs
+    ? facts.tags.filter(tag => !task.role || tag !== `role:${task.role}`) : null;
+  const worker = workerPresentation(task, workerById, null);
+  const title = task.title || task.id;
+  const status = TASK_STATUS_META[task.status].label;
+  const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
+  const rawModel = facts?.runModel ?? task.executorKind ?? null;
+  const modelLabel = rawModel ? compactModelLabel(rawModel) : null;
+  const usage = task.rounds.usage ?? facts?.rounds.usage ?? null;
+  const totalTokens = tokenCount(usage);
+  const outputLabel = facts?.links.length
+    ? `${facts.links[0].shortLabel}${facts.links.length > 1 ? ` +${facts.links.length - 1}` : ""}`
+    : facts?.totalArtifacts
+      ? `${facts.totalArtifacts} ${facts.totalArtifacts === 1 ? "file" : "files"}`
+      : facts?.resultExcerpt
+        ? "Result"
+        : null;
+  const outputTitle = facts?.links.length
+    ? facts.links.map(link => link.fullLabel).join(", ")
+    : facts?.firstArtifact ?? facts?.resultExcerpt ?? undefined;
+
+  return <button className="grouped-task-row grouped-grid" type="button" ref={observeCard}
+    data-status={task.status} data-salience={taskSalience(task.status)}
+    data-task-id={task.id} data-selected={selected || undefined}
+    aria-label={`${title} — ${status} · ${worker.label}${task.role ? ` · ${task.role}` : ""}`}
+    aria-description={tags?.length ? `Tags: ${tags.join(", ")}` : undefined}
+    onClick={() => onSelect(task.id)}>
+    {group === "status" ? (
+      <span className="task-card-status" data-status={task.status}>
+        <TaskStatusIcon status={task.status} size={16} label={status} />
+      </span>
+    ) : <TaskCardStatus state={task.status} />}
+    <span className="grouped-identity">
+      <span className="grouped-title truncate" title={title}>{title}</span>
+      {tags?.length ? <span className="grouped-tag truncate" title={tags.join(", ")}>{tags[0]}{tags.length > 1 && ` +${tags.length - 1}`}</span> : null}
+    </span>
+    <ProgressCell task={task} />
+    {group !== "role" && <span className="grouped-role truncate" title={task.role ?? "No role"}>{task.role ?? "—"}</span>}
+    {group !== "worker" ? <WorkerName worker={worker} /> : <span className="grouped-slot truncate">{slot ?? "—"}</span>}
+    <span className="grouped-model truncate" title={rawModel ?? undefined}>{modelLabel ?? "—"}</span>
+    <span className="grouped-output truncate" data-kind={facts?.links.length ? "link" : undefined} title={outputTitle}>{outputLabel ?? "—"}</span>
+    <span className="grouped-rounds">{formatCount(task.rounds.observed)}</span>
+    <span className="grouped-tokens" title={tokenTitle(usage)}>{totalTokens != null ? formatCompactTokens(totalTokens) : "—"}</span>
+    <span className="grouped-active">{task.status === "running" ? <ActiveTime task={task} /> : formatActiveTime(task.rounds)}</span>
+    <time className="truncate" title={formatTimestamp(task.updatedAtMs)}>{formatCompactDateTime(task.updatedAtMs)}</time>
+  </button>;
+});

@@ -93,8 +93,10 @@ export function SpaceCatalog({
                   ) : (
                     <>
                       <span className="settings-row-name">
-                        {space.name}{" "}
-                        <span className="mono text-muted">{space.id}</span>
+                        {space.name}
+                        {space.name.toLowerCase() !== space.id.toLowerCase() && (
+                          <>{" "}<span className="mono text-muted">{space.id}</span></>
+                        )}
                         {isGeneral && <span className="lane-count">Default</span>}
                         {taskCountsBySpace && (
                           <span className="lane-count tabular">

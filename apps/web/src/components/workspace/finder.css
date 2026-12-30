@@ -15,7 +15,7 @@
   --finder-columns: minmax(0, 1fr) var(--finder-facts) var(--finder-pr) 78px var(--finder-time) var(--workbench-control-min);
   /* Anchor the field while the result list grows and shrinks below it. */
   --finder-top: max(11dvh, 50dvh - 340px);
-  height: fit-content;
+  height: min(620px, 78dvh);
   max-height: min(78dvh, 680px);
   min-height: min(220px, 78dvh);
   display: flex;

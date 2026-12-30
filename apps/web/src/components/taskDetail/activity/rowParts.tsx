@@ -98,7 +98,7 @@ export function ActivityStamp({
   const title = `${activityTimeSourceLabel(time?.source ?? null)} · ${source}`;
   return (
     <span className="log-time" title={title} data-time-source={timeSource}>
-      {time && <span aria-hidden="true">{time.source === "source" ? "Native" : "Hub"} </span>}
+      {time && (time.source === "source" ? <span className="visually-hidden">Native </span> : <span aria-hidden="true">Hub </span>)}
       {time == null ? sequence : <ActivityTime ms={time.ms} source={source} timeSource={time.source} />}
       {round != null && <span className="visually-hidden">Round {round}</span>}
     </span>

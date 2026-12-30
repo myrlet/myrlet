@@ -126,9 +126,18 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       return initialView(task, window.location.search);
     });
   }, [task]);
-  const view = choice?.id === task?.id ? choice : null;
+  const view = choice?.id === task?.id
+    ? choice
+    : task
+      ? (restoring.current?.id === task.id
+          ? { id: task.id, mode: restoring.current.mode, round: restoring.current.round, expanded: restoring.current.expanded }
+          : initialView(task, typeof window !== "undefined" ? window.location.search : ""))
+      : null;
   const mode = view?.mode;
   const selectedRound = view?.round;
+  const visitedActivity = useRef<string | null>(null);
+  if (task && mode === "Activity") visitedActivity.current = task.id;
+  else if (!task || (visitedActivity.current && visitedActivity.current !== task.id)) visitedActivity.current = null;
   useEffect(() => {
     if (typeof window === "undefined" || !task || !mode) return;
     try {
@@ -370,31 +379,33 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               </section>
             </Activity>
           )}
-          {mode === "Activity" && (
-            <section className="bench-reader detail-body" role="tabpanel" id={`${panelId}-Activity`} aria-label="Activity">
-              <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-2 pb-6 md:px-8">
-                <InlineExecutionDetails
-                  round={selectedRound}
-                  roundBar={selectedRound != null && <div className="flex items-center gap-2 text-secondary">
-                    <span className="tabular">Round {selectedRound}</span>
-                    <button type="button" className="bench-copy" onClick={() => openView("Activity", null, "all")}>
-                      All rounds
-                    </button>
-                  </div>}
-                  initialFilter={view?.activityFilter}
-                  rounds={history.rounds}
-                  task={task}
-                  clientRef={clientRef}
-                  activityHint={hub.activityHint}
-                  fallback={isLiveState(task) && (hasOutput || hasTaskInstructions(task)) ? {
-                    label: hasOutput ? "View deliverables" : "View instructions",
-                    text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
-                    open: () => openView("Overview"),
-                  } : undefined}
-                  onCopyText={onCopyText}
-                />
-              </div>
-            </section>
+          {(mode === "Activity" || (visitedActivity.current === task.id && task.activityCount > 0)) && (
+            <Activity mode={mode === "Activity" ? "visible" : "hidden"}>
+              <section className="bench-reader detail-body" role="tabpanel" id={`${panelId}-Activity`} aria-label="Activity">
+                <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-2 pb-6 md:px-8">
+                  <InlineExecutionDetails
+                    round={selectedRound}
+                    roundBar={selectedRound != null && <div className="flex items-center gap-2 text-secondary">
+                      <span className="tabular">Round {selectedRound}</span>
+                      <button type="button" className="bench-copy" onClick={() => openView("Activity", null, "all")}>
+                        All rounds
+                      </button>
+                    </div>}
+                    initialFilter={view?.activityFilter}
+                    rounds={history.rounds}
+                    task={task}
+                    clientRef={clientRef}
+                    activityHint={hub.activityHint}
+                    fallback={isLiveState(task) && (hasOutput || hasTaskInstructions(task)) ? {
+                      label: hasOutput ? "View deliverables" : "View instructions",
+                      text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
+                      open: () => openView("Overview"),
+                    } : undefined}
+                    onCopyText={onCopyText}
+                  />
+                </div>
+              </section>
+            </Activity>
           )}
         </div>
       ) : (

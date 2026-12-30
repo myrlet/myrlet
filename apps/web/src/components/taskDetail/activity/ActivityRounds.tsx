@@ -283,6 +283,7 @@ export function ActivityRounds({ entries, rounds, task, clientRef, onCopyText, l
               <ChevronRight size={12} className="activity-round-chevron" aria-hidden />
               {shellCount > 0 && <span className="activity-trace-stat" title={`${shellCount} shell commands`}><Terminal size={11} aria-hidden />{shellCount}</span>}
               {readCount > 0 && <span className="activity-trace-stat" title={`${readCount} file reads`}><FileText size={11} aria-hidden />{readCount}</span>}
+              {(shellCount > 0 || readCount > 0) && <span aria-hidden="true">·</span>}
               <span>{count} {count === 1 ? "event" : "events"}</span>
               {errorSummary && <span className="activity-round-errors">· {errorSummary}</span>}
             </span>

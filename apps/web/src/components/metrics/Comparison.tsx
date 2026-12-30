@@ -6,7 +6,17 @@ import { isPlainKey } from "../../shared/ui/isPlainKey";
 export const duration = (n: number) => n >= 10_000 ? formatDuration(0, n) : formatDurationMs(n) ?? "—";
 export const percent = (n: number | null) => n == null ? "—" : `${Number((n * 100).toFixed(2))}%`;
 export const count = (n: number | null) => n == null ? "—" : formatCount(Math.round(n * 100) / 100);
-export const milliseconds = (n: number | null) => n == null ? "—" : `${formatCount(n)} ms`;
+export const tokenCompact = (n: number | null) => {
+  if (n == null || !Number.isFinite(n)) return "—";
+  const rounded = Math.round(n);
+  if (rounded >= 1_000_000) return `${(rounded / 1_000_000).toFixed(1)}M`;
+  if (rounded >= 10_000) return `${Math.round(rounded / 1_000)}K`;
+  if (rounded >= 1_000) return `${(rounded / 1_000).toFixed(1)}K`;
+  return formatCount(rounded);
+};
+export const milliseconds = (n: number | null) => n == null ? "—" : (
+  <span title={`${formatCount(Math.round(n))} ms`}>{duration(n)}</span>
+);
 
 export function navigate(event: KeyboardEvent, selector: string) {
   if (!isPlainKey(event)) return;

@@ -165,8 +165,9 @@ export function AtlasCanvas({
               width: layout.width,
               height: layout.height,
               transformOrigin: "0 0",
-              transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
-              "--atlas-zoom": view.scale,
+              transform: `translate3d(${view.panX}px, ${view.panY}px, 0) scale(${view.scale})`,
+              willChange: "transform",
+              "--atlas-zoom": Math.round(view.scale * 10) / 10,
               "--tile-height": tileHeight,
             } as CSSProperties
           }

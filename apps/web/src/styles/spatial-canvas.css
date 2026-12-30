@@ -204,7 +204,7 @@
 .compact-relation-return .tabular { margin-inline-start: auto; color: var(--text-secondary); }
 .compact-relation-return > :not(.truncate) { flex: none; }
 .compact-relation-return + .atlas-compact-rows .atlas-compact-row { scroll-margin-block-start: calc(var(--control-default) + var(--space-2)); }
-.atlas-compact-rows { margin: 0; padding: 0; list-style: none; background: var(--bg-surface); }
+.atlas-compact-rows { margin: 0; padding: 0 0 calc(var(--workbench-control-min) + var(--space-6)); list-style: none; background: var(--bg-surface); }
 .atlas-compact-row {
   display: flex;
   align-items: stretch;
