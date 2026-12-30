@@ -22,6 +22,8 @@ pub use progress::{
     first_accepted_at_ms, progress_json, progress_stamps, received_at_ms, write_progress,
     ProgressStamps,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use reads::explain_round_stats;
 pub(crate) use reads::load_round_stats;
 #[cfg(test)]
 pub(crate) use reads::page_sql as round_page_sql;

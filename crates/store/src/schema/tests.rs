@@ -252,6 +252,14 @@ fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
             "idx_tasks_failed_terminal",
             "WHERE status = 'failed' AND terminal_at_ms IS NOT NULL",
         ),
+        (
+            "idx_tasks_unarchived_created",
+            "WHERE archived_at_ms IS NULL",
+        ),
+        (
+            "idx_tasks_archived_created",
+            "WHERE archived_at_ms IS NOT NULL",
+        ),
     ] {
         let sql: String = conn
             .query_row(

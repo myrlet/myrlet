@@ -152,7 +152,14 @@ mod tests {
                     archived: TaskArchiveFilter::Exclude,
                     ..Default::default()
                 },
-                "idx_tasks_created",
+                "idx_tasks_unarchived_created",
+            ),
+            (
+                TaskListQuery {
+                    archived: TaskArchiveFilter::Only,
+                    ..Default::default()
+                },
+                "idx_tasks_archived_created",
             ),
             (
                 TaskListQuery {
