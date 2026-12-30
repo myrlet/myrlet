@@ -197,6 +197,8 @@
   transition: var(--transition-colors);
 }
 .context-round-row:hover { background: var(--bg-hover); color: var(--text-primary); }
+.context-round-row[data-selected="true"] { background: var(--bg-selected); color: var(--text-primary); }
+.context-round-more { color: var(--accent); justify-content: center; }
 .context-round-dot {
   width: 6px;
   height: 6px;

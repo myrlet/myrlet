@@ -137,7 +137,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  height: 24px;
+  min-height: var(--control-compact);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-xs);

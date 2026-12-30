@@ -218,7 +218,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   return <WorkspaceDrawer className={aside ? "chat-aside" : "chat-ledger"} label="Space Chat" fallbackRef={fallbackRef} onClose={onClose}
     header={<h2><MessageSquare size={16} />Space Chat <small className="truncate">{spaceId}</small></h2>}
     actions={<>
-      {aside && <Button size="sm" onClick={() => { holdPosition(); setAside(false); }}>Full ledger</Button>}
+      {aside && <Button size="sm" onClick={() => { holdPosition(); setAside(false); requestAnimationFrame(() => searchButton.current?.focus({ preventScroll: true })); }}>Full ledger</Button>}
       <IconButton ref={searchButton} label="Search loaded messages" aria-expanded={searching}
         onClick={() => {
           if (searching) closeSearch();

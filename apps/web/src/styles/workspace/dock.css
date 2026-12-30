@@ -5,8 +5,7 @@
 .digest {
   position: absolute;
   pointer-events: auto;
-  background: color-mix(in srgb, var(--bg-raised) 92%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--bg-surface);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--dock-shadow);
@@ -78,8 +77,9 @@
   width: fit-content;
   max-width: 90vw;
   height: auto;
-  min-height: var(--control-default);
+  min-height: var(--workbench-control-min);
 }
+.signal-strip.attention { height: auto; }
 
 .workspace-notices:not(:empty) ~ .signal-strip.attention,
 .workspace-logout-error ~ .signal-strip.attention { position: static; transform: none; }
@@ -99,6 +99,7 @@
   border-radius: var(--radius-md);
   font: inherit;
   cursor: pointer;
+  min-height: var(--workbench-control-min);
 }
 @media (hover: hover) and (pointer: fine) {
   .timeline-tools button:hover,

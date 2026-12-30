@@ -13,6 +13,7 @@ type TimelineWindow = 0 | "auto" | 2 | 12;
 
 const Dispatch = createContext<{
   tasks: readonly SnapshotTaskSummary[];
+  noticeTasks: readonly SnapshotTaskSummary[];
   byId: ReadonlyMap<string, SnapshotTaskSummary>;
   observations: ReadonlyMap<string, Observation>;
   estimates: ReadonlyMap<string, Estimate>;
@@ -26,12 +27,13 @@ const Dispatch = createContext<{
   timelineWindow: TimelineWindow;
   setTimelineWindow: (window: TimelineWindow) => void;
   inspect?: (id: string) => void;
-}>({ tasks: [], byId: new Map(), observations: new Map(), estimates: new Map(), prs: new Map(), reviews: new Map(),
+}>({ tasks: [], noticeTasks: [], byId: new Map(), observations: new Map(), estimates: new Map(), prs: new Map(), reviews: new Map(),
   connected: false, pulses: new Set(), messages: [], timelineWindow: 0, setTimelineWindow: () => {} });
 export const useDispatchFacts = () => useContext(Dispatch);
 
-export function DispatchProvider({ client, connected, tasks, feed, inspect, children, byWorker }: {
+export function DispatchProvider({ client, connected, tasks, noticeTasks = tasks, feed, inspect, children, byWorker }: {
   client: HubClient | null; connected: boolean; tasks: readonly SnapshotTaskSummary[];
+  noticeTasks?: readonly SnapshotTaskSummary[];
   feed: ReturnType<typeof useSpaceFeed>; inspect: (id: string) => void; children: ReactNode; byWorker: boolean;
 }) {
   const { factsById, workers } = useTaskCardFacts();
@@ -68,6 +70,7 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
   const value = useMemo(
     () => ({
       tasks: resolved,
+      noticeTasks,
       byId,
       observations,
       estimates: forecast,
@@ -82,7 +85,7 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
       messages: feed.messages,
       inspect,
     }),
-    [resolved, byId, observations, forecast, prs, reviews, visit, history.partial, pulses, connected, timelineWindow, feed.messages, inspect],
+    [resolved, noticeTasks, byId, observations, forecast, prs, reviews, visit, history.partial, pulses, connected, timelineWindow, feed.messages, inspect],
   );
   return <Dispatch.Provider value={value}>
     <WorkerSamples workers={workers} session={connected ? client : null}>{children}</WorkerSamples>

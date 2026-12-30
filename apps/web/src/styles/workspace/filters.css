@@ -156,7 +156,7 @@
 /* One common scale for the visible counts. Selection never changes bar width. */
 .filter-status {
   display: grid;
-  grid-template-columns: calc(16px + var(--space-2)) max-content minmax(0, 1fr) max-content calc(14px + var(--space-2));
+  grid-template-columns: calc(16px + var(--space-2)) max-content max-content calc(14px + var(--space-2));
   column-gap: var(--space-2);
 }
 .filter-status-option {
@@ -180,15 +180,9 @@
 .filter-status-option:disabled > :first-child { opacity: .55; }
 .filter-status-option .tabular { text-align: end; }
 .filter-status-check { color: var(--accent); }
-.filter-status-bar { display: block; height: var(--space-1); }
-.filter-status-bar > span { display: block; height: 100%; border-radius: var(--radius-pill); transform-origin: left; }
 @media (hover: hover) and (pointer: fine) {
   .filter-status-option:hover:enabled { background: var(--bg-hover); color: var(--text-primary); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .filter-status-bar > span { transition: transform var(--duration-base) var(--ease-out); }
-}
-
 @media (pointer: coarse) {
   .perspective-btn, .filter-status-option { height: auto; min-height: calc(2 * var(--space-6)); }
 }

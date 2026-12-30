@@ -118,6 +118,7 @@ export const TASK_STATUSES: readonly TaskStatus[] = [
   "idle",
   "closing",
   "finished",
+  "failed",
   "cancelled",
 ];
 

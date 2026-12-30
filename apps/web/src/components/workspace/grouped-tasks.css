@@ -63,7 +63,7 @@
 .grouped-count { color: var(--text-muted); font: 500 var(--type-meta) var(--font-mono); }
 .grouped-task-row {
   width: 100%;
-  height: calc(var(--control-default) + var(--space-1));
+  height: var(--workbench-row-min);
   border: 0;
   border-block-end: 1px solid var(--border-subtle);
   background: transparent;
@@ -77,6 +77,8 @@
   .grouped-task-row:hover { background: var(--bg-hover); }
 }
 .grouped-task-row[data-selected] { background: var(--bg-selected); }
+.grouped-title { transition: transform var(--duration-fast) var(--ease-out); transform-origin: left center; }
+.grouped-task-row:active .grouped-title { transform: scale(.97); }
 .grouped-title { font-size: var(--type-body); font-weight: 500; color: var(--text-primary); }
 .grouped-tag {
   flex: none;

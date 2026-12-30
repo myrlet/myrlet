@@ -86,7 +86,7 @@
 .atlas-stage[data-low-zoom] .atlas-node .triage-footer:has(.review-label) .triage-swap:last-child { flex: 0 1 auto; }
 .atlas-stage[data-dense] .atlas-node .triage-footer:has(.review-label) .triage-swap:last-child { min-width: 0; flex: none; }
 .atlas-stage[data-dense] .atlas-node .triage-footer:has(.review-label) .triage-actions { max-width: none; }
-.atlas-cluster-left .atlas-cluster-row { border: 1px solid var(--border-subtle); background: var(--bg-surface); box-shadow: var(--shadow-card); }
+.atlas-cluster-left .atlas-cluster-row { border: 1px solid var(--border-subtle); background: var(--bg-surface); box-shadow: none; border-radius: var(--radius-lg); }
 .atlas-cluster-left .atlas-pill-btn[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }
 .atlas-group-frame[data-ended][data-collapsed="true"] { border-bottom: 1px solid var(--border-subtle); }
 .atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-title {

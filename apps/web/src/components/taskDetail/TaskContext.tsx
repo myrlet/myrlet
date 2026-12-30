@@ -30,6 +30,10 @@ export function TaskContext({
   onOpenPlan,
   onSelectRound,
   overviewRounds,
+  selectedRound = null,
+  hasMoreRounds = false,
+  loadingMoreRounds = false,
+  onLoadMoreRounds,
   blockersInReader,
   queueInReader,
   cancellationInReader,
@@ -45,6 +49,10 @@ export function TaskContext({
   onOpenPlan?: () => void;
   onSelectRound?: (roundNumber: number) => void;
   overviewRounds?: readonly RoundSummary[];
+  selectedRound?: number | null;
+  hasMoreRounds?: boolean;
+  loadingMoreRounds?: boolean;
+  onLoadMoreRounds?: () => void;
   blockersInReader: boolean;
   queueInReader: boolean;
   cancellationInReader: boolean;
@@ -150,6 +158,8 @@ export function TaskContext({
                     <button
                       type="button"
                       className="context-round-row tabular"
+                      aria-current={selectedRound === round.number ? "true" : undefined}
+                      data-selected={selectedRound === round.number || undefined}
                       data-open={round.endedAtMs === null || undefined}
                       onClick={() => onSelectRound?.(round.number)}
                     >
@@ -161,6 +171,12 @@ export function TaskContext({
                   </li>
                 );
               })}
+              {hasMoreRounds && onLoadMoreRounds && <li>
+                <button type="button" className="context-round-row context-round-more"
+                  disabled={loadingMoreRounds} onClick={onLoadMoreRounds}>
+                  {loadingMoreRounds ? "Loading more rounds…" : "Load more rounds"}
+                </button>
+              </li>}
             </ol>
           </div>
         )}
