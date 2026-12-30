@@ -39,19 +39,7 @@ async fn inbox_watch_wakes_only_for_a_message_newer_than_the_cursor() {
         .lock()
         .unwrap()
         .insert(0, inbox_message(new_id, 200, "new note"));
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "inbox",
-        "--after",
-        old_cursor.as_str(),
-        "--timeout",
-        "4",
-    ];
-    let (out, err) = ok(&args, &url).await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = watch_after(&url, "inbox", &old_cursor, "4").await;
     assert_eq!(decision["outcome"], "inbox");
     assert_eq!(decision["terminal"], json!([]));
     assert_eq!(decision["remaining"], json!([]));
@@ -96,39 +84,14 @@ async fn inbox_watch_without_after_waits_for_a_new_message_after_its_baseline() 
 #[tokio::test]
 async fn inbox_watch_collects_all_new_messages_across_byte_shortened_pages() {
     let hub = Hub::default();
-    let ids: Vec<String> = (1..=6).map(|n| format!("msg_{n:032x}")).collect();
-    // Newest first: message 6 down to the supplied cursor message 1.
-    let messages: Vec<Value> = ids
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, id)| inbox_message(id, 100 * (index as i64 + 1), "note"))
-        .collect();
-    set_inbox_messages(&hub, messages);
+    let ids = seed_inbox(&hub, 6);
     // Simulate a byte-shortened page: only two messages per page despite limit 50.
     *hub.inbox_page_size.lock().unwrap() = Some(2);
     let url = start(hub.clone()).await;
     let old_cursor = format!("100:{}", ids[0]);
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "inbox",
-        "--after",
-        old_cursor.as_str(),
-        "--timeout",
-        "4",
-    ];
-    let (out, err) = ok(&args, &url).await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = watch_after(&url, "inbox", &old_cursor, "4").await;
     assert_eq!(decision["outcome"], "inbox");
-    let returned: Vec<&str> = decision["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|message| message["id"].as_str().unwrap())
-        .collect();
+    let returned = message_ids(&decision);
     assert_eq!(
         returned,
         ids[1..]
