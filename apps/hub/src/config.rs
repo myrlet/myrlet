@@ -22,6 +22,10 @@ pub(crate) const MAX_BODY_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
 pub(crate) const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub(crate) const REQUEST_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 128;
+/// Hub-wide detached Worker relays waiting for a control reply or durable record.
+pub(crate) const MAX_CONCURRENT_RELAYS: usize = MAX_CONCURRENT_REQUESTS;
+/// Hub-wide explicit outbound webhook connectivity tests.
+pub(crate) const MAX_CONCURRENT_WEBHOOK_TESTS: usize = 4;
 /// Hub-wide `/v1/events` and `GET /mcp` SSE streams.
 pub(crate) const MAX_CONCURRENT_LIVE_STREAMS: usize = 128;
 /// Hub-wide admitted Worker WSS sessions, acquired after auth and before upgrade.

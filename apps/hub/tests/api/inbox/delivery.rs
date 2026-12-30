@@ -360,3 +360,81 @@ async fn in_flight_answer_blocks_withdrawal_and_keeps_one_terminal_state() {
     assert_eq!(replay.1, answered);
     assert_no_control_frame(&mut socket).await;
 }
+
+#[tokio::test]
+async fn inbox_answer_relays_release_command_permits_and_use_the_inbox_relay_pool() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub, "inbox-relay-permits").await;
+    let first = create_decision(
+        &hub,
+        &credential,
+        &task_id,
+        "inbox-relay-first-decision",
+        json!([]),
+    )
+    .await;
+    let second = create_decision(
+        &hub,
+        &credential,
+        &task_id,
+        "inbox-relay-second-decision",
+        json!([]),
+    )
+    .await;
+    let first_id = first["id"].as_str().unwrap().to_owned();
+    let second_id = second["id"].as_str().unwrap().to_owned();
+    let command_capacity = hub.state().command_permits.available_permits();
+    let relay_capacity = hub.state().inbox_relay_permits.available_permits();
+
+    let answer = spawn_inbox_request(
+        &hub,
+        "POST",
+        format!("/v1/inbox/{first_id}/answer"),
+        ADMIN.to_owned(),
+        Some("inbox-relay-answer-first".to_owned()),
+        Some(r#"{"text":"first answer"}"#.to_owned()),
+    );
+    let frame = next_control(&mut socket).await;
+    assert_eq!(
+        hub.state().command_permits.available_permits(),
+        command_capacity,
+        "a detached Inbox answer relay must release the shared command permit"
+    );
+    assert_eq!(
+        hub.state().inbox_relay_permits.available_permits(),
+        relay_capacity - 1
+    );
+
+    let held = hub
+        .state()
+        .inbox_relay_permits
+        .clone()
+        .try_acquire_many_owned((relay_capacity - 1) as u32)
+        .unwrap();
+    let saturated = tokio::time::timeout(
+        Duration::from_secs(2),
+        hub.post_admin(
+            &format!("/v1/inbox/{second_id}/answer"),
+            Some("inbox-relay-answer-second"),
+            Some(r#"{"text":"second answer"}"#),
+        ),
+    )
+    .await
+    .expect("a saturated Inbox relay pool must fail immediately");
+    assert_eq!(saturated.0, 503, "{}", saturated.1);
+    assert_eq!(
+        hub.state().command_permits.available_permits(),
+        command_capacity
+    );
+
+    drop(held);
+    accept_control(&mut socket, &worker_id, &frame).await;
+    let (status, answered) = answer.await.unwrap();
+    assert_eq!(status, 200, "{answered}");
+    assert_eq!(answered["answer"]["text"], "first answer");
+    assert_eq!(
+        hub.state().inbox_relay_permits.available_permits(),
+        relay_capacity
+    );
+}

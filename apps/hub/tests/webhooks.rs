@@ -82,6 +82,49 @@ async fn start_mock(
     (format!("http://{address}"), rx)
 }
 
+struct BlockingMockState {
+    seen: mpsc::UnboundedSender<Captured>,
+    release: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+}
+
+async fn blocking_hook(
+    State(state): State<Arc<BlockingMockState>>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    let _ = state.seen.send(Captured {
+        path: uri.path().to_owned(),
+        headers,
+        body: body.to_vec(),
+    });
+    let release = state.release.lock().await.take();
+    if let Some(release) = release {
+        let _ = release.await;
+    }
+    StatusCode::OK
+}
+
+async fn start_blocking_mock() -> (
+    String,
+    mpsc::UnboundedReceiver<Captured>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let (seen_tx, seen_rx) = mpsc::unbounded_channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let state = Arc::new(BlockingMockState {
+        seen: seen_tx,
+        release: tokio::sync::Mutex::new(Some(release_rx)),
+    });
+    let router = Router::new().fallback(blocking_hook).with_state(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    (format!("http://{address}"), seen_rx, release_tx)
+}
+
 fn yaml_home(contents: &str) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let hub_dir = home.path().join("hub");
@@ -705,6 +748,86 @@ async fn admin_webhook_test_and_delivery_receipts_routes() {
     assert_eq!(deliveries[1]["statusCode"], 500);
     assert_eq!(deliveries[1]["error"], "non-2xx response");
     assert!(deliveries[1]["timestampMs"].as_i64().unwrap() > 0);
+    assert_quiet(&mut seen).await;
+}
+
+#[tokio::test]
+async fn explicit_webhook_tests_release_command_permits_and_use_their_own_pool() {
+    let (base, mut seen, release) = start_blocking_mock().await;
+    let hub = start().await;
+    let created = hub
+        .post_admin(
+            "/v1/webhooks",
+            None,
+            Some(
+                &json!({
+                    "id": "ops",
+                    "url": format!("{base}/hook"),
+                    "events": ["task.failed"],
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+
+    let command_capacity = hub.state().command_permits.available_permits();
+    let test_capacity = hub.state().webhook_test_permits.available_permits();
+    let url = format!("{}/v1/webhooks/ops/test", hub.base);
+    let first = tokio::spawn(async move {
+        let response = reqwest::Client::new()
+            .post(url)
+            .bearer_auth(ADMIN)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let body = response.json().await.unwrap_or(Value::Null);
+        (status, body)
+    });
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.path, "/hook");
+    assert!(
+        !first.is_finished(),
+        "the target is blocked in outbound I/O"
+    );
+    assert_eq!(
+        hub.state().command_permits.available_permits(),
+        command_capacity,
+        "webhook target I/O must not retain a command permit"
+    );
+    assert_eq!(
+        hub.state().webhook_test_permits.available_permits(),
+        test_capacity - 1
+    );
+
+    let held = hub
+        .state()
+        .webhook_test_permits
+        .clone()
+        .try_acquire_many_owned((test_capacity - 1) as u32)
+        .unwrap();
+    let saturated = tokio::time::timeout(
+        Duration::from_secs(2),
+        hub.post_admin("/v1/webhooks/ops/test", None, None),
+    )
+    .await
+    .expect("a saturated webhook test pool must fail immediately");
+    assert_eq!(saturated.0, 503, "{}", saturated.1);
+    assert_eq!(
+        hub.state().command_permits.available_permits(),
+        command_capacity
+    );
+
+    drop(held);
+    release.send(()).unwrap();
+    let (status, body) = first.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["statusCode"], 200);
+    assert_eq!(
+        hub.state().webhook_test_permits.available_permits(),
+        test_capacity
+    );
     assert_quiet(&mut seen).await;
 }
 
