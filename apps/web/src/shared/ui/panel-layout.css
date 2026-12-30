@@ -76,6 +76,8 @@
   .bench-bar { grid-template-columns: 1fr auto auto; gap: var(--space-2); padding-inline: var(--space-2); }
 }
 @media (max-width: 768px) {
+  /* Fixed dialogs center in the viewport, so reserve the larger inset on both sides. */
+  .bench-dialog { max-height: calc(100dvh - 2 * max(env(safe-area-inset-top), env(safe-area-inset-bottom))); }
   .bench-bar { grid-template-columns: 1fr auto; gap: var(--space-2); }
 }
 /* The left rail is a single reading surface. */

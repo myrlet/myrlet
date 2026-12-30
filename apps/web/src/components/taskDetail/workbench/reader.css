@@ -170,6 +170,9 @@
 .bench-outputs .output-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .bench-outputs .output-links li { gap: 0; }
 .bench-outputs .output-link { min-width: 0; }
+@media (max-width: 768px) and (any-pointer: coarse) {
+  .bench-outputs .output-link { min-height: var(--workbench-control-min); }
+}
 /* Touch users need to see provenance before opening a link or downloading. */
 @media (hover: none), (max-width: 768px) {
   .bench-outputs .output-links { align-items: flex-start; }
