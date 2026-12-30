@@ -486,6 +486,7 @@ mod tests {
                 .is_none(),
             "a full connection budget rejects the accepted socket"
         );
+        assert_eq!(connections.available_permits(), 0);
         let mut byte = [0_u8; 1];
         let read = tokio::time::timeout(std::time::Duration::from_secs(1), excess.read(&mut byte))
             .await
@@ -497,14 +498,38 @@ mod tests {
         let replacement = UnixStream::connect(&socket)
             .await
             .expect("replacement client");
-        assert!(
-            accept_client(&listener, &connections)
-                .await
-                .expect("accept replacement")
-                .is_some(),
-            "releasing a permit admits a later connection"
+        let (replacement_stream, replacement_permit) = accept_client(&listener, &connections)
+            .await
+            .expect("accept replacement")
+            .expect("releasing a permit admits a later connection");
+        assert_eq!(connections.available_permits(), 0);
+        drop((first, replacement, replacement_stream, replacement_permit));
+    }
+
+    #[tokio::test]
+    async fn failed_client_read_releases_connection_permit() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let socket = directory.path().join("shim.sock");
+        let listener = UnixListener::bind(&socket).expect("bind shim socket");
+        let connections = Arc::new(Semaphore::new(1));
+
+        let client = UnixStream::connect(&socket).await.expect("client");
+        let (stream, permit) = accept_client(&listener, &connections)
+            .await
+            .expect("accept client")
+            .expect("client fits");
+        assert_eq!(connections.available_permits(), 0);
+        drop(client);
+
+        let request = tokio::time::timeout(Duration::from_secs(1), read_client(stream, permit))
+            .await
+            .expect("a closed client read returns promptly");
+        assert!(request.is_none());
+        assert_eq!(
+            connections.available_permits(),
+            1,
+            "the connection task releases its permit when the client leaves"
         );
-        drop((first, replacement));
     }
 
     async fn spawn_serve(
@@ -516,6 +541,7 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", script])
+            .current_dir(dir.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -534,6 +560,51 @@ mod tests {
             "exec_test".to_owned(),
         ));
         (dir, socket, server)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn serve_enforces_the_connection_cap_and_reclaims_permits() {
+        let (_dir, socket, server) = spawn_serve("exec sleep 30").await;
+        let mut partial = Vec::with_capacity(MAX_CLIENT_CONNECTIONS);
+        for _ in 0..MAX_CLIENT_CONNECTIONS {
+            let mut stream = UnixStream::connect(&socket).await.expect("connect partial");
+            stream
+                .write_all(b"{")
+                .await
+                .expect("hold one connection slot");
+            partial.push(stream);
+        }
+
+        let mut excess = UnixStream::connect(&socket).await.expect("connect excess");
+        let mut byte = [0_u8; 1];
+        let read = tokio::time::timeout(Duration::from_secs(2), excess.read(&mut byte))
+            .await
+            .expect("the connection beyond the cap closes promptly")
+            .expect("read excess client");
+        assert_eq!(read, 0);
+
+        drop(partial);
+        let client = crate::shim::ShimClient::new(socket);
+        let status = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match client.status().await {
+                    Ok(status) => return status,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        })
+        .await
+        .expect("closing partial clients releases connection permits");
+        assert!(status.alive);
+
+        client.cancel().await.expect("cancel");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), server)
+                .await
+                .expect("shim exits after cancel")
+                .expect("shim task"),
+            1
+        );
     }
 
     #[tokio::test]
@@ -615,6 +686,61 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn fragmented_client_frame_is_reassembled_and_executed() {
+        let (dir, socket, server) =
+            spawn_serve("IFS= read -r line; printf '%s' \"$line\" > stdin.log; exec sleep 30")
+                .await;
+        let mut stream = UnixStream::connect(&socket).await.expect("connect");
+        let mut frame = serde_json::to_vec(&ShimRequest::WriteStdin {
+            data: "fragmented\n".to_owned(),
+        })
+        .expect("encode request");
+        frame.push(b'\n');
+        let split = frame.len() / 2;
+        stream
+            .write_all(&frame[..split])
+            .await
+            .expect("write first fragment");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        stream
+            .write_all(&frame[split..])
+            .await
+            .expect("write second fragment");
+
+        let response = tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::shim::read_response(&mut stream),
+        )
+        .await
+        .expect("a complete frame receives a reply")
+        .expect("valid reply frame");
+        assert!(response.ok);
+
+        let received = dir.path().join("stdin.log");
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if std::fs::read_to_string(&received).is_ok_and(|line| line == "fragmented") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the reassembled write reaches the Harness stdin");
+
+        let client = crate::shim::ShimClient::new(socket);
+        assert!(client.status().await.expect("status").alive);
+        client.cancel().await.expect("cancel");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), server)
+                .await
+                .expect("shim exits after cancel")
+                .expect("shim task"),
+            1
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn partial_client_frames_do_not_starve_control_or_exit() {
         let (_dir, socket, server) = spawn_serve("exec sleep 30").await;
         let mut partial = Vec::new();
@@ -668,6 +794,100 @@ mod tests {
             .expect("shim task");
         assert_eq!(code, 0);
         drop(partial);
+    }
+
+    struct GroupGuard(Option<i32>);
+
+    impl GroupGuard {
+        fn new(pgid: i32) -> Self {
+            Self(Some(pgid))
+        }
+
+        fn disarm(&mut self) {
+            self.0 = None;
+        }
+    }
+
+    impl Drop for GroupGuard {
+        fn drop(&mut self) {
+            if let Some(pgid) = self.0 {
+                // SAFETY: this test-created group is killed as a last resort if an assertion
+                // fails before the shim confirms cleanup.
+                unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            }
+        }
+    }
+
+    async fn read_pid(path: &std::path::Path) -> i32 {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(text) = std::fs::read_to_string(path) {
+                    if let Ok(pid) = text.trim().parse::<i32>() {
+                        return pid;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("pid file {} was not written", path.display()))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancel_sigkills_term_immune_descendants_and_confirms_group_clear() {
+        let (dir, socket, server) = spawn_serve(
+            "echo $$ > leader.pid; /bin/sh -c 'trap \"\" TERM; exec sleep 30' & \
+             echo $! > child.pid; wait",
+        )
+        .await;
+        let pgid = read_pid(&dir.path().join("leader.pid")).await;
+        let mut guard = GroupGuard::new(pgid);
+        let child_pid = read_pid(&dir.path().join("child.pid")).await;
+        assert!(group_alive(Some(pgid as u32)));
+        // SAFETY: signal zero only probes the descendant created by this test.
+        assert_eq!(unsafe { libc::kill(child_pid, 0) }, 0);
+
+        crate::shim::ShimClient::new(socket)
+            .cancel()
+            .await
+            .expect("cancel confirms cleanup");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(4), server)
+                .await
+                .expect("shim exits after cancel")
+                .expect("shim task"),
+            1
+        );
+        assert!(
+            !group_alive(Some(pgid as u32)),
+            "the whole original process group is gone"
+        );
+        // SAFETY: signal zero only probes the descendant created by this test.
+        assert_ne!(unsafe { libc::kill(child_pid, 0) }, 0);
+        guard.disarm();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn natural_exit_with_a_descendant_forces_group_cleanup() {
+        let (dir, _socket, server) =
+            spawn_serve("echo $$ > leader.pid; sleep 30 & echo $! > child.pid; exit 0").await;
+        let pgid = read_pid(&dir.path().join("leader.pid")).await;
+        let mut guard = GroupGuard::new(pgid);
+        let child_pid = read_pid(&dir.path().join("child.pid")).await;
+        assert!(group_alive(Some(pgid as u32)));
+
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(6), server)
+                .await
+                .expect("shim bounds orphan cleanup")
+                .expect("shim task"),
+            1,
+            "forced descendant cleanup is reported as an abnormal exit"
+        );
+        assert!(!group_alive(Some(pgid as u32)));
+        // SAFETY: signal zero only probes the descendant created by this test.
+        assert_ne!(unsafe { libc::kill(child_pid, 0) }, 0);
+        guard.disarm();
     }
 
     #[test]
