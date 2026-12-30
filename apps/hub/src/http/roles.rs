@@ -15,7 +15,7 @@ use crate::auth::{require_admin, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::ids;
-use crate::http::{read_bounded_json, run_bounded, run_command_response};
+use crate::http::{run_bounded, run_command, run_command_response};
 use crate::state::{now_ms, HubState};
 
 pub async fn list_roles(
@@ -49,12 +49,16 @@ pub async fn put_role(
     body: Body,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let name = ids::role_name(name)?;
-        let request: PutRoleRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let role = state.store.put_role(name, request, now_ms()).await?;
-        Ok(Json(role).into_response())
-    })
+    let name = ids::role_name(name)?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: PutRoleRequest| async move {
+            let role = state.store.put_role(name, request, now_ms()).await?;
+            Ok(Json(role).into_response())
+        },
+    )
     .await
 }
 

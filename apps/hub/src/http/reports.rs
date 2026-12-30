@@ -103,8 +103,8 @@ where
     Fut: Future<Output = Result<WorkerCommit<Out>, ApiError>>,
 {
     let authorized = authorized_write(&state, &headers).await?;
+    let request: Req = read_bounded_json(body, MAX_BODY_BYTES).await?;
     run_bounded(state.clone(), async move {
-        let request: Req = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let worker_id = authorized.worker_id;
         let presented = authorized.presented;
         let proof = authorized.proof;

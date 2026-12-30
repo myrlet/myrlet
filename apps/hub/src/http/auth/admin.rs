@@ -25,9 +25,9 @@ pub async fn issue_credential(
     body: Body,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
+    let request: IssueAdminCredentialRequest =
+        read_optional_bounded_json(body, MAX_BODY_BYTES).await?;
     run_bounded(state.clone(), async move {
-        let request: IssueAdminCredentialRequest =
-            read_optional_bounded_json(body, MAX_BODY_BYTES).await?;
         let (tier, label) = request.into_parts().map_err(|message| {
             ApiError::invalid_field(
                 "label",

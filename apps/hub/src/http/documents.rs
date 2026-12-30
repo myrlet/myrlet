@@ -14,9 +14,7 @@ use protocol::PutDocumentRequest;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::query;
-use crate::http::{
-    caller_proof, ids, read_bounded_json, run_bounded, run_command_response, task_write_credential,
-};
+use crate::http::{caller_proof, ids, run_command, run_command_response, task_write_credential};
 use crate::state::{now_ms, HubState};
 
 async fn document_reader(
@@ -53,15 +51,19 @@ pub async fn put_document(
     body: Body,
 ) -> Result<Response, ApiError> {
     let caller = task_write_credential(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let id = ids::document_id(id)?;
-        let request: PutDocumentRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let document = state
-            .store
-            .put_document(id, request, caller, now_ms())
-            .await?;
-        Ok(Json(document).into_response())
-    })
+    let id = ids::document_id(id)?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: PutDocumentRequest| async move {
+            let document = state
+                .store
+                .put_document(id, request, caller, now_ms())
+                .await?;
+            Ok(Json(document).into_response())
+        },
+    )
     .await
 }
 

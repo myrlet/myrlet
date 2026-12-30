@@ -16,7 +16,7 @@ use store::{HeadersUpdate, NewWebhook, SecretUpdate, WebhookFilterUpdate, Webhoo
 use crate::auth::require_admin;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{ids, read_bounded_json, run_bounded, run_command_response};
+use crate::http::{ids, run_bounded, run_command, run_command_response};
 use crate::state::{now_ms, HubState};
 use crate::webhooks::config::{
     parse_bearer_value, parse_events_for_webhook, parse_filter_parts, parse_secret_value,
@@ -92,52 +92,56 @@ pub async fn create_webhook(
     body: Body,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: CreateWebhookRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        if !protocol::is_webhook_id(&request.id) {
-            return Err(ApiError::invalid_field(
-                "id",
-                "id is not a valid webhook identifier",
-                "webhook ids match [a-z0-9][a-z0-9._-]* and are at most 64 characters",
-            ));
-        }
-        if state.webhooks.has_static_webhook(&request.id) {
-            return Err(static_conflict(&request.id));
-        }
-        validate_dynamic_url(&request.url).map_err(invalid)?;
-        let events = parse_events_for_webhook(&request.events).map_err(invalid)?;
-        let filter = parse_filter_parts(
-            request.space_id.as_deref(),
-            request.task_id.as_deref(),
-            request.worker_id.as_deref(),
-        )
-        .map_err(invalid)?;
-        let secret = parse_secret_value(request.secret.as_deref())
-            .map_err(invalid)?
-            .map(|secret| secret.bytes().to_vec());
-        let bearer_token = parse_bearer_value(request.bearer_token.as_deref())
-            .map_err(invalid)?
-            .map(|token| token.bytes().to_vec());
-        let headers = request.headers.unwrap_or_default();
-        protocol::validate_webhook_headers(&headers).map_err(invalid)?;
-        let stored = state
-            .store
-            .create_webhook(
-                NewWebhook {
-                    id: request.id,
-                    url: request.url,
-                    events,
-                    filter,
-                    enabled: request.enabled,
-                    secret,
-                    bearer_token,
-                    headers,
-                },
-                now_ms(),
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: CreateWebhookRequest| async move {
+            if !protocol::is_webhook_id(&request.id) {
+                return Err(ApiError::invalid_field(
+                    "id",
+                    "id is not a valid webhook identifier",
+                    "webhook ids match [a-z0-9][a-z0-9._-]* and are at most 64 characters",
+                ));
+            }
+            if state.webhooks.has_static_webhook(&request.id) {
+                return Err(static_conflict(&request.id));
+            }
+            validate_dynamic_url(&request.url).map_err(invalid)?;
+            let events = parse_events_for_webhook(&request.events).map_err(invalid)?;
+            let filter = parse_filter_parts(
+                request.space_id.as_deref(),
+                request.task_id.as_deref(),
+                request.worker_id.as_deref(),
             )
-            .await?;
-        Ok((StatusCode::CREATED, Json(stored_webhook_record(&stored))).into_response())
-    })
+            .map_err(invalid)?;
+            let secret = parse_secret_value(request.secret.as_deref())
+                .map_err(invalid)?
+                .map(|secret| secret.bytes().to_vec());
+            let bearer_token = parse_bearer_value(request.bearer_token.as_deref())
+                .map_err(invalid)?
+                .map(|token| token.bytes().to_vec());
+            let headers = request.headers.unwrap_or_default();
+            protocol::validate_webhook_headers(&headers).map_err(invalid)?;
+            let stored = state
+                .store
+                .create_webhook(
+                    NewWebhook {
+                        id: request.id,
+                        url: request.url,
+                        events,
+                        filter,
+                        enabled: request.enabled,
+                        secret,
+                        bearer_token,
+                        headers,
+                    },
+                    now_ms(),
+                )
+                .await?;
+            Ok((StatusCode::CREATED, Json(stored_webhook_record(&stored))).into_response())
+        },
+    )
     .await
 }
 
@@ -149,54 +153,58 @@ pub async fn update_webhook(
     body: Body,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let id = ids::webhook_id(id)?;
-        if state.webhooks.has_static_webhook(&id) {
-            return Err(static_conflict(&id));
-        }
-        let request: UpdateWebhookRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        if request.is_empty() {
-            return Err(invalid("webhook update must change at least one field"));
-        }
-        let url = match request.url {
-            Some(url) => {
-                validate_dynamic_url(&url).map_err(invalid)?;
-                Some(url)
+    let id = ids::webhook_id(id)?;
+    if state.webhooks.has_static_webhook(&id) {
+        return Err(static_conflict(&id));
+    }
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: UpdateWebhookRequest| async move {
+            if request.is_empty() {
+                return Err(invalid("webhook update must change at least one field"));
             }
-            None => None,
-        };
-        let events = match request.events {
-            Some(events) => Some(parse_events_for_webhook(&events).map_err(invalid)?),
-            None => None,
-        };
-        // The Store reads the current filter and validates/applies this patch inside the
-        // same transaction, so concurrent partial PATCHes cannot overwrite each other.
-        let filter = WebhookFilterUpdate {
-            space_id: request.space_id,
-            task_id: request.task_id,
-            worker_id: request.worker_id,
-        };
-        let secret = secret_update(request.secret, false)?;
-        let bearer_token = secret_update(request.bearer_token, true)?;
-        let headers = headers_update(request.headers_patch, request.headers)?;
-        let stored = state
-            .store
-            .update_webhook(
-                id,
-                WebhookUpdate {
-                    url,
-                    events,
-                    filter,
-                    enabled: request.enabled,
-                    secret,
-                    bearer_token,
-                    headers,
-                },
-                now_ms(),
-            )
-            .await?;
-        Ok(Json(stored_webhook_record(&stored)).into_response())
-    })
+            let url = match request.url {
+                Some(url) => {
+                    validate_dynamic_url(&url).map_err(invalid)?;
+                    Some(url)
+                }
+                None => None,
+            };
+            let events = match request.events {
+                Some(events) => Some(parse_events_for_webhook(&events).map_err(invalid)?),
+                None => None,
+            };
+            // The Store reads the current filter and validates/applies this patch inside the
+            // same transaction, so concurrent partial PATCHes cannot overwrite each other.
+            let filter = WebhookFilterUpdate {
+                space_id: request.space_id,
+                task_id: request.task_id,
+                worker_id: request.worker_id,
+            };
+            let secret = secret_update(request.secret, false)?;
+            let bearer_token = secret_update(request.bearer_token, true)?;
+            let headers = headers_update(request.headers_patch, request.headers)?;
+            let stored = state
+                .store
+                .update_webhook(
+                    id,
+                    WebhookUpdate {
+                        url,
+                        events,
+                        filter,
+                        enabled: request.enabled,
+                        secret,
+                        bearer_token,
+                        headers,
+                    },
+                    now_ms(),
+                )
+                .await?;
+            Ok(Json(stored_webhook_record(&stored)).into_response())
+        },
+    )
     .await
 }
 

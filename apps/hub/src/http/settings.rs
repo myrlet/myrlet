@@ -13,7 +13,7 @@ use protocol::{
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_bounded_json, run_bounded, run_command_response};
+use crate::http::{run_command, run_command_response};
 use crate::state::{now_ms, HubState};
 
 /// `GET /v1/settings/security-trust`: the stored Worker-approval policy. Admin only.
@@ -36,12 +36,16 @@ pub async fn update_settings(
     body: Body,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: UpdateSecurityTrustRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (settings, event) = state.store.update_settings(request, now_ms()).await?;
-        state.publish_event(Some(event));
-        Ok(Json(settings).into_response())
-    })
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: UpdateSecurityTrustRequest| async move {
+            let (settings, event) = state.store.update_settings(request, now_ms()).await?;
+            state.publish_event(Some(event));
+            Ok(Json(settings).into_response())
+        },
+    )
     .await
 }
 
@@ -71,14 +75,18 @@ pub async fn update_runtime_settings(
     body: Body,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: UpdateRuntimeSettingsRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (settings, event) = state
-            .store
-            .update_runtime_settings(request, state.runtime_defaults(), now_ms())
-            .await?;
-        state.publish_event(Some(event));
-        Ok(Json(settings).into_response())
-    })
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: UpdateRuntimeSettingsRequest| async move {
+            let (settings, event) = state
+                .store
+                .update_runtime_settings(request, state.runtime_defaults(), now_ms())
+                .await?;
+            state.publish_event(Some(event));
+            Ok(Json(settings).into_response())
+        },
+    )
     .await
 }
