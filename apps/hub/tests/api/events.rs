@@ -121,13 +121,20 @@ async fn demoting_an_owner_terminates_its_global_stream() {
 #[tokio::test]
 async fn revoking_a_worker_terminates_its_global_stream() {
     let hub = start().await;
-    let (worker_id, _credential, mut stream) = owner_stream(&hub).await;
+    let (worker_id, credential, mut stream) = owner_stream(&hub).await;
 
     let path = format!("/v1/workers/{worker_id}/revoke");
     assert_eq!(hub.post_admin(&path, None, None).await.0, 204);
     let marker = publish_task(&hub, "after-revocation").await;
 
     assert_revoked_before(&mut stream, &marker).await;
+    let refused = tokio::time::timeout(
+        Duration::from_secs(2),
+        hub.get_as("/v1/events", &credential),
+    )
+    .await
+    .expect("a revoked Worker stream must be rejected instead of opening");
+    assert_eq!(refused.0, 401, "{}", refused.1);
 }
 
 #[tokio::test]

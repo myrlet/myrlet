@@ -2,6 +2,20 @@
 
 use crate::common::{self, *};
 
+async fn assert_wss_unauthorized(hub: &Hub, token: &str, context: &str) {
+    match hub.connect_with(token).await {
+        Ok(_) => panic!("{context}"),
+        Err(error) => match *error {
+            tokio_tungstenite::tungstenite::Error::Http(response) => assert_eq!(
+                response.status().as_u16(),
+                401,
+                "{context}: the Hub must reject the credential instead of failing to connect"
+            ),
+            other => panic!("{context}: expected an HTTP 401 WSS rejection, got {other:?}"),
+        },
+    }
+}
+
 #[tokio::test]
 async fn a_superseded_connection_cannot_claim() {
     let hub = start().await;
@@ -49,27 +63,28 @@ async fn rotation_and_revocation_fence_the_live_worker_session() {
     let rotated_credential = rotated.1["credential"].as_str().unwrap().to_string();
     assert_ne!(rotated_credential, credential);
     assert!(is_closed(&mut socket).await);
-
-    let mut request = hub.connect_url.clone().into_client_request().unwrap();
-    let stale = HeaderValue::from_str(&format!("Bearer {credential}")).unwrap();
-    request.headers_mut().insert("authorization", stale);
-    let refused = match tokio_tungstenite::connect_async(request).await {
-        Ok(_) => panic!("a rotated credential must not open a WSS session"),
-        Err(error) => error,
-    };
-    match refused {
-        tokio_tungstenite::tungstenite::Error::Http(response) => assert_eq!(
-            response.status().as_u16(),
-            401,
-            "the Hub rejects the stale credential instead of failing to connect"
-        ),
-        other => panic!("expected an HTTP 401 WSS rejection, got {other:?}"),
-    }
+    assert_wss_unauthorized(
+        &hub,
+        &credential,
+        "a rotated credential must not open a WSS session",
+    )
+    .await;
 
     let (mut socket, _) = hub.connect(&worker_id, &rotated_credential).await;
     let path = format!("/v1/workers/{worker_id}/revoke");
     assert_eq!(hub.post_admin(&path, None, None).await.0, 204);
     assert!(is_closed(&mut socket).await);
+    assert_wss_unauthorized(
+        &hub,
+        &rotated_credential,
+        "a revoked credential must not open a WSS session",
+    )
+    .await;
+    assert_eq!(
+        hub.get_as("/v1/tasks", &rotated_credential).await.0,
+        401,
+        "revocation also fences ordinary HTTP reads immediately"
+    );
 
     let listed = hub.get_admin("/v1/workers").await;
     assert_eq!(listed.1["workers"][0]["revoked"], true);
