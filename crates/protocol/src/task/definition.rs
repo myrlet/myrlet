@@ -65,7 +65,6 @@ struct TaskDefinitionSeed<R> {
     dependencies: Vec<Dependency<R>>,
     #[serde(default = "default_space_id")]
     space_id: SpaceId,
-    #[serde(default)]
     priority: Option<TaskPriority>,
     #[serde(default)]
     tags: Vec<String>,
@@ -144,33 +143,25 @@ pub struct TaskDefinition<R = TaskId> {
     pub client_ref: Option<String>,
     pub parent_task_id: Option<R>,
     pub source_task_id: Option<TaskId>,
-    #[serde(default)]
     pub dependencies: Vec<Dependency<R>>,
-    #[serde(default = "default_space_id")]
     pub space_id: SpaceId,
     /// Claim ordering priority; omitted means `normal`.
-    #[serde(default, skip_serializing_if = "TaskPriority::is_normal")]
+    #[serde(skip_serializing_if = "TaskPriority::is_normal")]
     pub priority: TaskPriority,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub title: String,
     /// May be omitted or the empty string while a `draft` has captured only its title; a
     /// released Task requires a non-blank prompt.
-    #[serde(default)]
     pub prompt: String,
     pub input: Option<serde_json::Value>,
     pub expected_output: Option<serde_json::Value>,
-    #[serde(default)]
     pub external_references: Vec<String>,
-    #[serde(default)]
     pub routing: TaskRouting,
-    #[serde(default)]
     pub execution: TaskExecution,
-    #[serde(default)]
     pub metadata: serde_json::Map<String, serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<crate::role::RoleName>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub handle: Option<TaskHandle>,
     #[serde(skip)]
     pub presence: TaskDefinitionPresence,
@@ -222,90 +213,77 @@ impl<R: Serialize> TaskDefinition<R> {
         let Some(object) = value.as_object_mut() else {
             return value;
         };
-        remove_absent(object, "spaceId", self.presence.space_id);
-        if self.presence.priority {
-            object.insert(
-                "priority".into(),
-                serde_json::Value::String(self.priority.as_str().to_string()),
-            );
+        let presence = &self.presence;
+        keep_explicit(object, "spaceId", presence.space_id);
+        if presence.priority {
+            object.insert("priority".into(), self.priority.as_str().into());
         } else {
             object.remove("priority");
         }
-        let routing_empty = match object
+        if let Some(routing) = object
             .get_mut("routing")
             .and_then(serde_json::Value::as_object_mut)
         {
-            Some(routing) => {
-                remove_absent(
-                    routing,
-                    "requiredCapabilities",
-                    self.presence.routing_required_capabilities,
-                );
-                remove_absent(
-                    routing,
-                    "preferredWorkerId",
-                    self.presence.routing_preferred_worker_id,
-                );
-                remove_absent(
-                    routing,
-                    "preferredExecutorKind",
-                    self.presence.routing_preferred_executor_kind,
-                );
-                if self.presence.routing_preferred_executor_name {
-                    if self.routing.preferred_executor_name.is_none() {
-                        routing.insert("preferredExecutorName".into(), serde_json::Value::Null);
-                    }
-                } else {
-                    routing.remove("preferredExecutorName");
-                }
-                routing.is_empty()
+            keep_explicit(
+                routing,
+                "requiredCapabilities",
+                presence.routing_required_capabilities,
+            );
+            keep_explicit(
+                routing,
+                "preferredWorkerId",
+                presence.routing_preferred_worker_id,
+            );
+            keep_explicit(
+                routing,
+                "preferredExecutorKind",
+                presence.routing_preferred_executor_kind,
+            );
+            keep_explicit(
+                routing,
+                "preferredExecutorName",
+                presence.routing_preferred_executor_name,
+            );
+            if routing.is_empty() {
+                object.remove("routing");
             }
-            None => false,
-        };
-        if routing_empty {
-            object.remove("routing");
         }
-        let execution_empty = match object
+        if let Some(execution) = object
             .get_mut("execution")
             .and_then(serde_json::Value::as_object_mut)
         {
-            Some(execution) => {
-                if self.presence.execution_preferred_model {
-                    if self.execution.preferred_model.is_none() {
-                        execution.insert("preferredModel".into(), serde_json::Value::Null);
-                    }
-                } else {
-                    execution.remove("preferredModel");
-                }
-                if self.presence.execution_completion_policy {
-                    execution.insert(
-                        "completionPolicy".into(),
-                        serde_json::Value::String(
-                            self.execution.completion_policy.as_str().to_string(),
-                        ),
-                    );
-                } else {
-                    execution.remove("completionPolicy");
-                }
-                remove_absent(
-                    execution,
-                    "timeoutSeconds",
-                    self.presence.execution_timeout_seconds,
+            keep_explicit(
+                execution,
+                "preferredModel",
+                presence.execution_preferred_model,
+            );
+            if presence.execution_completion_policy {
+                execution.insert(
+                    "completionPolicy".into(),
+                    self.execution.completion_policy.as_str().into(),
                 );
-                remove_absent(execution, "parameters", self.presence.execution_parameters);
-                execution.is_empty()
+            } else {
+                execution.remove("completionPolicy");
             }
-            None => false,
-        };
-        if execution_empty {
-            object.remove("execution");
+            keep_explicit(
+                execution,
+                "timeoutSeconds",
+                presence.execution_timeout_seconds,
+            );
+            keep_explicit(execution, "parameters", presence.execution_parameters);
+            if execution.is_empty() {
+                object.remove("execution");
+            }
         }
         value
     }
 }
 
-fn remove_absent(map: &mut serde_json::Map<String, serde_json::Value>, key: &str, present: bool) {
-    if !present {
+// The snapshot serializer skips some None fields. Restore explicit nulls for Role overrides.
+fn keep_explicit(map: &mut serde_json::Map<String, serde_json::Value>, key: &str, present: bool) {
+    if present {
+        map.entry(key).or_insert(serde_json::Value::Null);
+    } else {
         map.remove(key);
     }
 }

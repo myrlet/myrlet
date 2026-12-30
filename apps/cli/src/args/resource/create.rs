@@ -10,15 +10,13 @@ use super::super::locator::{
     canonical_space, canonical_task, canonical_worker, capability_name, create_target,
     executor_name, tokens, Target,
 };
+use super::super::task::{COMPLETION_POLICIES, EXECUTOR_KINDS, PRIORITIES};
 use super::super::{read_json_file, usage, CreateCommand};
 use super::helpers::{reject, require_local, required, unsupported};
 use crate::CliError;
 
 mod role;
 mod webhook;
-
-const ROLE_EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "acp", "process"];
-const ROLE_COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
 
 /// `create <target>`; each target accepts only its own flags.
 #[derive(Args)]
@@ -36,7 +34,7 @@ pub(crate) struct CreateArgs {
     #[arg(long, value_name = "ID", value_parser = canonical_space, help_heading = "Task")]
     space: Option<SpaceId>,
     /// Claim priority: high, normal (default), or low (draft Task or Role default)
-    #[arg(long, value_name = "PRIORITY", value_parser = tokens(&["high", "normal", "low"], TaskPriority::parse), help_heading = "Task")]
+    #[arg(long, value_name = "PRIORITY", value_parser = tokens(PRIORITIES, TaskPriority::parse), help_heading = "Task")]
     priority: Option<TaskPriority>,
     /// Role: referenced Named Prompt key
     #[arg(long, value_name = "KEY")]
@@ -51,7 +49,7 @@ pub(crate) struct CreateArgs {
     #[arg(long, value_name = "WORKER_ID", value_parser = canonical_worker)]
     preferred_worker_id: Option<WorkerId>,
     /// Role: soft Executor preference (claude, codex, pi, acp, process); other kinds may claim
-    #[arg(long, value_name = "KIND", value_parser = tokens(ROLE_EXECUTOR_KINDS, ExecutorKind::parse))]
+    #[arg(long, value_name = "KIND", value_parser = tokens(EXECUTOR_KINDS, ExecutorKind::parse))]
     preferred_executor_kind: Option<ExecutorKind>,
     /// Role: soft named ACP Executor instance preference
     #[arg(long, value_name = "NAME", value_parser = executor_name)]
@@ -64,7 +62,7 @@ pub(crate) struct CreateArgs {
     timeout_seconds: Option<u64>,
     /// Role: auto (default) closes on the next ordinary Round settlement and releases the Slot on Finish.
     /// After interruption the Task stays idle and retains its Slot. With manual the Task stays idle for Chat or append (PRs, standing reviewers)
-    #[arg(long, value_name = "POLICY", value_parser = tokens(ROLE_COMPLETION_POLICIES, CompletionPolicy::parse))]
+    #[arg(long, value_name = "POLICY", value_parser = tokens(COMPLETION_POLICIES, CompletionPolicy::parse))]
     completion_policy: Option<CompletionPolicy>,
     /// Name of the Space or standalone Schedule (required)
     #[arg(long)]

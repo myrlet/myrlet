@@ -1,9 +1,10 @@
 //! `create role:<name>` resolution.
 
-use protocol::{PutRoleRequest, TaskExecution, TaskRouting, MAX_WORKER_CAPABILITIES};
+use protocol::{PutRoleRequest, TaskExecution, TaskRouting};
 
 use super::CreateArgs;
 use crate::args::resource::helpers::reject;
+use crate::args::task::bounded_capabilities;
 use crate::args::{read_json_file, usage, CreateCommand};
 use crate::CliError;
 
@@ -51,12 +52,6 @@ impl CreateArgs {
             }
             read_json_file(&path)?
         } else {
-            if self.capabilities.len() > MAX_WORKER_CAPABILITIES {
-                return Err(usage(format!(
-                    "--capability accepts at most {MAX_WORKER_CAPABILITIES} names, got {}",
-                    self.capabilities.len()
-                )));
-            }
             PutRoleRequest {
                 name: None,
                 description: self.description.unwrap_or_default(),
@@ -65,7 +60,7 @@ impl CreateArgs {
                 priority: self.priority.unwrap_or_default(),
                 tags: self.tags,
                 routing: TaskRouting {
-                    required_capabilities: self.capabilities,
+                    required_capabilities: bounded_capabilities(self.capabilities)?,
                     preferred_worker_id: self.preferred_worker_id,
                     preferred_executor_kind: self.preferred_executor_kind,
                     preferred_executor_name: self.preferred_executor_name,

@@ -304,20 +304,13 @@ fn submission_json_keeps_only_explicit_role_fields() {
     let value = sparse.submission_json();
     assert_eq!(value["spaceId"], "general");
     assert_eq!(
-        value["routing"]["preferredExecutorKind"],
-        serde_json::Value::Null
+        value["routing"],
+        serde_json::json!({"preferredExecutorKind": null, "preferredExecutorName": null})
     );
     assert_eq!(
-        value["routing"]["preferredExecutorName"],
-        serde_json::Value::Null
+        value["execution"],
+        serde_json::json!({"completionPolicy": "auto", "preferredModel": null})
     );
-    assert!(value["routing"].get("requiredCapabilities").is_none());
-    assert_eq!(value["execution"]["completionPolicy"], "auto");
-    assert_eq!(
-        value["execution"]["preferredModel"],
-        serde_json::Value::Null
-    );
-    assert!(value["execution"].get("timeoutSeconds").is_none());
 
     let omitted: TaskDefinition =
         serde_json::from_str(r#"{"title":"t","prompt":"p","role":"reviewer"}"#).unwrap();

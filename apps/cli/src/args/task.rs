@@ -14,9 +14,9 @@ use super::locator::{
 use super::{usage, Command, TasksCommand, UpdateCommand};
 use crate::CliError;
 
-const EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "acp", "process"];
-const COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
-const PRIORITIES: &[&str] = &["high", "normal", "low"];
+pub(super) const EXECUTOR_KINDS: &[&str] = &["claude", "codex", "pi", "acp", "process"];
+pub(super) const COMPLETION_POLICIES: &[&str] = &["auto", "manual"];
+pub(super) const PRIORITIES: &[&str] = &["high", "normal", "low"];
 
 /// `submit`: a full TaskDefinition file, or an inline definition.
 #[derive(Args)]
@@ -104,13 +104,7 @@ impl SubmitArgs {
     pub(super) fn resolve(self) -> Result<TasksCommand, CliError> {
         let definition = match self.file {
             Some(_) => None,
-            None => {
-                let allow_missing_prompt = self.role.is_some();
-                if !allow_missing_prompt && self.inline.prompt.is_none() {
-                    return Err(usage("submit requires --file or both --title and --prompt"));
-                }
-                Some(Box::new(self.inline.definition(allow_missing_prompt)?))
-            }
+            None => Some(Box::new(self.inline.definition(self.role.is_some())?)),
         };
         Ok(TasksCommand::Submit {
             file: self.file,
@@ -137,24 +131,18 @@ impl InlineTask {
             execution_completion_policy: self.completion_policy.is_some(),
             execution_parameters: false,
         };
-        let Some(title) = self.title else {
-            return Err(usage("submit requires --file or both --title and --prompt"));
-        };
+        let missing = || usage("submit requires --file or both --title and --prompt");
+        let title = self.title.ok_or_else(missing)?;
         let prompt = match self.prompt {
             Some(prompt) => prompt,
             None if allow_missing_prompt => String::new(),
-            None => return Err(usage("submit requires --file or both --title and --prompt")),
+            None => return Err(missing()),
         };
         Ok(TaskDefinition {
             client_ref: None,
             parent_task_id: self.parent_task_id,
             source_task_id: self.source_task_id,
-            dependencies: self
-                .dependencies
-                .into_iter()
-                .map(Dependency::finished)
-                .chain(self.dependencies_idle.into_iter().map(Dependency::idle))
-                .collect(),
+            dependencies: dependencies(self.dependencies, self.dependencies_idle),
             space_id: self.space.unwrap_or_else(protocol::default_space_id),
             priority: Default::default(),
             tags: self.tags,
@@ -164,7 +152,7 @@ impl InlineTask {
             expected_output: self.expected_output,
             external_references: self.refs,
             routing: TaskRouting {
-                required_capabilities: bounded(self.capabilities)?,
+                required_capabilities: bounded_capabilities(self.capabilities)?,
                 preferred_worker_id: self.preferred_worker_id,
                 preferred_executor_kind: self.preferred_executor_kind,
                 preferred_executor_name: self.preferred_executor_name,
@@ -280,7 +268,10 @@ impl TaskEdit {
         let required_capabilities = if self.clear_capabilities {
             Some(Vec::new())
         } else {
-            self.capabilities.take().map(bounded).transpose()?
+            self.capabilities
+                .take()
+                .map(bounded_capabilities)
+                .transpose()?
         };
         Ok(TaskRoutingUpdate {
             required_capabilities,
@@ -316,19 +307,10 @@ impl TaskEdit {
         let dependencies = if self.dependencies.is_none() && self.dependencies_idle.is_none() {
             None
         } else {
-            Some(
-                self.dependencies
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(Dependency::finished)
-                    .chain(
-                        self.dependencies_idle
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(Dependency::idle),
-                    )
-                    .collect(),
-            )
+            Some(dependencies(
+                self.dependencies.unwrap_or_default(),
+                self.dependencies_idle.unwrap_or_default(),
+            ))
         };
         Ok(UpdateCommand::Task {
             id,
@@ -346,6 +328,14 @@ impl TaskEdit {
     }
 }
 
+fn dependencies(finished: Vec<TaskId>, idle: Vec<TaskId>) -> Vec<Dependency> {
+    finished
+        .into_iter()
+        .map(Dependency::finished)
+        .chain(idle.into_iter().map(Dependency::idle))
+        .collect()
+}
+
 /// `None` leaves a routing field unchanged; `Some(None)` clears it.
 fn clearable<T>(value: Option<T>, clear: bool) -> Option<Option<T>> {
     if clear {
@@ -356,7 +346,7 @@ fn clearable<T>(value: Option<T>, clear: bool) -> Option<Option<T>> {
 }
 
 /// A replaced capability list stays within the protocol bound.
-fn bounded(names: Vec<String>) -> Result<Vec<String>, CliError> {
+pub(super) fn bounded_capabilities(names: Vec<String>) -> Result<Vec<String>, CliError> {
     if names.len() > MAX_WORKER_CAPABILITIES {
         return Err(usage(format!(
             "--capability accepts at most {MAX_WORKER_CAPABILITIES} names, got {}",
