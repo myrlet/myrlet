@@ -1,3 +1,18 @@
+/* The scope shares space with live counts. Keep the Space name and Filter
+   reachable; the picker and filter popover also expose the full details. */
+.dock-scope { container: scope / inline-size; }
+.workspace-quick:has(.island-token) .workspace-filter-trigger > span:first-of-type { display: none; }
+@container scope (width < 26rem) {
+  .workspace-bar .brand-name,
+  .workspace-bar .workspace-nav-slash,
+  .workspace-bar .space-picker-count { display: none; }
+}
+@container scope (width < 20rem) {
+  .workspace-quick .island-token,
+  .space-picker-trigger .space-signals,
+  .workspace-filter-trigger > span:first-of-type { display: none; }
+}
+
 /* ---- 4 Standard Responsive Breakpoints (1280 / 1024 / 768 / 640) ---- */
 @media (width > 640px) {
   .settings-popover .mobile-drawer-item { display: none; }

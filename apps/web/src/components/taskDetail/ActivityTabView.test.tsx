@@ -634,6 +634,27 @@ describe("ActivityTabView focus idempotency", () => {
   });
 });
 
+it("reveals the selected round below shared context once, not on every batch", () => {
+  const task = makeTaskRecord("round-reader", { activityCount: 2 });
+  const pane = (count: number) => (
+    <div className="bench-split">
+      <div className="detail-body" style={{ overflowY: "visible" }}>
+        <ActivityTabView task={task} round={2} onCopyText={vi.fn()}
+          activity={makeActivityState(allKinds.slice(0, count).map(item => ({ ...item, roundNumber: 2 })))} />
+      </div>
+    </div>
+  );
+  const view = render(pane(0));
+  const split = view.container.firstElementChild as HTMLElement;
+  split.getBoundingClientRect = () => new DOMRect(0, 100, 390, 700);
+  split.firstElementChild!.getBoundingClientRect = () => new DOMRect(0, 950 - split.scrollTop, 390, 1400);
+  view.rerender(pane(1));
+  expect(split.scrollTop).toBe(850);
+  split.scrollTop = 990;
+  view.rerender(pane(2));
+  expect(split.scrollTop).toBe(990);
+});
+
 it("keeps the reading anchor across incremental batches and counts only subsequent rows", () => {
   const frame = mockFrames();
   const task = makeTaskRecord("paged-reader", { status: "running", activityCount: 6 });

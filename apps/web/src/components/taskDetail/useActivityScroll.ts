@@ -63,8 +63,8 @@ export function useActivityScroll(
   const controlsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  // Round history owns the surrounding report's initial position and scroll restoration.
-  const initialScroll = useRef(embedded ? undefined : cache.read(viewKey)?.position);
+  // A selected Round starts at its log, below the context in the shared scrollport.
+  const initialScroll = useRef<ActivityPosition | undefined>(embedded ? "top" : cache.read(viewKey)?.position);
   const pinned = useRef(!embedded && focusSeq === null && (initialScroll.current == null || initialScroll.current === "end"));
   const [following, setFollowing] = useState(pinned.current);
   const [offscreenNewCount, setOffscreenNewCount] = useState(0);

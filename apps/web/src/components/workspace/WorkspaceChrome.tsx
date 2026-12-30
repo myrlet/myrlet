@@ -217,7 +217,7 @@ export function WorkspaceChrome({
             )}
             {isolated && (
               <span className="island-token" data-tone="isolate">
-                <span className="island-token-label">Lineage isolated</span>
+                <span className="island-token-label">Lineage</span>
                 <button
                   type="button"
                   className="island-token-clear"
