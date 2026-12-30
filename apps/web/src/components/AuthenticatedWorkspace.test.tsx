@@ -1480,3 +1480,23 @@ it("keeps a live task reachable when it moves between status groups and restores
   });
   expect(window.location.search).toBe("?view=list&group=status");
 });
+
+it("follows a visible keyboard row across status groups but respects scrolling away", async () => {
+  window.history.replaceState(null, "", "/?view=list&group=status");
+  const tasks = [TARGET, OTHER];
+  const view = render(<Harness calls={[]} tasks={tasks} />);
+  const row = await screen.findByRole("button", { name: /Filtered target — Running/ });
+  const port = row.parentElement!;
+  Object.defineProperty(port, "clientHeight", { value: 200 });
+  Object.defineProperty(port.querySelector(".grouped-columns"), "offsetHeight", { value: 28 });
+  Object.defineProperty(row, "offsetHeight", { value: 36 });
+  Object.defineProperty(row, "offsetTop", { get: () => row.dataset.status === "running" ? 60 : 600 });
+  row.scrollIntoView = vi.fn();
+  row.focus();
+  const settled = [{ ...TARGET, status: "finished" as const }, OTHER];
+  view.rerender(<Harness calls={[]} tasks={settled} />);
+  expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  port.scrollTop = 580; // The previous row starts underneath the sticky columns.
+  view.rerender(<Harness calls={[]} tasks={tasks} />);
+  expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
+});

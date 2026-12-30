@@ -78,11 +78,9 @@ export function AtlasToolbar({
   onArrange,
 }: AtlasToolbarProps) {
   const [more, setMore] = useState(false);
-  const [mapChoice, setMapChoice] = useState<boolean>();
+  const [mapChoice, setMapChoice] = useState(false);
   const overflows = !!bounds && extendsBeyondView(bounds, viewWorld);
-  const autoMap = viewWorld.width * scale >= 1024 && viewWorld.height * scale >= 560 &&
-    !!bounds && (bounds.width > viewWorld.width || bounds.height > viewWorld.height);
-  const mapOpen = !compact && overflows && (mapChoice ?? autoMap);
+  const mapOpen = !compact && overflows && mapChoice;
   const mapTrigger = useRef<HTMLButtonElement>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const moreTools = useRef<HTMLDivElement>(null);

@@ -131,7 +131,9 @@ it("tracks off-center map grabs and canvas release without a second jump on clic
   const { stage, camera, getByRole, container } = board(Array.from({ length: 24 }, (_, i) => makeSnapshot(`node-${i}`)));
   fireEvent.click(container.querySelector(".atlas-scale")!);
   settleCamera();
-  expect(getByRole("button", { name: "Minimap" }).getAttribute("aria-pressed")).toBe("true");
+  const trigger = getByRole("button", { name: "Minimap" });
+  expect(trigger.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(trigger);
   const map = getByRole("button", { name: "Dependency graph map" });
   map.setPointerCapture = stage.setPointerCapture = vi.fn();
   stage.hasPointerCapture = () => false;

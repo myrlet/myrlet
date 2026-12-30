@@ -127,7 +127,7 @@ await flow('map', 'locate', async check => {
     await click(card('sample-239'));
     await check('locate', { panel: stage, hit: `${card('sample-239')}[aria-pressed=true]`, cards: 240 });
   } else {
-    await ready('.atlas-minimap');
+    await btn('Minimap');
     await ready('.map-find input');
     await click('.map-find input');
     await page.keyboard.insertText('Batch 001');

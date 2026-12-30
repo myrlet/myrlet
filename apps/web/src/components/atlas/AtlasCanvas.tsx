@@ -113,7 +113,7 @@ export function AtlasCanvas({
       aria-label={compact ? "Task relationships" : "Dependency graph canvas"}
       data-panning={compact ? undefined : panning}
       data-tiled={!!cardMetrics || undefined}
-      data-low-zoom={summaryOnly || undefined}
+      data-low-zoom={(!compact && summaryOnly) || undefined}
       data-dense={view.scale < 0.62 || undefined}
       data-overview={view.scale < .25 ? "fit" : view.scale < .4 ? "small" : undefined}
       onFocus={compact ? undefined : event => {
