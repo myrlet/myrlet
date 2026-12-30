@@ -77,11 +77,12 @@ export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, on
                       aria-pressed={active}
                       onClick={() => selectRole(role.name)}
                     >
-                      <span className="font-semibold mono">{role.name}</span>
-                      <span className="flex flex-wrap gap-1">
-                        {role.spaceId && <span className="hub-pill">{role.spaceId}</span>}
-                        {role.promptKey && <span className="hub-pill hub-pill-accent">{role.promptKey}</span>}
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className="font-semibold mono">{role.name}</span>
+                        {role.spaceId && <span className="text-muted text-xs truncate" title={role.spaceId}>{role.spaceId}</span>}
                       </span>
+                      {role.promptKey && role.promptKey !== role.name &&
+                        <span className="text-secondary text-xs">Prompt: <span className="mono">{role.promptKey}</span></span>}
                     </button>
                   </li>
                 );

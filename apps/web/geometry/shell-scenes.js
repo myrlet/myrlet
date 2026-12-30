@@ -4,7 +4,15 @@ await flow('home', 'topology active indicators handoff history', async check => 
   await load();
   const filter = button('Filter Tasks');
   await check('topology', { typography: '.dock-badge', panel: stage, hit: [filter, '.space-picker-trigger', button('Inbox')], cards: 6,
-    text: compact ? '.atlas-compact-title' : '.triage-title, .triage-head .task-card-status[data-status=running]' });
+    text: compact ? '.atlas-compact-title' : '.triage-title, .triage-head .task-card-status[data-status=running]' }, () => {
+    const group = document.querySelector('.workspace-bar .projection-switch');
+    const rail = group.getBoundingClientRect();
+    const tabs = [...group.querySelectorAll('[role=tab]')];
+    return tabs.length === 2 && rail.height >= (innerWidth < 640 ? 48 : 32) && tabs.every(tab => {
+      const r = tab.getBoundingClientRect();
+      return [rail.top + 1, rail.bottom - 1].every(y => tab.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+    });
+  }, 'projection tabs do not cover their rail');
   const point = await page.evaluate(selector => {
     const box = document.querySelector(selector).getBoundingClientRect();
     return [box.left + box.width / 2, box.top + box.height / 2];

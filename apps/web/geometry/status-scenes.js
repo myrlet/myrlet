@@ -60,13 +60,30 @@ await flow('status', 'choices quickRetry lastPage', async check => {
   await load('status');
   await btn('Inbox');
   await ready('.inbox-row');
-  await btn('All');
+  for (const name of ['Notices', 'History', 'Pending Decisions', 'Shared Unread']) {
+    await btn(name);
+    await wait(label => {
+      const rail = document.querySelector('.inbox-triage');
+      const active = rail.querySelector('button[aria-pressed=true]');
+      const r = active.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+      return active.ariaLabel === label && r.left >= bounds.left && r.right <= bounds.right &&
+        active.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }, name);
+  }
+  // Toggling the last filter off must reveal All without a manual scroll.
+  await btn('Shared Unread');
+  await wait(() => document.activeElement.matches('.inbox-triage button:first-of-type[aria-pressed=true]'));
   const row = '.inbox-item:first-child .inbox-row';
   await click(row);
   await ready('.inbox-choice-btn');
   await key('2');
-  await check('choices', { panel: ['.inbox-triage', '.inbox-choice-btn'], hit: ['.inbox-triage button', '.inbox-decision-actions button'],
-    focus: '.inbox-choice-btn input:checked' });
+  await check('choices', { panel: [drawer, '.inbox-choice-btn'], hit: ['.inbox-triage button[aria-pressed=true]', '.inbox-decision-actions button'],
+    focus: '.inbox-choice-btn input:checked' }, () => {
+    const rail = document.querySelector('.inbox-triage');
+    const filters = [...rail.querySelectorAll('button')];
+    return filters.length === 5 && rail.scrollLeft === 0 && filters.every(b =>
+      b.offsetTop === 0 && b.offsetHeight === rail.clientHeight && b.offsetHeight >= (innerWidth < 640 ? 48 : 32));
+  }, 'Inbox filters must occupy one row and reveal the active filter');
   await click(row);
   await click('.inbox-item:first-child .inbox-quick-read');
   await ready('.inbox-marker-error');

@@ -158,31 +158,22 @@
 }
 
 /* ---- Segmented Projection Switch (Topology | List) ------------- */
-.projection-switch,
-.workspace-bar .projection-switch {
+.projection-switch {
   position: relative;
   justify-self: center;
   display: inline-flex;
   align-items: center;
   flex: none;
-  gap: var(--space-half);
-  padding: var(--space-half);
-  height: var(--control-default);
+  height: var(--workbench-control-min);
   background: var(--bg-well);
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
   pointer-events: auto;
 }
 
 .gliding-pill {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 0;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  box-shadow: var(--dock-pill-shadow);
+  inset: 0 auto 0 0;
   pointer-events: none;
   z-index: 0;
   transition: transform var(--duration-base) var(--ease-settle);
@@ -190,9 +181,16 @@
 @media (prefers-reduced-motion: reduce) {
   .gliding-pill { transition: none; }
 }
-.projection-switch:has(.gliding-pill:not([hidden])) .projection-switch-btn[data-active="true"] {
-  background: transparent;
-  box-shadow: none;
+/* Inset only the paint, not the tab's hit target. */
+.gliding-pill::before,
+.projection-switch:has(.gliding-pill[hidden]) .projection-switch-btn[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  inset: var(--space-half);
+  z-index: -1;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--dock-pill-shadow);
 }
 
 /* ---- Running Now Global Active Tasks Pill --------------------------- */
@@ -254,8 +252,7 @@
   justify-content: center;
   gap: var(--space-1);
   width: auto;
-  height: 26px;
-  min-height: 26px;
+  height: 100%;
   min-width: 0;
   padding-inline: var(--space-3);
   border: none;
@@ -270,9 +267,7 @@
 }
 
 :is(.workspace-bar, .grouped-tasks) .projection-switch-btn[data-active="true"] {
-  background: var(--bg-surface);
   color: var(--text-primary);
-  box-shadow: var(--dock-pill-shadow);
 }
 
 @media (hover: hover) and (pointer: fine) {

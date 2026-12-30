@@ -133,8 +133,12 @@
   flex: none;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0 var(--space-3);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-inline: contain;
+  scroll-padding-inline: var(--surface-inline-inset);
+  white-space: nowrap;
+  column-gap: var(--space-3);
   padding-inline: var(--surface-inline-inset);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -145,7 +149,6 @@
   justify-content: center;
   gap: var(--space-1);
   min-height: var(--workbench-row-min);
-  white-space: nowrap;
   flex: none;
   border: 0;
   padding: 0;
@@ -208,7 +211,6 @@
   .inbox-triage { column-gap: var(--space-4); }
   .inbox-decision-textarea { font-size: 16px; }
   .inbox-decision-actions button, .inbox-quick-read, .inbox-expand { min-height: max(44px, var(--workbench-control-min)); }
-  .inbox-triage button { flex-wrap: wrap; }
 }
 @container reader (max-width: 380px) {
   .inbox-triage { column-gap: var(--space-3); }

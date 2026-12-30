@@ -47,6 +47,19 @@ it("reads safe Markdown without changing the marker and only follows an explicit
   expect(screen.getByRole("button", { name: "Mark unread for all" })).toBeTruthy();
 });
 
+it("returns focus to All when toggling off Shared Unread without marking messages", () => {
+  const { toggleRead } = open();
+  const unread = screen.getByRole("button", { name: "Shared Unread" });
+  unread.focus();
+  fireEvent.click(unread);
+  expect(unread.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(unread);
+  const all = screen.getByRole("button", { name: "All" });
+  expect(all.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(all);
+  expect(toggleRead).not.toHaveBeenCalled();
+});
+
 it("removes the shared marker action from the keyboard path while disconnected", () => {
   const { update } = open();
   fireEvent.click(messageButtons()[0]);

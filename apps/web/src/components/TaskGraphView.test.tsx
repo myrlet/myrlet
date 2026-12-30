@@ -460,16 +460,19 @@ describe("TaskGraphView narrow stage", () => {
     expect(order).toEqual(["running", "waiting", "done"]);
   });
 
-  it("keeps finished references and the update time without duplicating telemetry on phones", () => {
+  it("shows one compact signal per task and keeps the handle in the accessible name", () => {
     const task = makeSnapshot("done", { title: "Completed", status: "finished", handle: "dev-12" });
     const view = renderNarrow([task, ...linked], 390, 844);
     fireEvent.click(view.getByRole("button", { name: "Compact list" }));
     settleCamera();
     const row = view.container.querySelector('.atlas-compact-row[data-task-id="done"]');
-    expect(row?.querySelector(".compact-references .triage-handle")?.textContent).toBe("@dev-12");
-    expect(row?.querySelector(".compact-references .atlas-compact-updated")?.textContent).toBeTruthy();
-    expect(row?.querySelector(".atlas-compact-meta")).toBeNull();
-    expect(view.container.querySelector('.atlas-compact-row[data-status="running"] .atlas-compact-meta')).toBeTruthy();
+    const name = row?.querySelector(".atlas-compact-select")?.getAttribute("aria-label");
+    expect(name).toContain("@dev-12");
+    expect(name).toContain(`Updated ${row?.querySelector(".atlas-compact-signal")?.textContent}`);
+    for (const button of view.container.querySelectorAll(".atlas-compact-select")) {
+      expect(button.children).toHaveLength(3);
+      expect(button.querySelector(".atlas-compact-signal")?.textContent).toBeTruthy();
+    }
   });
 
   it("surfaces a blocked dependency state in compact Held rows", () => {
@@ -490,7 +493,8 @@ describe("TaskGraphView narrow stage", () => {
     const view = renderNarrow([waiting], 390, 720);
     fireEvent.click(view.getByRole("button", { name: "Compact list" }));
     const row = view.container.querySelector<HTMLElement>('.atlas-compact-row[data-task-id="waiting"]');
-    const blockers = row?.querySelector(".compact-blockers")?.textContent ?? "";
+    const blockers = row?.querySelector(".atlas-compact-signal")?.textContent ?? "";
+    expect(blockers).toContain("Blocked by 3 tasks");
     expect(blockers).toContain("Running");
     expect(blockers).toContain("Held");
   });
@@ -564,7 +568,7 @@ it("offers readable rows for enlarged text without replacing the canvas", () => 
   expect(transformOf(view.container)).toBe(original);
   fireEvent.click(view.getByRole("button", { name: "Compact list" }));
   expect(stage.querySelector(".atlas-world")).toBeNull();
-  expect(stage.querySelector(".compact-blockers")?.textContent).toContain("Running");
+  expect(stage.querySelector('[data-status="held"] .atlas-compact-signal')?.textContent).toContain("Running");
   resize(13);
   fireEvent.click(view.getByRole("button", { name: "Return to canvas" }));
   expect(transformOf(view.container)).toBe(original);

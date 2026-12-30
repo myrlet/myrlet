@@ -20,7 +20,7 @@ import { TaskCardStatus } from "./StatusBadge";
 import { TokenBar } from "./taskDetail/TokenUsage";
 import { WorkerMark } from "./workers/WorkerMark";
 
-export { CardCopy, CardPlan, CardRuntime, PriorityMark, taskCardAriaParts };
+export { CardCopy, PriorityMark, taskCardAriaParts };
 
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;

@@ -1,23 +1,20 @@
 /** Optional scrollable reading mode. Rows share selection and keyboard
  * navigation with the canvas and can highlight direct relations in place. */
 
-import { WorkerMark } from "../workers/WorkerMark";
 import { GitFork, X } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { hiddenPendingBlockerAria, hiddenPendingBlockerCount, mixedPreview } from "./blockerSample";
+import { mixedPreview } from "./blockerSample";
 
-import { DEPENDENCY_LABELS, slotLabel, taskStateMeta } from "../../format";
+import { DEPENDENCY_LABELS, formatRoundStepCounts, slotLabel, taskStateMeta } from "../../format";
 import type { SnapshotTaskSummary } from "../../api/types";
-import { CardRuntime, CardPlan, PriorityMark, taskCardAriaParts } from "../TaskCard";
+import { PriorityMark, taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
 } from "../../model/taskRelations";
-import { selectTaskPresentation } from "../../model/taskPresentation";
-import { CardUsage } from "../taskDetail/TokenUsage";
-import { CardPullRequests } from "../CardOutputs";
+import { selectTaskPresentation, type TaskPresentation } from "../../model/taskPresentation";
 import { useDispatchFacts } from "../../state/DispatchContext";
-import { minutes, silence } from "../../model/dispatch";
+import { silence } from "../../model/dispatch";
 import { dependencyPeersOf } from "../../model/taskDependencyHighlight";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { useTaskClock } from "../../state/TaskClockContext";
@@ -31,6 +28,28 @@ export interface AtlasCompactListProps {
   /** Tasks directly related to the selection, highlighted like the canvas. */
   readonly relationTaskIds: ReadonlySet<string>;
   readonly onSelectTask: (taskId: string) => void;
+}
+
+// Keep only the most useful next fact. The workbench owns the full plan and routing.
+function compactSignal(task: SnapshotTaskSummary, presentation: TaskPresentation) {
+  const { status, signal, currentStep, blockers, relativeTime, roundNumber } = presentation;
+  if (status === "held" && blockers.length) {
+    if (blockers.length === 1) {
+      const [first] = blockers;
+      return `${taskStateMeta(first.status).label} · Requires ${DEPENDENCY_LABELS[first.condition]} · ${first.title}`;
+    }
+    const states = new Set(blockers.slice(0, 2).map(row => taskStateMeta(row.status).label));
+    return `${signal.text} · ${[...states].join(" / ")}`;
+  }
+  if (signal.tone === "stale") return task.workerOnline === false ? "Worker offline" : "Control unavailable";
+  if (status === "running") {
+    if (currentStep) return currentStep;
+    const steps = formatRoundStepCounts(task.rounds);
+    return steps === "—" ? "No steps reported" : `${steps} steps`;
+  }
+  if (status === "idle" || status === "closing") return roundNumber ? `Round ${roundNumber}` : relativeTime;
+  if (status === "finished" || status === "failed") return relativeTime;
+  return signal.text || relativeTime;
 }
 
 function CompactRow({
@@ -54,18 +73,14 @@ function CompactRow({
 }) {
   const context = useTaskCardFacts();
   const nowMs = useTaskClock();
-  const { estimates, observations, inspect, pulses } = useDispatchFacts();
-  const forecast = estimates.get(task.id);
+  const { observations, pulses } = useDispatchFacts();
   const activity = task.workerOnline && task.status === "running"
     ? silence(observations.get(task.id), nowMs) : undefined;
   const presentation = mixedPreview(selectTaskPresentation(task, context), 2, context.inboxSummaryByTask);
-  const { title, worker, relativeTime, routingPending, stateFacts } = presentation;
-  const running = task.status === "running";
+  const { title, worker, stateFacts } = presentation;
   const pending = context.inboxSummaryByTask.get(task.id)?.pendingDecisionCount;
-  const hiddenPending = task.status === "held" && presentation.blockers.length > 2
-    ? hiddenPendingBlockerCount(presentation.blockers, 2, context.inboxSummaryByTask)
-    : 0;
-  const finished = task.status === "finished";
+  const openDecision = !filteredOut && !!pending && context.onOpenInboxForTask;
+  const signal = activity && activity.tone !== "active" ? activity.text : compactSignal(task, presentation);
   const facts = context.factsById.get(task.id);
   const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
   const slot = stateFacts ? slotLabel(worker.slotId) : null;
@@ -77,7 +92,6 @@ function CompactRow({
       data-task-id={task.id}
       data-status={task.status}
       data-selected={selected}
-      data-failed={failed || undefined}
       data-arrival={pulses.has(task.id) || undefined}
       data-relation-focus={relationFocus}
       data-related={related && !selected ? "true" : undefined}
@@ -91,41 +105,17 @@ function CompactRow({
         aria-label={[...taskCardAriaParts(presentation, { slotLabel: slot }), failed && "Failed run"].filter(Boolean).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        {failed ? <strong className="task-card-status">Failed</strong>
-          : <TaskCardStatus state={task.status} stale={presentation.signal.tone === "stale"} />}
-        <span className="atlas-compact-title" title={title}>
+        <TaskCardStatus state={failed ? "failed" : task.status} stale={presentation.signal.tone === "stale"} />
+        <span className="atlas-compact-title truncate" title={title}>
           <PriorityMark priority={presentation.priority} />{title}
         </span>
-        {!finished && <>
-          {task.status === "held" && presentation.blockers.length ? (
-            <span className="compact-blockers">
-              {presentation.blockers.slice(0, 2).map(blocker => <span key={blocker.id}>
-                <span className="truncate">{blocker.title}</span>
-                <span>{DEPENDENCY_LABELS[blocker.condition]} · {taskStateMeta(blocker.status).label}</span>
-              </span>)}
-              {presentation.blockers.length > 2 && `Showing 2 of ${presentation.blockers.length} blockers${hiddenPending > 0 ? ` · ${hiddenPendingBlockerAria(hiddenPending)}` : ""}`}
-            </span>
-          ) : running ? presentation.currentStep && (
-            <span className="atlas-compact-signal truncate" title={presentation.currentStep}>{presentation.currentStep}</span>
-          ) : stateFacts ? <CardPlan model={presentation} slotShown={!!slot} /> : (
-            <span className="atlas-compact-signal" title={presentation.signal.ariaText}>
-              {presentation.signal.text}
-              {presentation.blockers.length === 1 && ` · Requires ${DEPENDENCY_LABELS[presentation.blockers[0].condition].toLowerCase()}`}
-              {forecast?.unlock ? ` · ~${minutes(forecast.unlock)}` : null}
-            </span>
-          )}
-          <span className="atlas-compact-meta tabular">
-            <CardRuntime model={presentation} />
-            {worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
-            {!routingPending && <span className="truncate">
-              {worker.kind === "preferred" && !presentation.executorPreferred ? `Pref ${worker.label}` : worker.label}
-            </span>}
-            {slot && <span className="atlas-compact-slot">{slot}</span>}
-            {!running && <CardUsage usage={presentation.usage} activeMs={task.rounds.activeMs} compact />}
-            {!activity && <span className="atlas-compact-updated">{relativeTime}</span>}
-          </span>
-        </>}
+        {!openDecision && <span className="atlas-compact-signal tabular truncate" title={signal}>{signal}</span>}
       </button>
+      {openDecision && <button type="button" className="atlas-compact-decision"
+        aria-label={`Open ${pending} pending ${pending === 1 ? "decision" : "decisions"} in Inbox for ${title}`}
+        onClick={() => openDecision(task.id)}>
+        {pending === 1 ? "Decision" : `${pending} decisions`}
+      </button>}
       {relatedCount > 0 && <button
         type="button"
         disabled={filteredOut}
@@ -139,16 +129,6 @@ function CompactRow({
         <GitFork size={13} strokeWidth={1.75} aria-hidden="true" />
         {relatedCount > 1 && <span className="tabular">{relatedCount}</span>}
       </button>}
-      <div className="compact-references">
-        <span className={presentation.handle ? "triage-handle" : "text-muted"}>{presentation.handle ? `@${presentation.handle}` : `#${task.id.slice(-6)}`}</span>
-        {!filteredOut && task.sourceTaskId && inspect && <button type="button" className="retry-link" onClick={() => inspect(task.sourceTaskId!)}>Retry of #{task.sourceTaskId.slice(-6)}</button>}
-        {!filteredOut && <CardPullRequests links={presentation.links} limit={2} />}
-        {!!pending && context.onOpenInboxForTask && !filteredOut && <button type="button" className="slot-decision"
-          onClick={() => context.onOpenInboxForTask?.(task.id)}>{pending === 1 ? "Decision" : `${pending} decisions`}</button>}
-        {!running && !!forecast?.impact && <span className="unlock-weight">Unlocks {forecast.impact}</span>}
-        {finished && <span className="atlas-compact-updated tabular">{relativeTime}</span>}
-        {activity && <span className="activity-age" data-tone={activity.tone} title={activity.text}>{activity.tone} {activity.elapsed}</span>}
-      </div>
     </li>
   );
 }
