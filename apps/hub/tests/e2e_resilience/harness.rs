@@ -350,58 +350,6 @@ fn seed_admin_credential(home: &Path) {
     .expect("seed admin credential");
 }
 
-/// Bootstrap one Admin CLI credential for an operator home over the Hub's local Root
-/// socket: `create credential --local` issues it once and `login` stores it from stdin.
-#[allow(dead_code)]
-pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Path, hub_url: &str) {
-    let cli = binaries_myrlet();
-    let issued = Command::new(&cli)
-        .args(["--json", "create", "credential", "--local"])
-        .env("MYRLET_HOME", hub_home)
-        .env("MYRLET_HUB_URL", hub_url)
-        .env_remove("MYRLET_CREDENTIAL_MODE")
-        .env_remove("MYRLET_ADMIN_TOKEN")
-        .stdin(Stdio::null())
-        .output()
-        .expect("create local credential");
-    assert!(
-        issued.status.success(),
-        "Local Root credential issuance failed: {}",
-        String::from_utf8_lossy(&issued.stderr)
-    );
-    let receipt: serde_json::Value =
-        serde_json::from_slice(&issued.stdout).expect("credential json");
-    let credential_id = receipt["adminCredential"]["credentialId"]
-        .as_str()
-        .expect("credential id");
-    let credential = receipt["adminCredential"]["credential"]
-        .as_str()
-        .expect("credential");
-    let output = run_with_secret(
-        Command::new(&cli)
-            .args(["login", "--credential-id", credential_id])
-            .env("MYRLET_HOME", operator_home)
-            .env("MYRLET_HUB_URL", hub_url)
-            .env_remove("MYRLET_CREDENTIAL_MODE")
-            .env_remove("MYRLET_ADMIN_TOKEN"),
-        credential,
-    );
-    assert!(
-        output.status.success(),
-        "auth login did not complete: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-/// The `myrlet` CLI next to the test's `hub` binary.
-#[allow(dead_code)]
-fn binaries_myrlet() -> PathBuf {
-    let hub = PathBuf::from(env!("CARGO_BIN_EXE_hub"));
-    hub.parent()
-        .expect("bin dir")
-        .join(format!("myrlet{}", std::env::consts::EXE_SUFFIX))
-}
-
 /// Write the operator's stored Admin credential file (`0600`) for the seeded credential.
 fn write_admin_credentials_file(home: &Path, hub_url: &str) {
     let record = serde_json::json!({

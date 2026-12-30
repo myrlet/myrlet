@@ -1,6 +1,4 @@
-#![allow(unused_imports)]
-
-use crate::common::{self, *};
+use crate::common::*;
 
 #[tokio::test]
 async fn unsupported_methods_return_json_and_advertise_allowed_methods() {

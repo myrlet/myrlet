@@ -1,6 +1,4 @@
 //! In-process axum stub Hub used by the CLI integration tests.
-#![allow(unused_imports)]
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::ExitCode;

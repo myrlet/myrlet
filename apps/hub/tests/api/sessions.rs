@@ -1,6 +1,4 @@
-#![allow(unused_imports)]
-
-use crate::common::{self, *};
+use crate::common::*;
 
 async fn assert_wss_unauthorized(hub: &Hub, token: &str, context: &str) {
     match hub.connect_with(token).await {

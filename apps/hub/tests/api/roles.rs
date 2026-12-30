@@ -1,7 +1,5 @@
 //! Role (Task Blueprint) CRUD authorization and submit-time resolution over HTTP.
 
-#![allow(unused_imports)]
-
 use crate::common::{self, *};
 
 async fn put(hub: &Hub, path: &str, token: &str, body: &str) -> (u16, Value) {

@@ -4,13 +4,11 @@
 //! These cases assert HTTP status, cookie attributes, same-origin enforcement, and the
 //! SSE revalidation contract. Store tests own the underlying serialization semantics.
 
-#![allow(unused_imports)]
-
 use std::time::{Duration, Instant};
 
 use axum::http::header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE};
 
-use crate::common::{self, *};
+use crate::common::*;
 
 #[tokio::test]
 async fn health_is_public_and_reports_liveness() {
