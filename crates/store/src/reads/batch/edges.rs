@@ -20,7 +20,7 @@ pub(super) struct DependencyEdges {
     pub blocked_by: HashMap<TaskId, Vec<BlockingDependency>>,
 }
 
-fn edge_sql(count: usize) -> String {
+pub(in crate::reads) fn edge_sql(count: usize) -> String {
     format!(
         "SELECT d.task_id, d.depends_on_task_id, d.condition, t.id, t.status, \
                 EXISTS(SELECT 1 FROM task_rounds r \
@@ -105,10 +105,4 @@ pub(super) fn load_edges(conn: &Connection, ids: &[TaskId]) -> Result<Dependency
         }
     }
     Ok(edges)
-}
-
-/// `EXPLAIN QUERY PLAN` for the batched dependency-edge statement.
-#[cfg(test)]
-pub(super) fn explain_edges(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {}", edge_sql(1)))
 }
