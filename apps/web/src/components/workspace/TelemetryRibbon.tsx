@@ -101,10 +101,10 @@ function TelemetryDetails({ mix, tasks, scope, stale, onManageWorkers }: Telemet
   return <>
     {stale && <p className="telemetry-stale">Showing last reported data</p>}
     <section>
-      <div className="flex items-center justify-between gap-2">
-        <h2>All schedulable Workers</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="whitespace-nowrap">All schedulable Workers</h2>
         {onManageWorkers && (
-          <PopoverClose render={<Button size="sm" variant="ghost" />} onClick={onManageWorkers}>
+          <PopoverClose render={<Button size="sm" variant="ghost" className="whitespace-nowrap" />} onClick={onManageWorkers}>
             Manage workers <ArrowUpRight size={12} aria-hidden />
           </PopoverClose>
         )}

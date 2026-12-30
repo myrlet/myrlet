@@ -15,8 +15,8 @@ import type {
 
 export const workers = {
   /** One Worker's detail, inventory, and the Task IDs it could claim next. */
-  async getWorker(workerId: string): Promise<WorkerDetail> {
-    return json(this.baseUrl, "GET", `/v1/workers/${encodeURIComponent(workerId)}`);
+  async getWorker(workerId: string, signal?: AbortSignal): Promise<WorkerDetail> {
+    return json(this.baseUrl, "GET", `/v1/workers/${encodeURIComponent(workerId)}`, { signal });
   },
 
   /** Update a Worker's permission tier or display name (Admin only). */
@@ -45,8 +45,8 @@ export const workers = {
   },
 
   /** The Admin-managed capability list, available to any authenticated tier. */
-  async listCapabilities(): Promise<CapabilityListResponse> {
-    return json(this.baseUrl, "GET", "/v1/capabilities");
+  async listCapabilities(signal?: AbortSignal): Promise<CapabilityListResponse> {
+    return json(this.baseUrl, "GET", "/v1/capabilities", { signal });
   },
 
   /** Add one capability; a duplicate name returns `409`. */

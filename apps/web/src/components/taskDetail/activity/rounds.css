@@ -24,11 +24,22 @@
   white-space: nowrap;
 }
 .activity-round-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--status-finished-fg);
   flex: none;
+}
+.activity-unattributed {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.activity-unattributed > span {
+  display: block;
+  padding-inline-start: var(--space-4);
+  font-size: var(--type-meta);
+  font-weight: 500;
+  color: var(--text-muted);
 }
 .activity-round-turn[data-open] .activity-round-dot { background: var(--status-running-fg); }
 .activity-round-turn[data-has-errors] .activity-round-dot { background: var(--status-cancelled-fg); }
@@ -81,7 +92,7 @@
   align-items: baseline;
   gap: 6px;
   margin: var(--space-half) 0 0;
-  padding-inline-start: calc(7px + var(--space-2));
+  padding-inline-start: calc(8px + var(--space-2));
   color: var(--text-muted);
   font-size: var(--type-fact);
   line-height: 1.45;
@@ -98,7 +109,7 @@
 .activity-round-outcome {
   margin: 0;
   overflow-wrap: anywhere;
-  padding-inline-start: calc(7px + var(--space-2));
+  padding-inline-start: calc(8px + var(--space-2));
   color: var(--text-primary);
   font-size: var(--type-body);
   line-height: 1.6;
@@ -123,7 +134,7 @@
   .activity-round-more-link { min-height: var(--workbench-control-min); }
 }
 .activity-round-trace {
-  padding-inline-start: calc(7px + var(--space-2));
+  padding-inline-start: calc(8px + var(--space-2));
 }
 .activity-trace-bar {
   display: flex;
@@ -172,7 +183,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  margin-inline-start: calc(7px + var(--space-2));
+  margin-inline-start: calc(8px + var(--space-2));
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border-subtle);
   background: var(--bg-well);

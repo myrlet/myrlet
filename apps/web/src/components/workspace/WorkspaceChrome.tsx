@@ -16,7 +16,7 @@ import type { WorkspaceProjection } from "../../model/workspaceMode";
 import { isSettingsSection } from "./useWorkspaceUrl";
 import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland } from "../CanvasIslands";
-import { useDispatchFacts } from "../../state/DispatchContext";
+import { useDispatchSelector } from "../../state/DispatchContext";
 import { slotMix } from "../../model/dispatch";
 import { formatCount } from "../../format";
 import { Kbd } from "../Kbd";
@@ -119,7 +119,7 @@ export function WorkspaceChrome({
   const isolated = useWorkspaceStore((s) => s.isolated);
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
-  const { tasks } = useDispatchFacts();
+  const tasks = useDispatchSelector((s) => s.tasks);
   const mix = useMemo(() => slotMix(workers, tasks), [workers, tasks]);
   const fleet = useMemo(() => fleetSummary(workers, mix, connection), [workers, mix, connection]);
   const nonHealthy = connection !== "connected";

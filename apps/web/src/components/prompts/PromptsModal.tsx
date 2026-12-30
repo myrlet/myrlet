@@ -85,7 +85,7 @@ export function PromptsModal({
                 discard.close();
               }}
             >
-              Discard &amp; close
+              Discard
             </Button>
           </div>
         </div>

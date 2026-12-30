@@ -1,5 +1,5 @@
 import "../styles/workspace-shell.css";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { DispatchProvider } from "../state/DispatchContext";
 import { useSpaceFeed } from "../state/useSpaceFeed";
@@ -65,13 +65,13 @@ export function AuthenticatedWorkspace({
   const openInbox = useWorkspaceStore((s) => s.openInbox);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const { reading, clearSelection, open: openTask } = navigation;
-  const [previewTask, setPreviewTask] = useState<string | null>(null);
   const [inboxTaskContext, setInboxTaskContext] = useState<{ returnFocusRef: RefObject<HTMLButtonElement | null>; question?: string } | null>(null);
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
   const chatTriggerRef = useRef<HTMLButtonElement>(null);
   const docsTriggerRef = useRef<HTMLButtonElement>(null);
-  const [editingDocument, setEditingDocument] = useState(false);
-  const [documentsFullscreen, setDocumentsFullscreen] = useState(false);
+  const setPreviewTask = useWorkspaceStore((s) => s.setPreviewTask);
+  const setEditingDocument = useWorkspaceStore((s) => s.setEditingDocument);
+  const setDocumentsFullscreen = useWorkspaceStore((s) => s.setDocumentsFullscreen);
   const copyText = useWorkspaceNotices({
     notificationAlerts: hub.notificationAlerts ?? [], announcedNotifications, notify, inboxEnabled, openInbox, openTask,
   });
@@ -159,11 +159,10 @@ export function AuthenticatedWorkspace({
   const { rotateWorker, revokeWorker, approveWorker, updateWorker } =
     useWorkerCommandNotices(hub, notify);
 
-  useWorkspaceUrl({
-    tasks, navigation, projection, currentSpace, surface,
-    activeMsgId: surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined,
-    actions: { changeSpace, openOverlay, setLayoutMode: setProjection, openInbox, closeSurface, clearSelection },
-  });
+  const urlActions = useMemo(
+    () => ({ changeSpace, openOverlay, setLayoutMode: setProjection, openInbox, closeSurface, clearSelection }),
+    [changeSpace, openOverlay, setProjection, openInbox, closeSurface, clearSelection],
+  );
   useWorkspaceShortcuts({ atlasRef, selectProjection, historyOpen, filterApplied: statuses.size > 0, clearFilter, clearWorkspace: clearSelection });
 
   // Keep the originating reader mounted underneath the inspector so its tab,
@@ -249,6 +248,15 @@ export function AuthenticatedWorkspace({
     >
       <DispatchProvider client={hub.clientRef.current} tasks={tasks} noticeTasks={model.scopedTasks} feed={feed} connected={connection === "connected"} inspect={inspect} byWorker={viewingSlots}>
       <ActivityUiCacheProvider>
+        <WorkspaceUrlSync
+          tasks={tasks}
+          navigation={navigation}
+          projection={projection}
+          currentSpace={currentSpace}
+          surface={surface}
+          activeMsgId={surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined}
+          actions={urlActions}
+        />
         <div
           className="workspace-root"
           data-modal-open={hasModalOpen ? "true" : undefined}
@@ -257,7 +265,7 @@ export function AuthenticatedWorkspace({
           data-history-open={historyOpen ? "true" : undefined}
         >
           {/* Drafts can only be left through the document's guarded close action. */}
-          <div className="contents" inert={editingDocument || undefined}>
+          <EditingDocumentInertShell>
             <a className="workspace-skip button" href="#workspace-content" onClick={event => {
               event.preventDefault();
               stage.current?.focus({ preventScroll: true });
@@ -303,11 +311,10 @@ export function AuthenticatedWorkspace({
                 showAttention={projection === "topology" && surface !== "documents" && !historyOpen}
               />
             </div>
-          </div>
+          </EditingDocumentInertShell>
           <main id="workspace-content" ref={stage} tabIndex={-1} className="workspace-stage" aria-label="Workspace">
             {/* Keep the drawer's inert target stable when switching Spaces. */}
-            <div className="workspace-split" data-view="board" data-projection={projection}
-              inert={(surface === "documents" && documentsFullscreen) || undefined}>
+            <DocumentFullscreenSplit projection={projection}>
               <div className="workspace-task-surface">
                 <AtlasEmptyScope value={atlasEmptyScopeValue}>
                   {/* Local camera, minimap search, staging and cursor belong to one Space. */}
@@ -317,7 +324,6 @@ export function AuthenticatedWorkspace({
                     historyOnly={historyOnly}
                     historyOpen={historyOpen}
                     onHistoryOpenChange={setHistoryOpen}
-                    previewTask={surface === "inbox" ? previewTask : null}
                     model={model}
                     reading={reading}
                     openTask={openTask}
@@ -329,7 +335,7 @@ export function AuthenticatedWorkspace({
                   />
                 </AtlasEmptyScope>
               </div>
-            </div>
+            </DocumentFullscreenSplit>
             <Suspense fallback={loading}>
               {chatOpen && (
                 <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
@@ -386,5 +392,24 @@ export function AuthenticatedWorkspace({
       </ActivityUiCacheProvider>
       </DispatchProvider>
     </TaskCardFactsProvider>
+  );
+}
+
+function WorkspaceUrlSync(props: Parameters<typeof useWorkspaceUrl>[0]) {
+  useWorkspaceUrl(props);
+  return null;
+}
+
+function EditingDocumentInertShell({ children }: { children: ReactNode }) {
+  const editingDocument = useWorkspaceStore((s) => s.editingDocument);
+  return <div className="contents" inert={editingDocument || undefined}>{children}</div>;
+}
+
+function DocumentFullscreenSplit({ projection, children }: { projection: string; children: ReactNode }) {
+  const inert = useWorkspaceStore((s) => s.surface?.kind === "documents" && s.documentsFullscreen);
+  return (
+    <div className="workspace-split" data-view="board" data-projection={projection} inert={inert || undefined}>
+      {children}
+    </div>
   );
 }

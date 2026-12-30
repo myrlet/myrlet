@@ -23,6 +23,41 @@
 }
 .grouped-toolbar .button { margin-inline-start: auto; }
 .grouped-toolbar .button[aria-pressed=true] { color: var(--accent); background: var(--bg-selected); }
+.grouped-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--workbench-control-min);
+  padding-inline: var(--space-2);
+  margin-inline-start: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  min-width: 160px;
+  max-width: 240px;
+}
+.grouped-search:focus-within { border-color: var(--focus-ring); color: var(--text-primary); }
+.grouped-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: var(--type-fact) var(--font-sans);
+  outline: none;
+}
+.grouped-search-clear {
+  display: inline-grid;
+  place-items: center;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.grouped-search-clear:hover { color: var(--text-primary); background: var(--bg-hover); }
 .grouped-tasks .worker-slots-view { padding-block: 0; }
 .grouped-body {
   position: relative;
@@ -186,15 +221,15 @@
 }
 /* Keep the Task, status and measured time as the last three columns on phones. */
 @media (max-width: 1024px) {
-  .grouped-grid, [data-group] .grouped-grid { grid-template-columns: 88px minmax(0, 1fr) 92px minmax(0, 15%) 76px 88px; gap: var(--space-2); }
-  [data-group=status] .grouped-grid { grid-template-columns: 16px minmax(0, 1fr) 92px minmax(0, 15%) 76px 88px; }
+  .grouped-grid, [data-group] .grouped-grid { grid-template-columns: 88px minmax(0, 1fr) 104px minmax(0, 15%) 76px 88px; gap: var(--space-3); }
+  [data-group=status] .grouped-grid { grid-template-columns: 16px minmax(0, 1fr) 104px minmax(0, 15%) 76px 88px; }
   .grouped-grid :is(.grouped-role, .grouped-model, .grouped-output, .grouped-rounds, .grouped-tokens) { display: none; }
 }
 @media (max-width: 640px) {
   .grouped-grid, [data-group] .grouped-grid { grid-template-columns: 84px minmax(0, 1fr) 72px; }
   [data-group=status] .grouped-grid { grid-template-columns: 16px minmax(0, 1fr) 72px; }
   .grouped-grid :is(.grouped-progress, .grouped-progress-col, .grouped-worker, .grouped-slot, .grouped-tag),
-  .grouped-grid > :last-child, .grouped-toolbar .button .control-content > span { display: none; }
+  .grouped-grid > :last-child, .grouped-toolbar .button .control-content > span, .grouped-search { display: none; }
   .grouped-toolbar .projection-switch-btn { padding-inline: var(--space-2); }
   .grouped-task-row .grouped-active { font-size: var(--type-meta); }
 }

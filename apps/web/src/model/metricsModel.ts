@@ -97,12 +97,13 @@ function share<T extends Observation>(all: T[], included: (item: T) => boolean) 
 }
 
 const role = (t: MetricTask) => t.role?.trim() || "Unspecified";
+const DEV_ROLES = new Set(["dev", "dev-codex", "backend", "ui", "frontend", "fullstack"]);
 export function metricsModel(tasks: MetricTask[], messages: Pick<SpaceMessage, "deliveries">[] | null) {
   const finished = tasks.filter(t => t.status === "finished");
   const timed = finished.flatMap(timing).sort((a, b) => b.wait - a.wait);
-  // These two declared roles are the report's development cohort. Long sessions
-  // in any other role (including standing review) are not evidence of rework.
-  const dev = finished.filter(t => ["dev", "dev-codex"].includes(role(t)) && t.rounds.observed > 0).map(cost);
+  // Implementation roles are the report's development cohort. Standing review
+  // or audit sessions are not evidence of rework.
+  const dev = finished.filter(t => DEV_ROLES.has(role(t)) && t.rounds.observed > 0).map(cost);
   const rounds = group(tasks.filter(t => t.rounds.settled > 0), role).flatMap(([name, rows]) => escalation(name, rows));
   const devRounds = sum(dev.map(t => t.task.rounds.settled));
   const incremental = share(dev.flatMap(t => t.rounds), r => r.number >= 3);

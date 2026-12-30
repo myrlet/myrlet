@@ -6,7 +6,7 @@ import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
 import { cardRelationState, dependencyPeersOf } from "../../model/taskDependencyHighlight";
 import { holdsClaim } from "../../model/taskState";
-import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
+import { useObserveCard, useTaskPresentation } from "../../state/TaskCardFacts";
 import { TaskCardStatus } from "../StatusBadge";
 import { formatCompactDateTime, slotLabel } from "../../format";
 import { taskCardAriaParts } from "../TaskCard";
@@ -35,7 +35,7 @@ function StagingTaskRow({
   onOpen: () => void;
 }) {
   const presentation = useTaskPresentation(task);
-  const { observeCard } = useTaskCardFacts();
+  const observeCard = useObserveCard();
   const slot = slotLabel(task.slotId);
   const reason = task.status === "draft"
     ? "Manual trigger"

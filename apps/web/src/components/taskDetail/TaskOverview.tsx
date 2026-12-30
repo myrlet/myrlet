@@ -63,9 +63,6 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
           )}
         </div>
       )}
-      {rounds.length >= 2 && <RoundComparison key={`rounds:${task.id}`} rounds={rounds} task={task} open={openActivity}
-        autoExpand={!hasOutput && !result && !waiting && !error && !draft && !held && !queued &&
-          task.status !== "cancelled" && task.status !== "failed"} />}
       {hasOutput ? <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
         : !draft && !held && !queued && (
           error ? <p role="alert">{error} <button className="task-section-link" onClick={retry}>Retry</button></p>
@@ -77,6 +74,10 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
               <p className="text-muted" role="status">{waiting ? "Loading round result…" : empty}</p>
             )
         )}
+
+      {rounds.length >= 2 && <RoundComparison key={`rounds:${task.id}`} rounds={rounds} task={task} open={openActivity}
+        autoExpand={!hasOutput && !result && !waiting && !error && !draft && !held && !queued &&
+          task.status !== "cancelled" && task.status !== "failed"} />}
 
       {!hasOutput && !draft && !held && !queued && task.activityCount > 0 && (
         <button className="task-section-link self-start" onClick={() => openActivity()}>

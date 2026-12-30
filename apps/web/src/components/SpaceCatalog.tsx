@@ -93,8 +93,10 @@ export function SpaceCatalog({
                   ) : (
                     <>
                       <span className="settings-row-name">
-                        {space.name}{" "}
-                        <span className="mono text-muted">{space.id}</span>
+                        {space.name}
+                        {space.name.toLowerCase() !== space.id.toLowerCase() && (
+                          <>{" "}<span className="mono text-muted">{space.id}</span></>
+                        )}
                         {isGeneral && <span className="lane-count">Default</span>}
                         {taskCountsBySpace && (
                           <span className="lane-count tabular">
@@ -128,6 +130,7 @@ export function SpaceCatalog({
                     <>
                       <Button
                         variant="ghost"
+                        size="sm"
                         onClick={(event) => {
                           renameTrigger.current = event.currentTarget;
                           deletion.close();
@@ -140,6 +143,7 @@ export function SpaceCatalog({
                       {!isGeneral && (
                         <Button
                           variant="ghost"
+                          size="sm"
                           onClick={(event) => {
                             deletion.open(space.id, event.currentTarget);
                           }}

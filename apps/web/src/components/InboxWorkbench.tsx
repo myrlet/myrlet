@@ -1,5 +1,5 @@
 import "./inbox.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowUpRight, Info, MessageSquare } from "lucide-react";
 import type { InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
@@ -223,12 +223,35 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     return () => onTaskContextChange?.(null);
   }, [onTaskContextChange, activeQuestion]);
 
-  function select(id: string, activate: boolean, focus = false) {
+  const select = useCallback((id: string, activate: boolean, focus = false) => {
     setTargetTask(null);
     setSelected(id);
     setOpen(activate ? id : null);
     focusNext.current = focus;
-  }
+  }, []);
+  const taskSpaceById = useMemo(() => new Map(tasks.map((t) => [t.id, t.spaceId])), [tasks]);
+  const handleQuickRead = useCallback((message: InboxMessage, button: HTMLButtonElement) => {
+    if (!canWrite) return;
+    if (filter === "Unread") {
+      quickRead.current = button;
+      setOpen(null);
+    }
+    void toggleRead(message);
+  }, [canWrite, filter, toggleRead]);
+  const handleRetryRead = useCallback((message: InboxMessage) => {
+    if (!canWrite) return;
+    void toggleRead(message);
+  }, [canWrite, toggleRead]);
+  const handleAnswer = useCallback((message: InboxMessage, payload: Parameters<NonNullable<InboxProp["answerMessage"]>>[1]) => {
+    if (!canWrite || !answerMessage) return;
+    select(message.id, true);
+    void answerMessage(message, payload);
+  }, [canWrite, answerMessage, select]);
+  const handleOpenTaskLink = useCallback((id: string, taskId: string, button: HTMLButtonElement) => {
+    taskLink.current = button;
+    select(id, true);
+    onOpenTask(taskId);
+  }, [select, onOpenTask]);
   function changeFilter(next: Filter) {
     paging.current = null;
     setTargetTask(null);
@@ -312,95 +335,44 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
       <FilterResults ref={switchMotion} scroll={list} empty={!current}
         ready={connected && inbox.ready !== false && !error && !findOlder && !loading && !taskOpen}>
         {visible.map(({ message, markdown, state, preview }) => {
-          const { id, taskId, senderWorkerId, createdAtMs } = message;
+          const { id, taskId, senderWorkerId } = message;
           const active = id === open;
+          const isCurrent = current?.message.id === id;
           const title = titles.get(taskId) || taskId;
           const worker = machines.get(senderWorkerId);
-          const name = worker ? workerLabel(worker) : `Worker ${senderWorkerId.slice(-5)}`;
           const unread = message.readAtMs === null;
           const decision = decisionAction?.id === id ? decisionAction : null;
           const marking = marker?.id === id && !marker.error;
           const markerError = marker?.id === id && marker.read === unread && marker.error;
-          return <div key={id} className="inbox-item" data-open={active || undefined} data-state={state}
-            onFocus={event => {
-              if (!active && event.target.closest(".inbox-content")) select(id, true);
-            }}>
-            <button type="button" className="inbox-row" data-message="" data-unread={unread || undefined}
-              aria-current={current?.message.id === id || undefined} tabIndex={current?.message.id === id ? 0 : -1}
-              aria-label={`${unread ? "Unread · " : ""}${state ?? "Notice"} · ${name} · ${preview} · ${title}`}
-              onClick={() => select(id, !active, active)}>
-              <span className="inbox-byline">
-                <span className="inbox-state">{state ?? "Notice"}</span>
-                <WorkerMark id={senderWorkerId} label={name} osFamily={worker && workerOsFamily(worker)} />
-                <span className="truncate" title={senderWorkerId}>{name}</span>
-                <time className="tabular" title={formatTimestamp(createdAtMs)}>{formatCompactDateTime(createdAtMs)}</time>
-              </span>
-            </button>
-            <article className="inbox-content" aria-label="Message content">
-              <div className="inbox-source">
-                <button type="button" className="inbox-task" aria-label={`Open task ${title}`} title={taskId} onClick={event => {
-                  taskLink.current = event.currentTarget;
-                  select(id, true);
-                  onOpenTask(taskId);
-                }}>
-                  <span><b>#{taskId.slice(-6)}</b> {title}</span><ArrowUpRight size={13} aria-hidden />
-                </button>
-                {onOpenChat && (
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Open in Space Chat"
-                    title="Open in Space Chat"
-                    onClick={() => onOpenChat(id, tasks.find(t => t.id === taskId)?.spaceId)}
-                  >
-                    <MessageSquare size={14} aria-hidden />
-                  </button>
-                )}
-                <Popover label="Message details" className="inbox-details" trigger={
-                  <button type="button" className="icon-button" aria-label="Message details"><Info size={14} /></button>
-                }>
-                  <strong>{title}</strong>
-                  <dl className="context-values">
-                    <div><dt>Task</dt><dd className="mono">{taskId}</dd></div>
-                    <div><dt>Worker</dt><dd>{name}</dd></div>
-                    <div><dt>Worker ID</dt><dd className="mono">{senderWorkerId}</dd></div>
-                    <div><dt>Sent</dt><dd>{formatTimestamp(createdAtMs)}</dd></div>
-                    <div><dt>Shared status</dt><dd>{message.readAtMs === null ? "Unread" : `Read ${formatTimestamp(message.readAtMs)}`}</dd></div>
-                  </dl>
-                </Popover>
-              </div>
-              <MessageBody markdown={markdown} />
-              {!readOnly && <button type="button" className="inbox-quick-read" disabled={!connected}
-                aria-disabled={busy || undefined} aria-busy={marking || undefined}
-                onClick={event => {
-                  if (!canWrite) return;
-                  if (filter === "Unread") {
-                    quickRead.current = event.currentTarget;
-                    setOpen(null);
-                  }
-                  void toggleRead(message);
-                }}>{marking ? "Updating shared status…" : unread ? "Mark read for all" : "Mark unread for all"}</button>}
-              {markerError && <p className="inbox-marker-error alert alert-error" role="alert">{markerError}
-                <button type="button" className="bench-copy" disabled={!canWrite} onClick={() => void toggleRead(message)}>Retry</button>
-              </p>}
-              {message.decision && (
-                readOnly && !message.answer && message.withdrawnAtMs == null ? (
-                  <div className="inbox-decision-receipt" role="status">
-                    <span className="inbox-decision-meta">Pending decision · read-only session</span>
-                    <p className="text-muted">Sign in with a writable admin session to answer this decision.</p>
-                  </div>
-                ) : (
-                  <InboxDecision message={message} title={title} drafts={drafts} disabled={!canWrite || !answerMessage}
-                    submitting={decision?.kind === "answer" && !decision.error} error={decision?.error}
-                    onAnswer={payload => {
-                      if (!canWrite || !answerMessage) return;
-                      select(id, true);
-                      void answerMessage(message, payload);
-                    }} />
-                )
-              )}
-            </article>
-          </div>;
+          return (
+            <InboxItemRow
+              key={id}
+              message={message}
+              markdown={markdown}
+              state={state}
+              preview={preview}
+              active={active}
+              isCurrent={isCurrent}
+              title={title}
+              worker={worker}
+              spaceId={taskSpaceById.get(taskId)}
+              readOnly={readOnly}
+              connected={connected}
+              busy={busy}
+              canWrite={canWrite}
+              hasAnswerMessage={Boolean(answerMessage)}
+              decision={decision}
+              marking={marking}
+              markerError={markerError}
+              drafts={drafts}
+              onSelect={select}
+              onOpenTaskLink={handleOpenTaskLink}
+              onOpenChat={onOpenChat}
+              onQuickRead={handleQuickRead}
+              onRetryRead={handleRetryRead}
+              onAnswer={handleAnswer}
+            />
+          );
         })}
         {!current && !error && (!connected ? (
           <p className="inbox-empty" role="status">Waiting for the Hub to reconnect.</p>
@@ -429,3 +401,162 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     </nav>
   </WorkspaceDrawer>;
 }
+
+const InboxItemRow = memo(function InboxItemRow({
+  message,
+  markdown,
+  state,
+  preview,
+  active,
+  isCurrent,
+  title,
+  worker,
+  spaceId,
+  readOnly,
+  connected,
+  busy,
+  canWrite,
+  hasAnswerMessage,
+  decision,
+  marking,
+  markerError,
+  drafts,
+  onSelect,
+  onOpenTaskLink,
+  onOpenChat,
+  onQuickRead,
+  onRetryRead,
+  onAnswer,
+}: {
+  message: InboxMessage;
+  markdown: string;
+  state: string | null;
+  preview: string;
+  active: boolean;
+  isCurrent: boolean;
+  title: string;
+  worker: WorkerRecord | undefined;
+  spaceId: string | undefined;
+  readOnly?: boolean;
+  connected: boolean;
+  busy: boolean;
+  canWrite: boolean;
+  hasAnswerMessage: boolean;
+  decision: InboxProp["decisionAction"] | null;
+  marking: boolean;
+  markerError: string | false | undefined;
+  drafts: Map<string, DecisionDraft>;
+  onSelect: (id: string, activate: boolean, focus?: boolean) => void;
+  onOpenTaskLink: (id: string, taskId: string, button: HTMLButtonElement) => void;
+  onOpenChat?: (messageId: string, spaceId?: string) => void;
+  onQuickRead: (message: InboxMessage, button: HTMLButtonElement) => void;
+  onRetryRead: (message: InboxMessage) => void;
+  onAnswer: (message: InboxMessage, payload: Parameters<NonNullable<InboxProp["answerMessage"]>>[1]) => void;
+}) {
+  const { id, taskId, senderWorkerId, createdAtMs } = message;
+  const name = worker ? workerLabel(worker) : `Worker ${senderWorkerId.slice(-5)}`;
+  const unread = message.readAtMs === null;
+  return (
+    <div
+      className="inbox-item"
+      data-open={active || undefined}
+      data-state={state}
+      onFocus={event => {
+        if (!active && event.target.closest(".inbox-content")) onSelect(id, true);
+      }}
+    >
+      <button
+        type="button"
+        className="inbox-row"
+        data-message=""
+        data-unread={unread || undefined}
+        aria-current={isCurrent || undefined}
+        tabIndex={isCurrent ? 0 : -1}
+        aria-label={`${unread ? "Unread · " : ""}${state ?? "Notice"} · ${name} · ${preview} · ${title}`}
+        onClick={() => onSelect(id, !active, active)}
+      >
+        <span className="inbox-byline">
+          <span className="inbox-state">{state ?? "Notice"}</span>
+          <WorkerMark id={senderWorkerId} label={name} osFamily={worker && workerOsFamily(worker)} />
+          <span className="truncate" title={senderWorkerId}>{name}</span>
+          <time className="tabular" title={formatTimestamp(createdAtMs)}>{formatCompactDateTime(createdAtMs)}</time>
+        </span>
+      </button>
+      <article className="inbox-content" aria-label="Message content">
+        <div className="inbox-source">
+          <button
+            type="button"
+            className="inbox-task"
+            aria-label={`Open task ${title}`}
+            title={taskId}
+            onClick={event => onOpenTaskLink(id, taskId, event.currentTarget)}
+          >
+            <span><b>#{taskId.slice(-6)}</b> {title}</span><ArrowUpRight size={13} aria-hidden />
+          </button>
+          {onOpenChat && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Open in Space Chat"
+              title="Open in Space Chat"
+              onClick={() => onOpenChat(id, spaceId)}
+            >
+              <MessageSquare size={14} aria-hidden />
+            </button>
+          )}
+          <Popover label="Message details" className="inbox-details" trigger={
+            <button type="button" className="icon-button" aria-label="Message details"><Info size={14} /></button>
+          }>
+            <strong>{title}</strong>
+            <dl className="context-values">
+              <div><dt>Task</dt><dd className="mono">{taskId}</dd></div>
+              <div><dt>Worker</dt><dd>{name}</dd></div>
+              <div><dt>Worker ID</dt><dd className="mono">{senderWorkerId}</dd></div>
+              <div><dt>Sent</dt><dd>{formatTimestamp(createdAtMs)}</dd></div>
+              <div><dt>Shared status</dt><dd>{message.readAtMs === null ? "Unread" : `Read ${formatTimestamp(message.readAtMs)}`}</dd></div>
+            </dl>
+          </Popover>
+        </div>
+        <MessageBody markdown={markdown} />
+        {!readOnly && (
+          <button
+            type="button"
+            className="inbox-quick-read"
+            disabled={!connected}
+            aria-disabled={busy || undefined}
+            aria-busy={marking || undefined}
+            onClick={event => onQuickRead(message, event.currentTarget)}
+          >
+            {marking ? "Updating shared status…" : unread ? "Mark read for all" : "Mark unread for all"}
+          </button>
+        )}
+        {markerError && (
+          <p className="inbox-marker-error alert alert-error" role="alert">
+            {markerError}
+            <button type="button" className="bench-copy" disabled={!canWrite} onClick={() => onRetryRead(message)}>
+              Retry
+            </button>
+          </p>
+        )}
+        {message.decision && (
+          readOnly && !message.answer && message.withdrawnAtMs == null ? (
+            <div className="inbox-decision-receipt" role="status">
+              <span className="inbox-decision-meta">Pending decision · read-only session</span>
+              <p className="text-muted">Sign in with a writable admin session to answer this decision.</p>
+            </div>
+          ) : (
+            <InboxDecision
+              message={message}
+              title={title}
+              drafts={drafts}
+              disabled={!canWrite || !hasAnswerMessage}
+              submitting={decision?.kind === "answer" && !decision.error}
+              error={decision?.error}
+              onAnswer={payload => onAnswer(message, payload)}
+            />
+          )
+        )}
+      </article>
+    </div>
+  );
+});

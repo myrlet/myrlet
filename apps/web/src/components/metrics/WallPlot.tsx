@@ -1,7 +1,8 @@
 import { useState, type PointerEvent } from "react";
 import type { metricsModel } from "../../model/metricsModel";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { duration, milliseconds } from "./Comparison";
+import { formatCount } from "../../format";
+import { duration } from "./Comparison";
 
 type Rows = ReturnType<typeof metricsModel>["wall"][number]["rows"];
 
@@ -15,7 +16,8 @@ export function WallPlot({ rows }: { rows: Rows }) {
   const max = Math.max(...rows.map(r => r.wall));
   if (!max) return null;
   const height = (ms: number) => 120 * ms / max;
-  const readings = [task.id, `Queue ${milliseconds(queue)}`, `Active ${milliseconds(active)}`, `Wait ${milliseconds(wait)}`];
+  const readings = [task.id, `Queue ${duration(queue)}`, `Active ${duration(active)}`, `Wait ${duration(wait)}`];
+  const ariaReadings = [task.id, `Queue ${formatCount(queue)} ms`, `Active ${formatCount(active)} ms`, `Wait ${formatCount(wait)} ms`];
   function locate(e: PointerEvent<SVGSVGElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     return Math.max(0, Math.min(rows.length - 1, Math.floor((e.clientX - rect.left) * rows.length / rect.width)));
@@ -28,7 +30,7 @@ export function WallPlot({ rows }: { rows: Rows }) {
           <text x="80" y={16 + i * 60} textAnchor="end" key={i}>{duration(v)}</text>)}
       </svg>
       <svg role="slider" tabIndex={0} aria-label="Individual tasks" aria-valuemin={1} aria-valuemax={rows.length}
-        aria-valuenow={index + 1} aria-valuetext={readings.join(" · ")} width="100%" height="144" overflow="visible"
+        aria-valuenow={index + 1} aria-valuetext={ariaReadings.join(" · ")} width="100%" height="144" overflow="visible"
         onPointerMove={e => preview(locate(e))} onPointerLeave={() => preview(undefined)}
         onPointerDown={e => { preview(undefined); pin(rows[locate(e)].task.id); }}
         onFocus={() => preview(undefined)}

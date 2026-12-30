@@ -23,8 +23,8 @@ function timeline(tasks: SnapshotTaskSummary[]) {
 }
 const sample = { clock: 100, connected: true };
 vi.mock("../../state/TaskClockContext", () => ({ useTaskClock: () => sample.clock }));
-vi.mock("../../state/DispatchContext", () => ({
-  useDispatchFacts: () => {
+vi.mock("../../state/DispatchContext", () => {
+  const useDispatchFacts = () => {
     const [timelineWindow, setTimelineWindow] = useState("auto");
     return { connected: sample.connected, timelineWindow, setTimelineWindow, byId: new Map(),
       observations: new Map<string, { rounds: readonly SampleRound[] }>([
@@ -38,8 +38,12 @@ vi.mock("../../state/DispatchContext", () => ({
         ["idle", { rounds: [{ number: 1, startedAtMs: 100, endedAtMs: 200, reason: "idle" }] }],
       ]),
     };
-  },
-}));
+  };
+  return {
+    useDispatchFacts,
+    useDispatchSelector: (selector: (state: ReturnType<typeof useDispatchFacts>) => unknown) => selector(useDispatchFacts()),
+  };
+});
 
 afterEach(() => { cleanup(); sample.clock = 100; sample.connected = true; });
 

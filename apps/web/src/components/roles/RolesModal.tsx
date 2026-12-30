@@ -10,6 +10,8 @@ import { MasterDetail } from "../../shared/ui/PanelLayout";
 import { SettingsDialog, PropertyList, revealSettingsSelection } from "../../shared/ui/SettingsDialog";
 import { CommandBlock } from "../CommandBlock";
 
+const rolesSessionCache = new WeakMap<HubClient, RoleRecord[]>();
+
 export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, onCopyText, onInspectPrompts }: {
   clientRef: RefObject<HubClient | null>;
   returnFocusRef?: RefObject<HTMLButtonElement | null>;
@@ -22,8 +24,11 @@ export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, on
   const closeRef = useRef<HTMLButtonElement>(null);
   const promptLink = useRef<HTMLButtonElement>(null);
   const [version, refresh] = useState(0);
-  const [{ roles, loading, error }, setCatalog] = useState({ roles: [] as RoleRecord[], loading: true, error: "" });
   const client = clientRef.current;
+  const [{ roles, loading, error }, setCatalog] = useState(() => {
+    const cached = client ? rolesSessionCache.get(client) : undefined;
+    return { roles: cached ?? ([] as RoleRecord[]), loading: !cached, error: "" };
+  });
   useEffect(() => {
     if (!client) {
       setCatalog({ roles: [], loading: false, error: "Roles are unavailable without a Hub connection." });
@@ -31,9 +36,12 @@ export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, on
     }
     const controller = new AbortController();
     const { signal } = controller;
-    setCatalog(previous => ({ ...previous, loading: true, error: "" }));
+    setCatalog(previous => ({ ...previous, loading: previous.roles.length === 0, error: "" }));
     void client.listRoles(signal).then(({ roles }) => {
-      if (!signal.aborted) setCatalog({ roles, loading: false, error: "" });
+      if (!signal.aborted) {
+        rolesSessionCache.set(client, roles);
+        setCatalog({ roles, loading: false, error: "" });
+      }
     }).catch(err => {
       if (signal.aborted) return;
       const error = err instanceof HubApiError && err.status === 404
