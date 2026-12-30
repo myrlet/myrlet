@@ -396,6 +396,10 @@ myrlet --json finish "$task_id"
 
 ### 读取简报
 
+首次接入时，使用具备全局读取权限的凭据运行 `myrlet brief --space general --json`，将 `general` 换成目标 Space ID。`myrlet brief` 汇总 Hub Prompt、Space 列表、Role 列表和运行统计。指定 `--space` 后还会返回可用的 Space Prompt、Memory 和 Board。未配置的 Space Prompt 以及空白、缺失或无权读取的文档会被省略。
+
+如果已配置 [Owner Agent 章程](prompt-and-role-architecture.md#起步模板owner-agent-章程promptowner)，请在行动前单独运行 `myrlet show prompt:owner`，将章程交给 Owner Agent。
+
 运行一条只读命令获取当前的跨 Space 快照：
 
 ```bash

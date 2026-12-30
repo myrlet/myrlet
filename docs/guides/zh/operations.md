@@ -60,6 +60,8 @@ myrlet --json watch
 
 `stats --usage` 报告任务终态数量（`finished`、`failed`、`cancelled`）、总 Round 数、Token 汇总与缓存命中率、已结算 Round 耗时分位数（`median`、`p90`、`max`）、观测到的工具耗时/调用/错误汇总及工具耗时占比与错误率，以及按 Worker 维度的任务数与 Token 汇总。`--space <id>` 和 `--since <duration|rfc3339>`（例如 `--since 24h` 或 RFC3339 时间戳）按 `createdAtMs` 筛选任务队列；两者都必须搭配 `--usage`。未观测的 Token 保持未知而不是零；空库或空时间窗返回零计数以及 `null` 分位数、工具指标和缓存命中率。`--json` 输出完整的结构化响应。
 
+在 JSON 的 `models` 数组中按**模型 × Harness** 比较用量。每行汇总所有 Worker 上实际报告的同一模型与领取时的 `executorKind` 组合。每个已领取任务计一次，即使尚未开启 Round。耗时中位数只统计已结算的 Round，Token 汇总覆盖所有 Round。模型缺失时，JSON 显示 `null`，文本显示 `unknown`。
+
 Prometheus 抓取 `GET /metrics` 时，通过受保护的 `bearer_token_file` 使用 `readonly` API 凭据。此全局读者也能读取任务内容。指标只公开汇总数据，不含任务或 Worker 标识。
 
 用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。事件带有 `eventSeq` 与 `epochId`；CLI 重连会从最后序列续传，`--after-event <seq>` 可重放仍保留的遗漏事件，而 `resyncRequired` 表示缺口超出内存环形缓冲或 Hub 已重启。行动前仍应通过 HTTP 重新读取当前状态。
@@ -74,7 +76,9 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 ### Topology 画布
 
-用 **Topology** 追踪依赖，拖动画布或缩放查看细节。切换到 **List** 后，使用 **Group by** 按 **Worker**、**Role** 或 **Status**（默认）分组。选择 **Worker → Slots and timeline** 查看槽位占用和时间线。单击任务行或按 `Enter` 打开详情。打开 **Search**（`⌘K` 或 `Ctrl+K`），用方向键选中任务，按 `Shift+Enter` 可定位当前视图中的任务。**History** 中可查看已结束和已归档的任务。
+用 **Topology** 追踪依赖，拖动画布或缩放查看细节。
+
+切换到 **List** 后，使用 **Group by** 按 **Worker**、**Role** 或 **Status**（默认）分组。按 Worker 分组时，任务归入实际领取它的 Worker。按 Role 分组时，未指定角色的任务归入 **No role**。选择 **Worker → Slots and timeline** 查看槽位占用和时间线。单击任务行或按 `Enter` 打开详情。打开 **Search**（`⌘K` 或 `Ctrl+K`），用方向键选中任务，按 `Shift+Enter` 可定位当前视图中的任务。**History** 中可查看已结束和已归档的任务。
 
 拖动空白处或滚动可平移画布，拖动任务卡可调整位置。用双指捏合，或按住 `Ctrl`/`⌘` 滚动即可缩放。按 `0` 恢复到 100%，按 `F` 查看已加载的整张图。移动卡片不会改变任务或依赖关系。
 
@@ -90,7 +94,7 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 拖动画布下方 **History** 的上边缘，或聚焦分隔条后按 `↑`、`↓` 调整高度。`Home` 和 `End` 分别设为最小和最大高度。按 `Enter` 或双击可展开或收起，按 `Escape` 可取消调整或关闭 History。
 
-在任务的 **Overview → Artifacts** 中，点击 **Preview** 查看图片（最多 10 MiB）、Markdown、文本、JSON、CSV、日志或单文件 HTML（最多 2 MiB）。HTML 在隔离沙箱中显示；内置 Hub 的安全策略会阻止内联脚本，交互控件可能不可用。按 `Esc` 或点击关闭按钮返回。超限或不支持的文件仍可点击文件名下载。
+在任务的 **Overview → Artifacts** 中，点击 **Preview** 查看图片（最多 10 MiB）、Markdown、文本、JSON、CSV、日志或单文件 HTML（最多 2 MiB）。HTML 预览沙箱会阻止网络请求。请用 data URL 嵌入图片，并将样式写在文件内。内置 Hub 的安全策略会阻止内联脚本，交互控件可能不可用。按 `Esc` 或点击关闭按钮返回。超限或不支持的文件仍可点击文件名下载。
 
 ### Metrics 工作台
 
@@ -286,4 +290,6 @@ kill -HUP '<worker-pid>'
 
 ## 保持 Hub 与 Worker 一致
 
-预发布版本不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：先排空每个 Worker（执行 `--draining true`，等待 `activeTasks` 变为 `0`），停止 Worker、停止 Hub、备份状态、部署新二进制、先启动 Hub 再启动 Worker，清除 draining，并验证握手以及一个提交的任务被领取、开启 Round 并达到 `finished`。参见[备份与恢复](backup-and-recovery.md)。
+如果只更新已确认兼容的原生 Worker，可按[保持 Harness 运行的重启流程](backup-and-recovery.md#重启兼容的-worker保持-harness-运行)操作。Worker 重连期间，独立 shim 维持现有 Harness 运行。
+
+预发布版本不保证不同版本间的协议兼容性。涉及 Hub、存储结构或兼容性未知的变更时，请按[升级与回滚](backup-and-recovery.md#升级与回滚)排空任务并同步升级。恢复提交前，确认 Worker 已重连，解除 draining，并验证一个测试任务能被领取、开启 Round 并达到 `finished`。
