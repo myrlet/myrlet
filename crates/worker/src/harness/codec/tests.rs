@@ -41,6 +41,28 @@ fn replay_requires_an_open_session_and_resumes_after_seen_rpc_ids() {
 }
 
 #[test]
+fn recovery_checkpoints_round_trip_each_harness_and_capabilities() {
+    for kind in [
+        HarnessKind::Pi,
+        HarnessKind::Claude,
+        HarnessKind::Codex,
+        HarnessKind::Acp,
+    ] {
+        let codec = (kind.harness().codec)();
+        let checkpoint = RecoveryCheckpoint::capture(8192, Some((true, false)), &codec);
+        assert_eq!(checkpoint.offset(), 8192);
+        assert_eq!(checkpoint.kind(), kind);
+        assert_eq!(checkpoint.capabilities(), Some((true, false)));
+
+        let encoded = serde_json::to_vec(&checkpoint).expect("serialize checkpoint");
+        let restored: RecoveryCheckpoint =
+            serde_json::from_slice(&encoded).expect("deserialize checkpoint");
+        assert_eq!(restored, checkpoint);
+        assert_eq!(restored.kind(), kind);
+    }
+}
+
+#[test]
 fn a_late_pre_restart_ack_cannot_accept_a_different_steer() {
     let mut replay = RecoveryCodec::new(HarnessKind::Codex, Path::new("."), None, None);
     replay.decode(&json!({"id":1,"result":{}}));
