@@ -157,6 +157,9 @@
   font: 500 var(--type-meta) var(--font-sans);
   cursor: pointer;
 }
+@media (max-width: 768px) and (any-pointer: coarse) {
+  .chat-participant-select { min-height: var(--workbench-control-min); }
+}
 @container reader (max-width: 420px) {
   .chat-filters { column-gap: var(--space-2); }
   .chat-participant-select { flex: 1 1 10ch; min-width: 10ch; height: var(--control-default); }

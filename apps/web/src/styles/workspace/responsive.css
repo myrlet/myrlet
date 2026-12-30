@@ -54,6 +54,8 @@
 }
 
 @media (max-width: 768px) {
+  .workspace-root { padding-bottom: env(safe-area-inset-bottom); }
+  .history-ledger-toggle { max-height: 100%; }
   .workspace-bar-left { flex: 1 1 auto; }
   .workspace-bar .projection-switch-btn span { display: none; }
   .workspace-bar .projection-switch-btn { min-width: var(--workbench-control-min); min-height: var(--workbench-control-min); }
@@ -70,8 +72,8 @@
 }
 
 @media (max-width: 640px) {
-  /* Scope and filters have their own row; reserve both rows above the canvas and drawers. */
-  .workspace-root { --dock-edge: var(--space-2); --dock-height: calc(2 * var(--workbench-control-min)); }
+  /* Scope and filters have their own row; reserve both rows and the bottom border. */
+  .workspace-root { --dock-edge: var(--space-2); --dock-height: calc(2 * var(--workbench-control-min) + 1px); }
   .workspace-bar { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr 1fr; gap: 0 var(--space-1); }
   .workspace-bar .dock-scope { grid-column: 1 / -1; }
   .workspace-bar-right { max-width: 100%; overflow-x: auto; }

@@ -123,6 +123,9 @@
 .inbox-empty span { font-size: var(--type-fact); }
 .inbox-empty .button { min-height: var(--workbench-row-min); }
 .inbox-more { width: 100%; padding: var(--space-3); color: var(--accent); }
+@media (max-width: 768px) and (any-pointer: coarse) {
+  .inbox-more { min-height: var(--workbench-control-min); }
+}
 .inbox-bench .bench-nav .inbox-shared { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-bench .bench-nav { min-width: 0; }
 .inbox-triage {
