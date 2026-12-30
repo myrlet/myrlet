@@ -996,10 +996,7 @@ async fn idle_round_settlement_promotes_and_wakes_an_idle_dependent() {
     );
 }
 
-/// An abnormal `terminated` settlement makes the Task terminal `failed`, never `finished`,
-/// and keeps `depends_on: finished` dependents held with an explicit failed blocker.
-#[tokio::test]
-async fn terminated_settlement_is_failed_and_blocks_dependents() {
+async fn assert_terminated_with_dependent(events: Vec<Value>) -> Value {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let prereq_definition = json!({ "title": "Crashed", "prompt": "p" }).to_string();
@@ -1014,27 +1011,19 @@ async fn terminated_settlement_is_failed_and_blocks_dependents() {
     )
     .await;
 
-    let (status, body) = lifecycle(
-        &hub,
-        &credential,
-        &connection,
-        &prereq_id,
-        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    let (status, body) = lifecycle(
-        &hub,
-        &credential,
-        &connection,
-        &prereq_id,
-        report(
-            2,
-            json!({ "kind": "settle", "roundNumber": 1, "reason": "terminated" }),
-        ),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
+    let mut seq = 1;
+    for event in events {
+        let (status, body) = lifecycle(
+            &hub,
+            &credential,
+            &connection,
+            &prereq_id,
+            report(seq, event),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        seq += 1;
+    }
 
     let failed = hub.get_admin(&format!("/v1/tasks/{prereq_id}")).await;
     assert_eq!(failed.0, 200, "{}", failed.1);
@@ -1069,7 +1058,7 @@ async fn terminated_settlement_is_failed_and_blocks_dependents() {
         &credential,
         &connection,
         &prereq_id,
-        report(3, json!({ "kind": "finish" })),
+        report(seq, json!({ "kind": "finish" })),
     )
     .await;
     assert_eq!(status, 200, "{body}");
@@ -1077,74 +1066,34 @@ async fn terminated_settlement_is_failed_and_blocks_dependents() {
     assert_eq!(after_finish.1["task"]["status"], "failed");
     assert!(after_finish.1["task"]["finishedAtMs"].is_null());
     assert!(after_finish.1["task"]["claimReleasedAtMs"].is_number());
+    failed.1
+}
+
+/// An abnormal `terminated` settlement makes the Task terminal `failed`, never `finished`,
+/// and keeps `depends_on: finished` dependents held with an explicit failed blocker.
+#[tokio::test]
+async fn terminated_settlement_is_failed_and_blocks_dependents() {
+    assert_terminated_with_dependent(vec![
+        json!({ "kind": "begin", "roundNumber": 1 }),
+        json!({ "kind": "settle", "roundNumber": 1, "reason": "terminated" }),
+    ])
+    .await;
 }
 
 /// A zero-round abnormal launch reports `terminated` with a bounded diagnostic; the Task
 /// enters terminal `failed`, never writes `finishedAtMs`, and keeps dependents held.
 #[tokio::test]
 async fn zero_round_terminated_is_failed_with_diagnostic_and_blocks_dependents() {
-    let hub = start().await;
-    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
-    let prereq_definition = json!({ "title": "Missing binary", "prompt": "p" }).to_string();
-    let (prereq_id, dependent_id) = claim_with_dependent(
-        &hub,
-        &mut socket,
-        &credential,
-        &connection,
-        "zero",
-        &prereq_definition,
-        "finished",
-    )
+    let failed = assert_terminated_with_dependent(vec![json!({
+        "kind": "terminated",
+        "diagnostic": "fatal: node: command not found",
+    })])
     .await;
-
-    let (status, body) = lifecycle(
-        &hub,
-        &credential,
-        &connection,
-        &prereq_id,
-        report(
-            1,
-            json!({
-                "kind": "terminated",
-                "diagnostic": "fatal: node: command not found",
-            }),
-        ),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-
-    let failed = hub.get_admin(&format!("/v1/tasks/{prereq_id}")).await;
-    assert_eq!(failed.0, 200, "{}", failed.1);
-    assert_eq!(failed.1["task"]["status"], "failed");
-    assert!(failed.1["task"]["finishedAtMs"].is_null());
-    assert!(failed.1["task"]["terminalAtMs"].is_number());
     assert_eq!(
-        failed.1["task"]["failureDiagnostic"],
+        failed["task"]["failureDiagnostic"],
         "fatal: node: command not found"
     );
-    assert_eq!(failed.1["task"]["rounds"]["observed"], 0);
-    assert!(failed.1["task"]["claimReleasedAtMs"].is_null());
-
-    let held = hub.get_admin(&format!("/v1/tasks/{dependent_id}")).await;
-    assert_eq!(held.1["task"]["status"], "held");
-    assert_eq!(
-        held.1["task"]["blockedBy"],
-        json!([{ "taskId": prereq_id, "status": "failed", "condition": "finished" }])
-    );
-
-    let (status, body) = lifecycle(
-        &hub,
-        &credential,
-        &connection,
-        &prereq_id,
-        report(2, json!({ "kind": "finish" })),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    let after = hub.get_admin(&format!("/v1/tasks/{prereq_id}")).await;
-    assert_eq!(after.1["task"]["status"], "failed");
-    assert!(after.1["task"]["finishedAtMs"].is_null());
-    assert!(after.1["task"]["claimReleasedAtMs"].is_number());
+    assert_eq!(failed["task"]["rounds"]["observed"], 0);
 }
 
 #[tokio::test]
