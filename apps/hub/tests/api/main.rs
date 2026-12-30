@@ -33,6 +33,7 @@ mod roles;
 mod rounds;
 mod scoped_credentials;
 mod sessions;
+mod snapshot;
 mod spaces;
 mod trust;
 mod ui;
