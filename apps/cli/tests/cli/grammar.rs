@@ -110,6 +110,7 @@ fn label(command: &Command) -> &'static str {
         | Command::Tasks(TasksCommand::Pause { request, .. })
         | Command::Tasks(TasksCommand::Close { request, .. }) => request.operation().as_str(),
         Command::Watch { .. } => "watch",
+        Command::Brief { .. } => "brief",
         Command::Stats { usage: false, .. } => "stats",
         Command::Stats { usage: true, .. } => "stats --usage",
         Command::Auth(AuthCommand::Login { .. }) => "login",
@@ -529,6 +530,7 @@ fn every_command_parses_to_its_operation() {
             "close",
         ),
         (&["watch", "--limit", "0"], "watch"),
+        (&["brief", "--space", "ops"], "brief"),
         (&["stats"], "stats"),
         (&["stats", "--usage"], "stats --usage"),
         (

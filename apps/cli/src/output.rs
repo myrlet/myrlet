@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use protocol::{GlobalSnapshot, HubStreamEvent, LocalReply};
 use serde::Serialize;
 
-pub(crate) const ONBOARDING_TIP: &str = "Onboarding: run `myrlet show prompt:hub`, inspect `myrlet list spaces` and `myrlet list roles`, and read each Space's prompt, memory, and board before acting.";
+pub(crate) const ONBOARDING_TIP: &str = "Onboarding: use `myrlet brief --space <id>` for `prompt:hub`, `list spaces`, `list roles`, stats, and the Space prompt, memory, and board.";
 
 pub(crate) mod auth;
 mod control;
