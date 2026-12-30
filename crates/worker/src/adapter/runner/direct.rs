@@ -7,8 +7,8 @@ use tokio::process::Command;
 use tokio::sync::{mpsc::Sender, watch};
 
 use super::{
-    open_append, sleep_until, AdapterError, End, ExecutionPhase, ExecutionRef, HandlingEnded,
-    ProcessRunner, SpawnSpec, Spawned, StdinMode, GROUP_POLL,
+    open_append, sleep_until, spawn_child, AdapterError, End, ExecutionPhase, ExecutionRef,
+    HandlingEnded, ProcessRunner, SpawnSpec, Spawned, StdinMode, GROUP_POLL,
 };
 use crate::process_group::{
     configure_process_group, group_alive, leader_exited, terminate_process_group, ProcessIdentity,
@@ -28,19 +28,15 @@ impl ProcessRunner {
         on_exit: Sender<HandlingEnded>,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Spawned, AdapterError> {
+        let spawn_error = |source| AdapterError::Spawn {
+            executor: executor.to_owned(),
+            source,
+        };
         // Files, not pipes, so a Worker crash never breaks the Harness. Append does not
         // truncate output the Harness already wrote before a crash.
-        let stdout = open_append(spec.stdout_path).map_err(|source| AdapterError::Spawn {
-            executor: executor.to_owned(),
-            source,
-        })?;
-        let stderr = open_append(spec.stderr_path).map_err(|source| AdapterError::Spawn {
-            executor: executor.to_owned(),
-            source,
-        })?;
+        let stdout = open_append(spec.stdout_path).map_err(spawn_error)?;
+        let stderr = open_append(spec.stderr_path).map_err(spawn_error)?;
         let mut command = Command::new(spec.program);
-        command.env_remove("MYRLET_ADMIN_TOKEN");
-        command.env("MYRLET_CREDENTIAL_MODE", "worker");
         command
             .args(spec.args)
             .stdin(match spec.stdin {
@@ -48,28 +44,12 @@ impl ProcessRunner {
                 StdinMode::Prompt(_) | StdinMode::Control => Stdio::piped(),
             })
             .stdout(Stdio::from(stdout))
-            .stderr(Stdio::from(stderr))
-            .kill_on_drop(false);
+            .stderr(Stdio::from(stderr));
         if let Some(dir) = spec.current_dir {
             command.current_dir(dir);
         }
-        if let Some(hub_url) = spec.hub_url {
-            command.env("MYRLET_HUB_URL", hub_url);
-            command.env_remove("MYRLET_HUB_CA_FILE");
-            if let Some(path) = spec.hub_ca_file {
-                let path = std::path::absolute(path).map_err(|source| AdapterError::Spawn {
-                    executor: executor.to_owned(),
-                    source,
-                })?;
-                command.env("MYRLET_HUB_CA_FILE", path);
-            }
-        }
         configure_process_group(&mut command);
-
-        let mut child = command.spawn().map_err(|source| AdapterError::Spawn {
-            executor: executor.to_owned(),
-            source,
-        })?;
+        let mut child = spawn_child(command, &spec).map_err(spawn_error)?;
         // Captured while the child is unreaped: its PID stays allocated, so this is the
         // group ID of exactly this execution and cannot have been reused by another one.
         let pgid = child.id();

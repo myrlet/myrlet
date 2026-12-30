@@ -8,8 +8,8 @@ use tokio::process::Command;
 use tokio::sync::{mpsc::Sender, watch};
 
 use super::{
-    cancel_foreign_execution, sleep_until, AdapterError, End, ExecutionPhase, HandlingEnded,
-    ProcessRunner, SpawnSpec, Spawned, GROUP_POLL,
+    cancel_foreign_execution, sleep_until, spawn_child, AdapterError, End, ExecutionPhase,
+    HandlingEnded, ProcessRunner, SpawnSpec, Spawned, GROUP_POLL,
 };
 use crate::adapter::ShimInfo;
 use crate::process_group::{group_alive, CANCEL_ACK_BOUND, GROUP_SETTLE};
@@ -40,8 +40,6 @@ impl ProcessRunner {
         })?;
         let socket_path = task_dir.join(SOCKET_NAME);
         let mut command = Command::new(shim_program.program());
-        command.env_remove("MYRLET_ADMIN_TOKEN");
-        command.env("MYRLET_CREDENTIAL_MODE", "worker");
         if shim_program.uses_worker_subcommand() {
             command.arg("shim");
         }
@@ -59,17 +57,8 @@ impl ProcessRunner {
             .args(spec.args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(false);
-        if let Some(hub_url) = spec.hub_url {
-            command.env("MYRLET_HUB_URL", hub_url);
-            command.env_remove("MYRLET_HUB_CA_FILE");
-            if let Some(path) = spec.hub_ca_file {
-                let path = std::path::absolute(path).map_err(spawn_error)?;
-                command.env("MYRLET_HUB_CA_FILE", path);
-            }
-        }
-        let mut child = command.spawn().map_err(spawn_error)?;
+            .stderr(Stdio::null());
+        let mut child = spawn_child(command, &spec).map_err(spawn_error)?;
         let uncertain = || AdapterError::Uncertain {
             executor: executor.to_owned(),
         };

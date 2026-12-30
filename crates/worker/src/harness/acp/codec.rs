@@ -103,12 +103,7 @@ impl Codec {
                     .map_or_else(|| "missing".to_owned(), ToString::to_string)
             ));
         }
-        self.can_load = result
-            .get("agentCapabilities")
-            .and_then(Value::as_object)
-            .and_then(|capabilities| capabilities.get("loadSession"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        self.can_load = super::supports_load(result);
         Ok(())
     }
 
