@@ -272,7 +272,7 @@ export function ResultAndArtifacts({
           title="Task Result"
           actions={
             <>
-              <time title={new Date(result.recordedAtMs).toLocaleString()}>
+              <time className="tabular" title={new Date(result.recordedAtMs).toLocaleString()}>
                 {formatRelativeTime(result.recordedAtMs)}
               </time>
               <button className="bench-copy" disabled={!onCopyText} onClick={() => onCopyText?.("Task Result", markdown)}>

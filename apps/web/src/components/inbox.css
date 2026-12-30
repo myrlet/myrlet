@@ -34,7 +34,7 @@
   margin: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-paint) var(--ease-out);
 }
 .inbox-item[data-open] { background: var(--bg-canvas); }
 .inbox-row {

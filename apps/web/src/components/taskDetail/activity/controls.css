@@ -148,7 +148,7 @@
 
 @media (max-width: 640px), (any-pointer: coarse) {
   .activity-filter-select, .activity-error-pill, .activity-search, .activity-search-close,
-  .activity-round-more-link, .activity-trace-bar { min-height: var(--workbench-control-min); }
+  .activity-trace-bar { min-height: var(--workbench-control-min); }
   .activity-search-close { min-width: var(--workbench-control-min); }
   .activity-search-input { align-self: stretch; }
 }

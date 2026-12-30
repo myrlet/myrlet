@@ -79,7 +79,7 @@
 .atlas-edge {
   fill: none;
   stroke-linecap: round;
-  transition: stroke var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+  transition: stroke var(--duration-paint) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 
 .atlas-edge-label { pointer-events: none; }
@@ -101,4 +101,4 @@
 .atlas-edge-pill { fill: var(--bg-surface); stroke: var(--border-default); stroke-width: 1; }
 
 .atlas-port-dot { stroke: var(--bg-canvas); stroke-width: 1; }
-.atlas-port-dot, .atlas-edges [marker-end] { transition: fill var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out); }
+.atlas-port-dot, .atlas-edges [marker-end] { transition: fill var(--duration-paint) var(--ease-out), opacity var(--duration-fast) var(--ease-out); }

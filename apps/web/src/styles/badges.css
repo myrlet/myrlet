@@ -192,7 +192,7 @@
 
 /* ---------------- TaskCard Clickable Inbox Pills ----------------------- */
 
-.inbox-card-action { position: relative; z-index: 2; cursor: pointer; transition: background 140ms ease, border-color 140ms ease, transform 120ms ease; }
+.inbox-card-action { position: relative; z-index: 2; cursor: pointer; transition: background-color var(--duration-paint) var(--ease-out), border-color var(--duration-paint) var(--ease-out), transform var(--duration-fast) var(--ease-out); }
 .inbox-card-action:active { transform: scale(0.97); }
 
 :is(.resource-reading, .fleet-water span, .lane-resource)[data-level="warning"] { --level-color: var(--status-queued-fg); }

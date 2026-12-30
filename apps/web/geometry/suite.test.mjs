@@ -10,7 +10,7 @@ import {
 test('suite manifest preserves every geometry scenario group', () => {
   assert.equal(GROUPS.length, 28);
   assert.equal(new Set(GROUP_NAMES).size, GROUPS.length);
-  assert.equal(expectedResult({}).total, 145);
+  assert.equal(expectedResult({}).total, 146);
   assert.equal(expectedResult({ group: 'status' }).total, 11);
   assert.equal(expectedResult({ group: 'long' }).total, 8);
   assert.equal(expectedResult({ group: 'admin' }).total, 19);
@@ -65,7 +65,7 @@ test('result validation accepts the manifest and reports exact differences', () 
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, extraGroup, '1440/light'), /extra: unexpected group/);
 
   // Aggregate-only results must also include the added scenarios.
-  assert.equal(validateRunResult({}, { total: 145 }, '1440/light').total, 145);
+  assert.equal(validateRunResult({}, { total: 146 }, '1440/light').total, 146);
   assert.throws(() => validateRunResult({}, { total: 111 }, '1440/light'), /incomplete scenario manifest: 111/);
   assert.equal(validateRunResult({ group: LONG_GROUP }, { total: 8 }, '1440/light').total, 8);
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, { total: 5 }, '1440/light'), /incomplete scenario manifest: 5/);

@@ -121,7 +121,7 @@
 }
 .chat-message {
   font-size: var(--type-body);
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-paint) var(--ease-out);
 }
 .chat-verdict, .chat-filters, .chat-routes button {
   display: flex; align-items: center; gap: var(--space-2); font-size: var(--type-fact); font-variant-numeric: tabular-nums;

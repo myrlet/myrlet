@@ -24,6 +24,7 @@ afterEach(() => {
   useWorkspaceStore.getState().resetWorkspaceUi();
   window.history.replaceState(null, "", "/");
   window.localStorage.clear();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -584,6 +585,47 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
 });
 
 describe("AuthenticatedWorkspace projection tabs", () => {
+  it("chooses a concrete Space from Metrics without a global read or a second click", async () => {
+    const client = new HubClient({ baseUrl: "" });
+    vi.spyOn(client, "listSpaceMessages").mockResolvedValue({ messages: [], nextCursor: null });
+    const fetch = vi.fn(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetch);
+    render(<Harness calls={[]} client={client} tasks={[]} adminAuthorization="denied" />);
+    const metrics = () => screen.getByRole("button", { name: "Metrics" });
+    fireEvent.click(metrics());
+    const menu = screen.getByRole("menu", { name: "Choose a Space for Metrics" });
+    expect(within(menu).queryByText("All Tasks")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Metrics" })).toBeNull();
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/v1/stats/usage"), expect.anything());
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(window.location.search).not.toContain("space=");
+    fireEvent.click(metrics());
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /General, 0 tasks/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Metrics" });
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/v1/stats/usage?spaceId=general"), expect.anything()));
+    expect(window.location.search).toContain("space=general");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(metrics()));
+  });
+
+  it.each(["running", "held"] as const)("releases the Active tasks popover before inspecting a %s row", async status => {
+    const calls: (string | null)[] = [];
+    render(<Harness calls={calls} tasks={[{ ...TARGET, status }]} />);
+    const origin = screen.getByRole("button", { name: /Active tasks ·/ });
+    fireEvent.click(origin);
+    const popup = screen.getByRole("dialog", { name: /Active tasks in/ });
+    const row = within(popup).getByRole("button");
+    row.focus();
+    fireEvent.click(row);
+    const workbench = await screen.findByRole("dialog", { name: "Task workbench" });
+    expect(origin.getAttribute("aria-expanded")).toBe("false");
+    expect(popup.isConnected).toBe(false);
+    expect(calls).toEqual([TARGET.id]);
+    fireEvent.keyDown(workbench, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(origin));
+  });
+
   it("returns from Metrics to its workspace trigger even when a pointer click did not focus it", async () => {
     window.history.replaceState(null, "", "/?space=general");
     render(<Harness calls={[]} />);
@@ -1099,7 +1141,7 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
   expect(open.closest("[inert]")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(open.closest("[inert]")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
   expect(canvas.hasAttribute("inert")).toBe(false);
   expect(view.container.querySelector(".workspace-split")).toBe(canvas);
   fireEvent.click(open);

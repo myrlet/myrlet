@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactElement } from "react";
 import { DropdownMenu, MenuRadioGroup, MenuRadio } from "../shared/ui/DropdownMenu";
 import { useDispatchFacts } from "../state/DispatchContext";
 import { useTaskCardFacts } from "../state/TaskCardFacts";
@@ -17,6 +17,8 @@ interface SpaceOption {
 
 export interface SpacePickerProps {
   readonly spaces: readonly TaskSpaceSummary[];
+  /** Metrics needs a concrete Space; its trigger reuses this menu without All Tasks. */
+  readonly metricsTrigger?: ReactElement;
   readonly currentSpace: string | null;
   /** Every loaded Task, so `All Tasks` states its own honest count. */
   readonly matchingCount?: number;
@@ -54,6 +56,7 @@ export function SpacePicker({
   matchingCount,
   tasksTruncated,
   onSelectSpace,
+  metricsTrigger,
 }: SpacePickerProps) {
   const { tasks, connected } = useDispatchFacts();
   const { inboxSummaryByTask } = useTaskCardFacts();
@@ -90,54 +93,56 @@ export function SpacePicker({
   const currentSignals = current ? signals.get(current.value) : undefined;
   const visibleCount = matchingCount ?? current?.taskCount ?? 0;
   const countHint = `${visibleCount} matching${tasksTruncated ? " in the loaded snapshot" : ""}`;
-  return (
-    <div className="space-picker">
-      <DropdownMenu
-        label="Space"
-        className="space-picker-menu min-w-[220px]"
-        align="start"
-        trigger={
-          <button
-            type="button"
-            className="space-picker-trigger"
-            aria-label={
-              current === null
-                ? "Space: none. Choose Space"
-                : `Space: ${current.name}, ${visibleCount} ${visibleCount === 1 ? "task" : "tasks"}. Choose Space${hint(currentSignals)}`
-            }
-            title={current === null ? "Choose Space" : `Space: ${current.name} · ${countHint}${hint(currentSignals)}`}
+  const menu = (
+    <DropdownMenu
+      label={metricsTrigger ? "Choose a Space for Metrics" : "Space"}
+      className="space-picker-menu min-w-[220px]"
+      align={metricsTrigger ? "end" : "start"}
+      trigger={metricsTrigger ?? (
+        <button
+          type="button"
+          className="space-picker-trigger"
+          aria-label={
+            current === null
+              ? "Space: none. Choose Space"
+              : `Space: ${current.name}, ${visibleCount} ${visibleCount === 1 ? "task" : "tasks"}. Choose Space${hint(currentSignals)}`
+          }
+          title={current === null ? "Choose Space" : `Space: ${current.name} · ${countHint}${hint(currentSignals)}`}
+        >
+          <span className="space-picker-value truncate">{current?.name ?? "Choose Space"}</span>
+          {current === null ? null : <span className="space-picker-count tabular">{visibleCount}</span>}
+          <SignalsRow value={currentSignals} compact />
+          <ChevronDown size={12} aria-hidden="true" className="space-picker-chevron" />
+        </button>
+      )}
+    >
+      {metricsTrigger && <div className="space-picker-purpose">
+        {spaces.length ? "Choose a Space for Metrics" : "No Spaces loaded for Metrics"}
+      </div>}
+      <MenuRadioGroup value={currentSpace} onValueChange={onSelectSpace}>
+        {(metricsTrigger ? options.slice(1) : options).map((option) => (
+          <MenuRadio
+            key={option.value}
+            closeOnClick
+            className="space-picker-option w-full"
+            value={option.value}
+            aria-label={optionLabel(option) + hint(signals.get(option.value))}
+            data-active={currentSpace === option.value}
+            data-all={option.value === ALL_TASKS || undefined}
           >
-            <span className="space-picker-value truncate">{current?.name ?? "Choose Space"}</span>
-            {current === null ? null : <span className="space-picker-count tabular">{visibleCount}</span>}
-            <SignalsRow value={currentSignals} compact />
-            <ChevronDown size={12} aria-hidden="true" className="space-picker-chevron" />
-          </button>
-        }
-      >
-        <MenuRadioGroup value={currentSpace} onValueChange={onSelectSpace}>
-          {options.map((option) => (
-            <MenuRadio
-              key={option.value}
-              closeOnClick
-              className="space-picker-option w-full"
-              value={option.value}
-              aria-label={optionLabel(option) + hint(signals.get(option.value))}
-              data-active={currentSpace === option.value}
-              data-all={option.value === ALL_TASKS || undefined}
-            >
-              <span className="space-picker-check" aria-hidden>
-                {currentSpace === option.value && <Check size={12} />}
-              </span>
-              <span className="space-picker-option-name" title={option.name}>
-                {option.name}
-              </span>
-              <span className="space-picker-option-count tabular">
-                <SignalsRow value={signals.get(option.value)} />{option.taskCount}
-              </span>
-            </MenuRadio>
-          ))}
-        </MenuRadioGroup>
-      </DropdownMenu>
-    </div>
+            <span className="space-picker-check" aria-hidden>
+              {currentSpace === option.value && <Check size={12} />}
+            </span>
+            <span className="space-picker-option-name" title={option.name}>
+              {option.name}
+            </span>
+            <span className="space-picker-option-count tabular">
+              <SignalsRow value={signals.get(option.value)} />{option.taskCount}
+            </span>
+          </MenuRadio>
+        ))}
+      </MenuRadioGroup>
+    </DropdownMenu>
   );
+  return metricsTrigger ? menu : <div className="space-picker">{menu}</div>;
 }

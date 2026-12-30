@@ -104,6 +104,9 @@
   line-height: 1.6;
 }
 .activity-round-more-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-compact);
   margin-inline-start: var(--space-2);
   border: 0;
   padding: 0;
@@ -113,7 +116,12 @@
   cursor: pointer;
   transition: var(--transition-colors);
 }
-.activity-round-more-link:hover { color: var(--accent); }
+@media (hover: hover) and (pointer: fine) {
+  .activity-round-more-link:hover { color: var(--accent); }
+}
+@media (max-width: 640px), (any-pointer: coarse) {
+  .activity-round-more-link { min-height: var(--workbench-control-min); }
+}
 .activity-round-trace {
   padding-inline-start: calc(7px + var(--space-2));
 }

@@ -61,7 +61,7 @@
   padding: var(--space-1) var(--activity-inline-inset, var(--space-3));
   text-align: left;
   font: var(--type-body)/1.5 var(--font-sans);
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-paint) var(--ease-out);
   color: var(--text-secondary);
 }
 .log-line:is(button, summary) { cursor: pointer; }
@@ -286,7 +286,7 @@
 /* Expanded tool calls keep their evidence inline. */
 .log-stream .activity-row[data-kind="toolCall"] {
   border-radius: var(--radius-md);
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-paint) var(--ease-out);
 }
 .log-stream .activity-row[data-kind="toolCall"][data-expanded="true"] {
   background: color-mix(in srgb, var(--bg-well) 65%, transparent);

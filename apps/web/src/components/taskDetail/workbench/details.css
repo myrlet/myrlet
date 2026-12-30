@@ -175,7 +175,7 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   text-align: left;
-  transition: background-color 100ms var(--ease-out), border-color 100ms var(--ease-out);
+  transition: background-color var(--duration-paint) var(--ease-out), border-color var(--duration-paint) var(--ease-out);
 }
 .blocker-link:hover { border-color: var(--border-strong); background: var(--bg-surface); }
 .blocker-main { display: grid; flex: 1; gap: var(--space-1); min-width: 0; justify-items: start; }

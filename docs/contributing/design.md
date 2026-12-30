@@ -69,8 +69,7 @@ Keep Task, Claim, Execution, and Session distinct. Explain `held` with blocking 
 - **Appearance**: exactly two visual themes — **light** and **dark** — selected by **System** (default, follows `prefers-color-scheme`), **Light**, or **Dark**. `useAppearance` writes the resolved value to `<html data-theme>` and persists the selected preference in `myrlet.theme`.
 - **Brand**: `BrandMark` (the ant collaboration silhouette) paints with `currentColor`; `public/favicon.svg` mirrors the same path and swaps ink to `prefers-color-scheme`.
 - **Fact wording**: Single formatting source for Task status (`Draft`, `Held`, `Queued`, `Starting`, `Running`, `Idle`, `Closing`, `Finished`, `Failed`, `Cancelled`), Claim milestones, Round outcomes, and Progress provenance.
-- **Spacing and controls**: Use the shared `--space-*` scale and the `--control-compact` /
-  `--control-default` sizes in `tokens.css`; dense rows stay within `28–38px`.
+- **Spacing and controls**: Use the `tokens.css` `--space-*` scale on a 4px grid, with 4–8px between related items. Use `--control-compact` / `--control-default` for hit targets, not the text line height. Dense desktop rows stay within `28–38px`; preserve larger touch targets.
 - **Typography**: System sans and monospace, with usage defined under Typography and visual craft.
 - **Motion**: Use `--duration-fast` / `--duration-base`; see Motion below.
 - **Storage**: keep persisted view state non-sensitive. The current UI uses `localStorage` for `myrlet.theme`, `myrlet.atlas.positions`, `myrlet.lastSpace`, `myrlet.lastView` and `myrlet.lastGroup`. These preferences can outlive a login on the same origin. `sessionStorage` temporarily holds selected route parameters (including Space, Task and message identifiers) for return after login; the UI consumes and removes that entry. Treat identifiers as visible to users of the same browser profile. The Web login credential and HttpOnly session do not belong in JavaScript state or web storage. **Never** store bearer tokens in `localStorage`, `sessionStorage`, URLs, or packaged assets.
@@ -84,8 +83,9 @@ These rules make Quiet Precision actionable across the Canvas, List, workbench, 
 
 - Keep the overview concise: identity, state, and one or two decision-relevant signals belong in the primary surface. Put secondary metadata, full Activity, raw JSON, and long Results in the appropriate workbench or reader view.
 - Do not repeat the same fact in the Canvas, List, workbench, and status bar without a clear difference in aggregation or interaction. Each surface should add a distinct level of detail.
+- Keep one visible entry per destination in the same context. Do not repeat an action row or mirror a panel’s navigation in its launcher. Keep shortcuts, context-specific links and narrow-screen replacements when they serve a distinct path.
 - Use aligned columns for repeated records; follow the typography rules below.
-- Prefer readable rows, section headings, and subtle dividers for operational data. Use a card when it represents a meaningful object or independently grouped surface, not as a wrapper around every field. Never nest decorative cards.
+- Prefer readable rows, section headings, and subtle dividers for operational data. Use a card when it represents a meaningful object or independently grouped surface, not as a wrapper around every field. Never nest decorative cards or double-frame a surface with borders, inset shadows or another rounded panel.
 - Do not repeat a text prefix in every row when the column header already names it; reserve row prefixes for values that vary by record. Use distinct semantic SVG glyphs, not generic colored dots, to carry status.
 - Keep empty collections quiet and scope-honest. Never use celebratory "all caught up" copy, and never present loading, error, stale, or filtered-out data as an empty collection; follow the component state contract below.
 - Never fabricate a visual fact: do not tween a displayed metric from zero, invent completion percentages, render unknown as zero, or flatten multiple target delivery outcomes into one success indicator. Preserve each target's outcome, or an honest aggregate that keeps failure visible.
@@ -111,7 +111,7 @@ These rules make Quiet Precision actionable across the Canvas, List, workbench, 
 - Semantic status glyphs use `16×16` geometry, `1.5–1.6px` strokes, round caps and joins, and `currentColor`. Pair each glyph with a visible label or accessible name, and align its optical ink weight to adjacent text baselines and control edges without shrinking accessible hit targets.
 - Handoff connectors encode direction explicitly: a single arrow for one target, a fork for multiple targets, a stop-bar when nothing is delivered, and an explicit rejection marker for each rejected target. Keep authored handoff tags distinct from Hub delivery receipts so a sender's claim never reads as delivery confirmation.
 - Compact Worker capacity micro-grids use one cell per known Slot: solid for an active claim, a distinct double-bar for `idle` while it still occupies its Slot, a light track for known free capacity, and neutral with a visible `Stale` label for offline or stale inventory. Fall back to the aggregate `used/total` count when capacity exceeds `12` Slots, is unknown, or conflicts with reported claims.
-- Proportional comparison bars scale independently within each column only when that column is positive and differs across rows; `0` stays zero width, and missing data stays `—` rather than drawing a bar.
+- Draw progress and share bars only with a known, positive denominator. Use the displayed fraction on its real scale (e.g. cache hit on 0–100%), never the largest sample as a quota. Zero stays zero width; missing data stays `—` without a bar. Align unbounded durations and counts as tabular numbers. Comparative plots need explicit axes or a clearly stated basis, not progress styling.
 - Empty states use quiet monochrome line art marked `aria-hidden`, one semantic cue, scope-honest copy, and a recovery action when one applies. Show this treatment only for a known-empty state, never for loading or error.
 - Telemetry and observability charts use native SVG with tabular axes, muted gridlines, and keyboard- and hover-readable values. Do not add a heavy chart library for routine product views.
 
@@ -143,10 +143,10 @@ Design and review every interactive or data-bearing component across the states 
 
 #### Interaction and accessibility
 
-- Every meaningful pointer interaction must have a keyboard-accessible equivalent. Keep focus order aligned with visual reading order and preserve visible focus rings.
+- Every meaningful pointer interaction must have a keyboard-accessible equivalent. Keep focus order aligned with visual reading order. Hover or highlighted backgrounds never replace the shared `:focus-visible` ring.
 - Do not hide critical actions behind hover. A hover-revealed convenience action must also appear on keyboard focus and remain available through an accessible path on touch layouts.
 - Give icon-only controls an accessible name. Pair status icons with visible text wherever the surrounding layout permits; tooltips are supplementary, not the only label.
-- Overlays must define Escape behavior, focus entry, and focus restoration to the actual triggering control. Keep the existing workbench and Workers overlay interaction contracts.
+- Overlays must define Escape behavior, focus entry, and focus restoration to the actual triggering control. Dismiss the originating popover before handing off to a workbench; its exit layer must not intercept clicks. Restore focus to the stable opener.
 
 #### Micro-interactions
 
@@ -168,6 +168,7 @@ Design and review every interactive or data-bearing component across the states 
 
 - No ambient animation or decorative looping effects, including infinite pulse rings and looping plan spinners. Do not animate unreported progress or execution activity. Prefer existing CSS; do not add an animation dependency or change backend/protocol behavior for decorative effects.
 - Anchor every transition to the existing tokens in `apps/web/src/styles/tokens.css`: `--duration-fast` (`120ms`), `--duration-base` (`180ms`), `--ease-out`, `--ease-settle`, and `--ease-drawer`, plus the existing composite color and control transitions. Prefer fast for direct control feedback and base for meaningful surface changes. Do not create per-component timing scales.
+- Resolve the entire theme in one paint, including portals and System changes. Use `--duration-paint` for color, background, border, SVG ink and shadow transitions. Pause them only through the theme repaint and restore hover feedback immediately afterwards.
 - Restrict movement and emphasis animation to compositor-friendly `transform` and `opacity`; use the existing color transitions only for color feedback. Never use `transition: all`, bouncy springs, or staggered refresh waterfalls. For entry, exit, or expansion, tie the visual origin to the initiating control or existing surface; use layout animation only where the relationship is important and measurement cost is justified, and never animate high-frequency telemetry.
 - Motion must be interruptible: a second click, new state, Escape, or direct manipulation takes precedence over an unfinished transition. Retarget or cancel stale motion instead of queuing animations. Do not defer focus, action availability, or state correctness until a transition ends.
 - Limit simultaneous motion to the elements whose meaning changed. Do not replay entry effects on re-render or animate every numeric tick. Prefer immediate static changes when movement provides no benefit.
@@ -234,7 +235,11 @@ Messages use role-aware text presentation. Adjacent reasoning blocks start colla
 Before shipping a UI change:
 1. Run the checks in [Development verification](verification.md#local-checks); the
    Web build is required because `hub` embeds `apps/web/dist`. For affected layouts, see the separate [geometry check](web-tests.md#geometry-check).
-2. Inspect the running Web UI at `1440`, `768`, and `390` widths in both `Light` and `Dark`, including System following the OS. Check keyboard focus, truncation, overflow, clipped controls, accessible actions, static indicators, and reduced motion.
+2. Pass all four Ego Lite gates in an isolated TaskSpace for the surfaces changed:
+   - Click the real controls, compare destinations for duplicate actions, and verify hit targets, keyboard paths, dismissal and return focus.
+   - Measure the rendered box model via CDP `getComputedStyle` and bounding rectangles. Check actual padding, gaps, borders, shadows, hit areas and any proportional widths against their denominators.
+   - Capture high-resolution close-ups of the affected controls and states, not just full-page thumbnails. Keep sensitive workspace data out of shared evidence.
+   - Exercise Light and Dark at `1440`, `768` and `390` widths, including System following the OS. Check theme changes frame by frame, narrow-screen overflow and truncation, clipped controls, static indicators and reduced motion.
 3. Exercise representative real Snapshot shapes: `0`, `1`, and `50+` Tasks; more than `12` Worker Slots; offline, draining, and unknown Workers; missing telemetry; `0`, `1`, and `N` Rounds; and long CJK and ASCII titles and handles.
 4. Exercise the relevant state transitions, rapid repeated interactions, and live updates while reading or manipulating the view. Check typography, optical ink weight, numerical stability, focus retention, and unintended layout shifts in the affected surfaces.
 5. Verify Topology stays draggable and zoomable after a List round trip. Check all three List groups, row navigation, and the Worker slot timeline.

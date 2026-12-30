@@ -7,6 +7,7 @@ import type { RoundPage, SnapshotTaskSummary } from "../../api/types";
 import { Dialog } from "../../shared/ui/Dialog";
 import { deferred, emptyRoundStats, makeSnapshot, makeTaskRecord, makeWorker } from "../../test/fixtures";
 import MetricsWorkbench from "./MetricsWorkbench";
+import { Comparison, duration } from "./Comparison";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -135,13 +136,17 @@ it("keeps the snapshot role on partial detail reads", async () => {
   expect(within(screen.getByRole("group")).getByText("dev-codex")).toBeVisible();
 });
 
-it("does not query all Spaces on a global canvas", async () => {
-  const { client, fetch, messages } = setup();
-  render(<Harness client={client} spaceId="" />);
-  fireEvent.click(trigger());
-  expect(await screen.findByText(/Select a Space/)).toBeVisible();
-  expect(fetch).not.toHaveBeenCalled();
-  expect(messages).not.toHaveBeenCalled();
+it("draws only measured ratios, even for a single or constant sample", () => {
+  const chart = (values: (number | null)[]) => <Comparison label="Role" columns={[
+    { label: "Active", format: duration }, { label: "Uncached" }, { label: "Cache hit", ratioInk: "cache" },
+  ]} rows={values.map((value, i) => ({ name: `Role ${i}`, values: [100 * i, i, value], facts: [] }))} />;
+  const view = render(chart([0.9673]));
+  expect(view.container.querySelector("rect")).toHaveAttribute("width", "96.73%");
+  view.rerender(chart([0.9673, 0.9673, 0, null]));
+  const rows = screen.getAllByRole("button");
+  expect(rows.map(row => row.querySelector("rect")?.getAttribute("width"))).toEqual(["96.73%", "96.73%", "0%", undefined]);
+  expect(view.container.querySelectorAll("svg")).toHaveLength(3);
+  expect(rows[3]).toHaveTextContent("Cache hit —");
 });
 
 it("distinguishes unknown, stale and partial observations, and refreshes only by request", async () => {

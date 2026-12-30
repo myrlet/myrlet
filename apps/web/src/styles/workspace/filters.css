@@ -21,8 +21,7 @@
   line-height: 1;
   white-space: nowrap;
   touch-action: manipulation;
-  transition: background-color 110ms var(--ease-out),
-    border-color 110ms var(--ease-out), color 110ms var(--ease-out);
+  transition: var(--transition-colors);
 }
 
 .space-picker-trigger[aria-expanded="true"] {
@@ -50,6 +49,8 @@
 .space-picker-trigger[aria-expanded="true"] .space-picker-chevron { transform: rotate(180deg); }
 
 .space-picker-menu { gap: var(--space-1); width: max-content; max-width: min(30rem, 100vw - var(--space-4)); }
+
+.space-picker-purpose { padding: var(--space-2); color: var(--text-secondary); font-size: var(--type-fact); font-weight: 550; }
 
 /* Every option reserves the leading check and aligns its count on the right. */
 .space-picker-option {

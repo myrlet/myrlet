@@ -20,7 +20,10 @@ export function navigate(event: KeyboardEvent, selector: string) {
   options[(keys[event.key] + options.length) % options.length].focus();
 }
 
-type Column = { label: string; format?: (value: number) => string; ink?: string };
+type Column = { label: string } & (
+  | { format?: (value: number) => string; ratioInk?: never }
+  | { ratioInk: "input" | "output" | "cache"; format?: never }
+);
 type Row = {
   id?: string;
   name: string;
@@ -50,10 +53,6 @@ export function Comparison({ label, columns, rows, children }: {
     // Keyboard activation skips the rest of a potentially very long chart.
     if (pinned?.keyboard) heading.current?.focus();
   }, [pinned]);
-  const maxima = columns.map((_, i) => {
-    const values = rows.map(r => r.values[i]).filter((v): v is number => v != null);
-    return new Set(values).size > 1 ? Math.max(...values) : 0;
-  });
   if (!current) return null;
   return <div className="metrics-split">
     <div>
@@ -74,12 +73,13 @@ export function Comparison({ label, columns, rows, children }: {
             onBlur={() => setPreview(undefined)}
             onClick={e => pin(selected === row ? undefined : { key: rowKey(row), keyboard: e.detail === 0 })}>
             <span className="metrics-name"><strong>{row.name}</strong> {row.note && <span>{row.note}</span>}{row.strip}</span>
-            {columns.map(({ label, format = count, ink }, i) => {
+            {columns.map(({ label, format = count, ratioInk }, i) => {
               const v = row.values[i];
+              const value = ratioInk ? percent(v) : v == null ? "—" : format(v);
               return <span className="metrics-value" key={label}>
-                <span>{label} </span>{v == null ? "—" : format(v)}
-                {ink && maxima[i] > 0 && <svg aria-hidden width="100%" height="5">
-                  {v != null && v > 0 && <rect width={`${100 * v / maxima[i]}%`} height="5" rx="2" fill={`var(--metric-${ink})`} />}
+                <span>{label} </span>{value}
+                {ratioInk && v != null && <svg aria-hidden width="100%" height="4">
+                  <rect width={value} height="4" rx="2" fill={`var(--metric-${ratioInk})`} />
                 </svg>}
               </span>;
             })}

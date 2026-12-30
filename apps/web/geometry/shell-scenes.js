@@ -1,6 +1,6 @@
 // Workspace shell flows: topology, lanes, settings, chat, documents and inbox.
 
-await flow('home', 'topology active indicators history', async check => {
+await flow('home', 'topology active indicators handoff history', async check => {
   await load();
   const filter = button('Filter Tasks');
   await check('topology', { typography: '.dock-badge', panel: stage, hit: [filter, '.space-picker-trigger', button('Inbox')], cards: 6,
@@ -24,6 +24,21 @@ await flow('home', 'topology active indicators history', async check => {
     () => ['pending', 'running', 'alert'].every((kind, i) => document.querySelector(`.space-picker-option [data-kind=${kind}]`)?.textContent === ['1', '3', '1'][i]), 'Space picker: expected 1 pending, 3 running, 1 alert');
   await dismiss('.space-picker-menu');
   await wait(() => document.activeElement.matches('.space-picker-trigger'));
+  await click('.running-now-trigger');
+  await click('.running-now-item >> nth=0');
+  await ready('.task-workbench [role=tab]');
+  await check('handoff', { panel: '.task-workbench', hit: '.task-workbench [role=tab]' }, () => {
+    const tabs = [...document.querySelectorAll('.task-workbench [role=tab]')];
+    return document.querySelector('.running-now-trigger').ariaExpanded === 'false' &&
+      !document.querySelector('.running-now-popover') && tabs.length === 2 && tabs.every(tab => {
+        const r = tab.getBoundingClientRect();
+        return [.08, .92].every(x => tab.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2)));
+      });
+  }, 'Active tasks still covers the workbench tabs');
+  await click(overviewTab);
+  await click(activityTab);
+  await dismiss('.task-workbench');
+  await wait(() => document.activeElement.matches('.running-now-trigger'));
   await click('.history-ledger-toggle');
   await ready('.history-preview-toggle');
   await click('.history-preview-toggle');
@@ -178,7 +193,7 @@ await flow('documents', 'board outline diff doc768', async check => {
   await openBoardMemory();
   const rail = width >= 1280;
   await ready('.docs-rail');
-  await check('board', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), button('Back'),
+  await check('board', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), close,
     rail ? '.docs-rail button' : button('Document outline')], text: '.docs-reader h2' });
   if (!rail) await btn('Document outline');
   await click(`${rail ? '.docs-rail button' : '.report-outline-item'}:has-text("Artifacts")`);
@@ -193,7 +208,7 @@ await flow('documents', 'board outline diff doc768', async check => {
   await btn('Revisions');
   await ready('.docs-diff');
   await btn('Compare revision 1 with revision 3');
-  const diff = { panel: ['.docs-pane', '.docs-revisions', '.docs-diff'], hit: ['.docs-revisions button', button('Back')], text: '.docs-diff' };
+  const diff = { panel: ['.docs-pane', '.docs-revisions', '.docs-diff'], hit: ['.docs-revisions button', close], text: '.docs-diff' };
   await check('diff', diff, () => document.querySelector('.docs-diff [data-change=removed]')?.textContent.includes('Review build 1') &&
     document.querySelector('.docs-diff [data-change=added]')?.textContent.includes('Review build 3'), 'wrong revision or reversed diff');
   await check('doc768', diff, () => document.querySelector('.docs-pane').getBoundingClientRect().width >= innerWidth * .9, 'document history does not fill the stage');

@@ -13,7 +13,7 @@
   transition:
     var(--transition-surface),
     opacity var(--duration-base) var(--ease-settle),
-    outline-color var(--duration-fast) var(--ease-out),
+    outline-color var(--duration-paint) var(--ease-out),
     transform var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
@@ -35,7 +35,7 @@
 }
 .atlas-node[data-filtered="out"] { opacity: 0.4; pointer-events: none; }
 
-.atlas-node[data-related="true"] { border-color: var(--selection-ring); transition-duration: var(--duration-base); }
+.atlas-node[data-related="true"] { border-color: var(--selection-ring); }
 .triage-open:focus-visible { outline-offset: -3px; }
 .triage-open { position: absolute; inset: 0; background: none; border: none; cursor: inherit; border-radius: inherit; }
 .atlas-node[data-selected="true"], :is(.atlas-node, .slot-task-card):has(:focus-visible) { border-color: var(--accent); }
