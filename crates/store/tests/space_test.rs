@@ -2,7 +2,7 @@
 
 use protocol::{
     CreateScheduleRequest, PendingTaskUpdate, PutRoleRequest, RoleName, SpaceId,
-    TaskBundleImportRequest, UpdateSpaceRequest,
+    TaskBundleImportRequest, UpdateScheduleRequest, UpdateSpaceRequest,
 };
 use store::{HubStore, StoreError};
 
@@ -250,6 +250,7 @@ async fn space_deletion_rejects_roles_and_schedule_definitions() {
     for (id, name) in [
         ("role-space", "Role Space"),
         ("schedule-space", "Schedule Space"),
+        ("moved-space", "Moved Space"),
     ] {
         store
             .create_space(space_request(id, name), T0)
@@ -279,7 +280,7 @@ async fn space_deletion_rejects_roles_and_schedule_definitions() {
         "nextTriggerAtMs": T0 + 60_000
     }))
     .unwrap();
-    store
+    let (schedule, _) = store
         .create_schedule(
             "space-schedule".into(),
             schedule_request,
@@ -293,6 +294,54 @@ async fn space_deletion_rejects_roles_and_schedule_definitions() {
         .await
         .unwrap_err();
     assert!(matches!(schedule_ref, StoreError::SpaceInUse));
+
+    let mut moved_definition = schedule.definition.clone();
+    moved_definition.space_id = SpaceId::new("moved-space");
+    let (moved, _) = store
+        .update_schedule(
+            "move-schedule".into(),
+            schedule.id.clone(),
+            UpdateScheduleRequest {
+                definition: Some(moved_definition),
+                ..Default::default()
+            },
+            store::access::Coordinator::admin(),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved.definition.space_id, SpaceId::new("moved-space"));
+    assert!(matches!(
+        store
+            .remove_space(SpaceId::new("moved-space"), T0 + 4)
+            .await,
+        Err(StoreError::SpaceInUse)
+    ));
+    assert!(
+        store
+            .remove_space(SpaceId::new("schedule-space"), T0 + 5)
+            .await
+            .unwrap()
+            .0
+            .removed
+    );
+    store
+        .delete_schedule(
+            "delete-moved-schedule".into(),
+            schedule.id,
+            store::access::Coordinator::admin(),
+            T0 + 6,
+        )
+        .await
+        .unwrap();
+    assert!(
+        store
+            .remove_space(SpaceId::new("moved-space"), T0 + 7)
+            .await
+            .unwrap()
+            .0
+            .removed
+    );
 }
 
 #[tokio::test]
