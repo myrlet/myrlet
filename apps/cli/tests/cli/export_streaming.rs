@@ -43,11 +43,18 @@ fn streaming_hub() -> Hub {
         "cacheWriteTokens": null,
         "reasoningTokens": null,
     }));
+    let mut read = chat_message("msg_00000000000000000000000000000003", 300, "third");
+    let mut unread = chat_message("msg_00000000000000000000000000000002", 200, "second");
+    read["inInbox"] = json!(true);
+    unread["inInbox"] = json!(true);
     *hub.chat_messages.lock().unwrap() = Some(vec![
-        chat_message("msg_00000000000000000000000000000003", 300, "third"),
-        chat_message("msg_00000000000000000000000000000002", 200, "second"),
+        read.clone(),
+        unread.clone(),
         chat_message("msg_00000000000000000000000000000001", 100, "first"),
     ]);
+    read["readAtMs"] = json!(400);
+    unread["markdown"] = json!("private inbox payload");
+    hub.inbox_messages.lock().unwrap().extend([read, unread]);
     *hub.chat_page_size.lock().unwrap() = Some(2);
     hub.inbox_summary.lock().unwrap().extend([
         json!({"taskId": "R1DX502S605EFK24", "pendingDecisionCount": 2, "unreadNoticeCount": 1}),
@@ -196,6 +203,10 @@ async fn filtered_export_matches_reference_format_bytes_for_both_formats() {
     let expected_jsonl = GOLDEN_JSONL
         .replace("\"updatedAtMs\":20", "\"updatedAtMs\":250")
         .replace("\"sinceMs\":null", "\"sinceMs\":250")
+        .replace(
+            r#""spaceChat":1,"unknown":0"#,
+            r#""spaceChat":0,"unknown":1"#,
+        )
         .lines()
         .filter(|line| {
             !line.contains("\"markdown\":\"first\"") && !line.contains("\"markdown\":\"second\"")
@@ -206,6 +217,7 @@ async fn filtered_export_matches_reference_format_bytes_for_both_formats() {
     let expected_markdown = GOLDEN_MARKDOWN
         .replace("- Since (ms): beginning", "- Since (ms): 250")
         .replace("- Updated at (ms): 20", "- Updated at (ms): 250")
+        .replace("| 2 | 1 | 1 | 0 |", "| 2 | 1 | 0 | 1 |")
         .replace("Space Chat messages: 3", "Space Chat messages: 1")
         .replace(
             "- `msg_00000000000000000000000000000001` (task, 100): first\n\n- `msg_00000000000000000000000000000002` (task, 200): second\n\n",

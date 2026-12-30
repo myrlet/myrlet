@@ -6,7 +6,7 @@ use protocol::{
 };
 use serde::Serialize;
 
-use super::collect::{self, Counts, ExportSink};
+use super::collect::{self, Counts, ExportSink, NoticeOrigins};
 use super::spool::Spool;
 use super::ExportFile;
 use crate::CliError;
@@ -71,6 +71,7 @@ struct InboxSummaryLine<'a> {
     task_id: &'a TaskId,
     pending_decision_count: u64,
     unread_notice_count: u64,
+    unread_notice_counts_by_origin: NoticeOrigins,
 }
 
 pub(super) async fn write(
@@ -174,12 +175,13 @@ impl ExportSink for JsonlSink<'_> {
         copy_records(&mut self.messages, self.output, true)
     }
 
-    fn inbox(&mut self, row: &InboxTaskSummary) -> Result<(), CliError> {
+    fn inbox(&mut self, row: &InboxTaskSummary, origins: NoticeOrigins) -> Result<(), CliError> {
         self.write_line(&InboxSummaryLine {
             kind: "inboxSummary",
             task_id: &row.task_id,
             pending_decision_count: row.pending_decision_count,
             unread_notice_count: row.unread_notice_count,
+            unread_notice_counts_by_origin: origins,
         })
     }
 

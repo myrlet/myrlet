@@ -7,7 +7,7 @@ use protocol::{
     InboxTaskSummary, LinkMetadata, RoundSummary, Space, SpaceId, SpaceMessage, TaskRecord, Usage,
 };
 
-use super::collect::{self, Counts, ExportSink};
+use super::collect::{self, Counts, ExportSink, NoticeOrigins};
 use super::spool::Spool;
 use super::ExportFile;
 use crate::CliError;
@@ -145,20 +145,22 @@ impl ExportSink for MarkdownSink<'_> {
         Ok(())
     }
 
-    fn inbox(&mut self, row: &InboxTaskSummary) -> Result<(), CliError> {
+    fn inbox(&mut self, row: &InboxTaskSummary, origins: NoticeOrigins) -> Result<(), CliError> {
         let mut out = String::new();
         if !self.inbox_started {
             out.push_str(
-                "\n## Inbox summary\n\n| Task | Pending decisions | Unread notices |\n| --- | --- | --- |\n",
+                "\n## Inbox summary\n\n| Task | Pending decisions | Unread notices | From Space Chat | Unknown origin |\n| --- | --- | --- | --- | --- |\n",
             );
             self.inbox_started = true;
         }
         let _ = writeln!(
             out,
-            "| `{}` | {} | {} |",
+            "| `{}` | {} | {} | {} | {} |",
             row.task_id.as_str(),
             row.pending_decision_count,
-            row.unread_notice_count
+            row.unread_notice_count,
+            origins.space_chat,
+            origins.unknown
         );
         self.push_body(out.as_bytes())
     }

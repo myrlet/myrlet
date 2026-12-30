@@ -13,7 +13,7 @@
 {"type":"link","taskId":"H0JDJ76PRKWAXKWK","link":{"id":"lnk_1","title":"Pull request","url":"https://example.test/pr/1"}}
 {"type":"link","taskId":"VDEF9MW1430B91M0","link":{"id":"lnk_1","title":"Pull request","url":"https://example.test/pr/1"}}
 {"type":"spaceChatMessage","message":{"id":"msg_00000000000000000000000000000001","spaceId":"general","senderKind":"task","senderWorkerId":"0000000000000000","taskId":"R1DX502S605EFK24","markdown":"first","createdAtMs":100,"mentions":[],"deliveries":[],"inInbox":false,"visibility":"space"}}
-{"type":"spaceChatMessage","message":{"id":"msg_00000000000000000000000000000002","spaceId":"general","senderKind":"task","senderWorkerId":"0000000000000000","taskId":"R1DX502S605EFK24","markdown":"second","createdAtMs":200,"mentions":[],"deliveries":[],"inInbox":false,"visibility":"space"}}
-{"type":"spaceChatMessage","message":{"id":"msg_00000000000000000000000000000003","spaceId":"general","senderKind":"task","senderWorkerId":"0000000000000000","taskId":"R1DX502S605EFK24","markdown":"third","createdAtMs":300,"mentions":[],"deliveries":[],"inInbox":false,"visibility":"space"}}
-{"type":"inboxSummary","taskId":"R1DX502S605EFK24","pendingDecisionCount":2,"unreadNoticeCount":1}
-{"type":"inboxSummary","taskId":"H0JDJ76PRKWAXKWK","pendingDecisionCount":0,"unreadNoticeCount":3}
+{"type":"spaceChatMessage","message":{"id":"msg_00000000000000000000000000000002","spaceId":"general","senderKind":"task","senderWorkerId":"0000000000000000","taskId":"R1DX502S605EFK24","markdown":"second","createdAtMs":200,"mentions":[],"deliveries":[],"inInbox":true,"visibility":"space"}}
+{"type":"spaceChatMessage","message":{"id":"msg_00000000000000000000000000000003","spaceId":"general","senderKind":"task","senderWorkerId":"0000000000000000","taskId":"R1DX502S605EFK24","markdown":"third","createdAtMs":300,"mentions":[],"deliveries":[],"inInbox":true,"visibility":"space"}}
+{"type":"inboxSummary","taskId":"R1DX502S605EFK24","pendingDecisionCount":2,"unreadNoticeCount":1,"unreadNoticeCountsByOrigin":{"spaceChat":1,"unknown":0}}
+{"type":"inboxSummary","taskId":"H0JDJ76PRKWAXKWK","pendingDecisionCount":0,"unreadNoticeCount":3,"unreadNoticeCountsByOrigin":{"spaceChat":0,"unknown":3}}
