@@ -19,7 +19,7 @@ use crate::fixtures::clear_trust_gates;
 use crate::fixtures::write_worker_yaml;
 use crate::harness::{
     binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, shutdown,
-    spawn_daemon, start_hub, write_script, Cli, SHARED_BOUNDARY,
+    spawn_daemon, start_hub, start_hub_with_config, write_script, ChildGuard, Cli, SHARED_BOUNDARY,
 };
 
 /// The scripted native execution: one settled turn per user message.
@@ -181,6 +181,50 @@ fn assert_round(owner: &Owner<'_>, task: &str, round: u32, request_id: Option<&s
     detail
 }
 
+fn start_owner_worker(
+    admin: &Cli<'_>,
+    worker_bin: &Path,
+    home: &Path,
+    harness: &Path,
+) -> (ChildGuard, String) {
+    let hub_url = admin.hub_url;
+    let cli_bin = admin.bin;
+    let env_home = home.to_str().expect("utf-8 home");
+    register_capability(admin, "review");
+
+    enroll_and_pair(admin, worker_bin, home, hub_url);
+    write_worker_yaml(home, &worker_yaml(hub_url, harness));
+    run_cli_once(cli_bin, home, &["check", "config"]);
+    let cli_path = cli_bin.to_str().expect("cli path");
+    let worker = spawn_daemon(
+        worker_bin,
+        &[
+            ("MYRLET_HOME", env_home),
+            ("MYRLET_CLI", cli_path),
+            SHARED_BOUNDARY,
+        ],
+    );
+    poll("worker online", Duration::from_secs(10), || {
+        (crate::harness::worker_json(admin)["online"] == json!(true)).then_some(())
+    });
+    clear_trust_gates(admin);
+
+    // A separate Owner home holds the owner-tier Worker credential, with no Admin token:
+    // every read and Task management write below is authorized by Task ownership alone.
+    let worker_id = crate::harness::worker_json(admin)["workerId"]
+        .as_str()
+        .expect("worker id")
+        .to_owned();
+    admin.run(&[
+        "--json",
+        "update",
+        &format!("worker:{worker_id}"),
+        "--permission-tier",
+        "owner",
+    ]);
+    (worker, worker_id)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
@@ -192,39 +236,7 @@ async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
     protocol::ensure_private_dir(&hub_home).unwrap();
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &hub_home).await;
     let admin = cli(&cli_bin, &hub_home, &hub_url);
-    let env_home = home.to_str().expect("utf-8 home");
-    register_capability(&admin, "review");
-
-    enroll_and_pair(&admin, &worker_bin, &home, &hub_url);
-    write_worker_yaml(&home, &worker_yaml(&hub_url, &harness));
-    run_cli_once(&cli_bin, &home, &["check", "config"]);
-    let cli_path = cli_bin.to_str().expect("cli path").to_owned();
-    let mut worker = spawn_daemon(
-        &worker_bin,
-        &[
-            ("MYRLET_HOME", env_home),
-            ("MYRLET_CLI", cli_path.as_str()),
-            SHARED_BOUNDARY,
-        ],
-    );
-    poll("worker online", Duration::from_secs(10), || {
-        (crate::harness::worker_json(&admin)["online"] == json!(true)).then_some(())
-    });
-    clear_trust_gates(&admin);
-
-    // A separate Owner home holds the owner-tier Worker credential, with no Admin token:
-    // every read and Task management write below is authorized by Task ownership alone.
-    let worker_id = crate::harness::worker_json(&admin)["workerId"]
-        .as_str()
-        .expect("worker id")
-        .to_owned();
-    admin.run(&[
-        "--json",
-        "update",
-        &format!("worker:{worker_id}"),
-        "--permission-tier",
-        "owner",
-    ]);
+    let (mut worker, worker_id) = start_owner_worker(&admin, &worker_bin, &home, &harness);
     let owner = Owner {
         cli: cli(&cli_bin, &home, &hub_url),
     };
@@ -345,4 +357,104 @@ async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
     assert_eq!(crate::harness::worker_json(&admin)["activeTasks"], 0);
     shutdown(&mut worker.0, "worker");
     shutdown(&mut hub_guard.0, "hub");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_answers_webhook_decision_and_resumes_originating_task() {
+    use axum::{routing::post, Json, Router};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let hook = Router::new().route(
+        "/",
+        post(move |Json(event): Json<Value>| async move {
+            tx.send(event).unwrap();
+        }),
+    );
+    let receiver = tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
+
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let hub_home = dir.path().join("hub");
+    protocol::ensure_private_dir(&home).unwrap();
+    protocol::ensure_private_dir(&hub_home).unwrap();
+    let config = format!("webhooks:\n  - id: owner\n    url: http://{address}/\n    events: [inbox.attention_required]\n");
+    let (mut hub, port) = start_hub_with_config(&hub_bin, &hub_home, &config).await;
+    let url = crate::harness::hub_url(port);
+    let admin = cli(&cli_bin, &hub_home, &url);
+    // The test credential bootstrap creates the database without the default Hub prompt.
+    let prompt = dir.path().join("hub.md");
+    std::fs::write(&prompt, "Review release decisions.").unwrap();
+    admin.run(&[
+        "--json",
+        "update",
+        "prompt:hub",
+        "--file",
+        prompt.to_str().unwrap(),
+    ]);
+    let script = write_script(
+        dir.path(),
+        "decision.sh",
+        r#"#!/bin/sh
+set -eu
+while IFS= read -r line; do
+  case "$line" in
+    *'Run myrlet context '*)
+      task="$(printf '%s\n' "$line" | sed -n 's/.*Run myrlet context \([A-Za-z0-9]*\)\..*/\1/p')"
+      "$MYRLET_CLI" create message --task-id "$task" --message "Publish?" \
+        --intent decision --choice A=Hold --choice B=Publish >/dev/null
+      result=waiting ;;
+    *'choice B (Publish)'*) result=published ;;
+    *) continue ;;
+  esac
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$result"
+  printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' "$result"
+done
+"#,
+    );
+    let (mut worker, _) = start_owner_worker(&admin, &worker_bin, &home, &script);
+    let owner = Owner {
+        cli: cli(&cli_bin, &home, &url),
+    };
+    let task = owner.run(&[
+        "submit",
+        "--title",
+        "Release",
+        "--prompt",
+        "Ask first",
+        "--completion-policy",
+        "manual",
+    ]);
+    let id = task["id"].as_str().unwrap();
+    let event = tokio::time::timeout(Duration::from_secs(15), events.recv())
+        .await
+        .expect("decision webhook")
+        .unwrap();
+    assert_eq!(event["name"], "inbox.attention_required");
+    let data = &event["data"];
+    assert_eq!(data["attention_kind"], "decision_request");
+    assert_eq!(data["task_id"], id);
+    let space = data["space_id"].as_str().unwrap();
+    let hint = event["onboardingHint"].as_str().unwrap();
+    assert!(hint.contains(&format!("myrlet brief --space {space}")));
+    assert!(hint.contains("myrlet show prompt:owner"));
+    let brief = owner.run(&["brief", "--space", space]);
+    assert_eq!(brief["hubPrompt"]["text"], "Review release decisions.");
+
+    // The webhook can arrive before the first turn settles.
+    owner.watch(id, &["--round", "1"], "15");
+    let target = format!("message:{}", data["message_id"].as_str().unwrap());
+    let answered = owner.run(&["answer", &target, "--choice-id", "B"]);
+    assert_eq!(answered["taskId"], id);
+    assert_eq!(answered["answer"]["choiceId"], "B");
+    assert_eq!(answered["answer"]["appendResult"]["outcome"], "accepted");
+    owner.watch(id, &["--round", "2"], "15");
+    assert_eq!(owner.round(id, 2)["result"], "published");
+    owner.run(&["close", id]);
+    owner.watch(id, &[], "15");
+    shutdown(&mut worker.0, "worker");
+    shutdown(&mut hub.0, "hub");
+    receiver.abort();
 }
