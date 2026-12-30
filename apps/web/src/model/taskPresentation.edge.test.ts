@@ -9,6 +9,28 @@ import { buildTaskRelationIndex, relatedTaskIds } from "./taskRelations";
 import { selectTaskPresentation } from "./taskPresentation";
 
 describe("Task status signal edge cases", () => {
+  it("keeps an unrecognized status readable without inventing a lifecycle state", () => {
+    const task = makeSnapshot("future", { status: "paused" as never });
+    expect(selectTaskPresentation(task)).toMatchObject({
+      id: task.id, status: "paused", statusLabel: "Unknown", stateFacts: null,
+      signal: { text: "Unknown status" },
+    });
+    const held = makeSnapshot("waiting", {
+      status: "held", blockedBy: [{ taskId: task.id, status: task.status, condition: "finished" }],
+    });
+    expect(selectTaskPresentation(held).signal.ariaText).toContain("(Unknown)");
+  });
+
+  it("keeps a sparse claim distinct from an offline Worker or a valid archive stamp", () => {
+    const task = makeSnapshot("partial", {
+      status: "starting", claimedWorkerId: "unloaded", priority: undefined, archivedAtMs: NaN,
+    });
+    expect(selectTaskPresentation(task)).toMatchObject({
+      priority: "normal", handle: null, archived: false, usage: null, roundNumber: null,
+      worker: { kind: "assigned", workerId: "unloaded", online: null, osFamily: null },
+    });
+  });
+
   it("describes finished work with the recorded end time and settled Rounds only", () => {
     const task = makeSnapshot("t_finished", {
       status: "finished",
