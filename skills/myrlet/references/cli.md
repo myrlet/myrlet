@@ -152,7 +152,7 @@ Remote MCP mode limits which tools are exposed; it never adds credential permiss
 
 Choose `--completion-policy` before submitting (also `completion_policy` in MCP and a default on Roles):
 
-- `auto` (default unless inherited): use for one-shot work. After ordinary Round 1 settlement the Worker closes execution and releases the Slot on Finish.
+- `auto` (default unless inherited): use for one-shot work. After an interruption the Task stays idle and retains its Slot. The Worker closes execution on the next ordinary Round settlement and releases the Slot on Finish.
 - `manual`: use for multi-round PR work and standing reviewers. Ordinary settlement leaves the Task `idle` with its Slot reserved for `append` or Space Chat mentions. `done` reconciles the Result; `close` (or local `done --close`) drains accepted work and ends execution.
 
 `--timeout-seconds` bounds the whole execution, including idle time and graceful drain. Another Round does not reset it.

@@ -94,7 +94,8 @@ struct InlineTask {
     /// Whole execution limit in seconds, including idle time and graceful drain
     #[arg(long, value_name = "N")]
     timeout_seconds: Option<u64>,
-    /// auto (default unless inherited) finishes and releases the Slot after normal Round 1; manual stays idle for Chat or append (PRs, standing reviewers)
+    /// auto (default unless inherited) closes on the next ordinary Round settlement and releases the Slot on Finish.
+    /// After interruption the Task stays idle and retains its Slot. With manual the Task stays idle for Chat or append (PRs, standing reviewers)
     #[arg(long, value_name = "POLICY", value_parser = tokens(COMPLETION_POLICIES, CompletionPolicy::parse))]
     pub(super) completion_policy: Option<CompletionPolicy>,
 }
@@ -233,7 +234,8 @@ pub(super) struct TaskEdit {
     /// Remove the named ACP instance preference
     #[arg(long, conflicts_with = "preferred_executor_name")]
     pub(super) clear_preferred_executor_name: bool,
-    /// auto finishes and releases the Slot after normal Round 1; manual stays idle for Chat or append (PRs, standing reviewers)
+    /// auto closes on the next ordinary Round settlement and releases the Slot on Finish.
+    /// After interruption the Task stays idle and retains its Slot. With manual the Task stays idle for Chat or append (PRs, standing reviewers)
     #[arg(long, value_name = "POLICY", value_parser = tokens(COMPLETION_POLICIES, CompletionPolicy::parse))]
     pub(super) completion_policy: Option<CompletionPolicy>,
 }
