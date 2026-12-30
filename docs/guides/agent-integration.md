@@ -404,6 +404,10 @@ This guide shows how a Harness-agnostic Owner Agent uses `myrlet owner brief` wi
 
 ### Read the brief
 
+On first connection, use a global reader credential to run `myrlet brief --space general --json`. Replace `general` with your Space ID. `myrlet brief` gathers the Hub Prompt, Spaces, Roles and operating statistics. Adding `--space` includes the available Space Prompt, Memory and Board. The command omits an unconfigured Space Prompt and empty, missing or inaccessible documents.
+
+If you configured an [Owner Agent charter](prompt-and-role-architecture.md#starter-template-owner-agent-charter-promptowner), run `myrlet show prompt:owner` separately and give the charter to the Owner Agent before it acts.
+
 Run one read-only command to gather the current cross-Space snapshot:
 
 ```bash

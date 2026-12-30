@@ -60,6 +60,8 @@ myrlet --json watch
 
 `stats --usage` reports Task terminal-state counts (`finished`, `failed`, `cancelled`), total Rounds, token totals with cache hit rate, settled-Round duration percentiles (`median`, `p90`, `max`), summed observed tool duration/calls/errors with tool latency share and tool error rate, and a per-Worker task/token breakdown. `--space <id>` and `--since <duration|rfc3339>` (for example `--since 24h` or an RFC3339 timestamp) filter the Task cohort by `createdAtMs`; both require `--usage`. Unknown token observations stay unknown rather than zero, and an empty store or window reports zero counts with `null` percentiles, tool fields, and cache hit rate. `--json` prints the complete structured response.
 
+Compare **model × Harness** pairs in the JSON `models` array. Each row groups the observed model and the claim’s `executorKind` across Workers. Each claimed Task counts once, even before its first Round. Median duration covers settled Rounds only. Token totals include all Rounds. A missing model appears as `null` in JSON and `unknown` in text.
+
 For Prometheus, use a `readonly` API credential in a protected `bearer_token_file` for `GET /metrics`. This global reader can also read Task content. The endpoint exposes aggregate gauges and counters, not Task or Worker identifiers.
 
 Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. Events carry `eventSeq` and `epochId`; the CLI resumes reconnects from the last sequence, and `--after-event <seq>` replays retained missed events, while `resyncRequired` means the gap exceeded the in-memory ring or the Hub restarted. Re-read current state over HTTP before acting.
@@ -74,7 +76,9 @@ For a held Task, check **Overview** for the condition each upstream Task must me
 
 ### Topology canvas
 
-Pan and zoom **Topology** to trace dependencies. Switch to **List** and use **Group by** to group Tasks by **Worker**, **Role** or **Status** (default). Choose **Worker → Slots and timeline** to inspect occupancy and timing. Click a row or press `Enter` to open its Task. In **Search** (`⌘K` or `Ctrl+K`), use the arrow keys to highlight a Task and `Shift+Enter` to locate it in the current view when available. Open **History** for terminal and archived Tasks.
+Pan and zoom **Topology** to trace dependencies.
+
+Switch to **List** and use **Group by** to group Tasks by **Worker**, **Role** or **Status** (default). Worker groups use the Worker that claimed each Task. Role groups put Tasks without a declared Role under **No role**. Choose **Worker → Slots and timeline** to inspect occupancy and timing. Click a row or press `Enter` to open its Task. In **Search** (`⌘K` or `Ctrl+K`), use the arrow keys to highlight a Task and `Shift+Enter` to locate it in the current view when available. Open **History** for terminal and archived Tasks.
 
 Drag empty space or scroll to pan. Drag a card to reposition it. Pinch or hold `Ctrl`/`⌘` while scrolling to zoom. Press `0` to reset to 100% or `F` to fit the loaded graph. Moving cards never changes Tasks or dependencies.
 
@@ -90,7 +94,7 @@ The optional **Minimap** encodes graph extent, the current viewport, and selecti
 
 Resize **History** below the canvas by dragging its top edge or pressing `↑` or `↓` on the separator. `Home` and `End` set the minimum and maximum height. Press `Enter` or double-click to toggle it. `Escape` cancels a resize or closes History.
 
-In a Task’s **Overview → Artifacts**, choose **Preview** for images (up to 10 MiB), Markdown, text, JSON, CSV, logs or single-file HTML (up to 2 MiB). HTML opens in a sandbox. The embedded Hub’s security policy blocks inline scripts, so interactive controls may be unavailable. Press `Esc` or use the close button to return. Select the filename to download larger or unsupported files.
+In a Task’s **Overview → Artifacts**, choose **Preview** for images (up to 10 MiB), Markdown, text, JSON, CSV, logs or single-file HTML (up to 2 MiB). The HTML sandbox blocks network requests. Embed images as data URLs and include styles in the file. The embedded Hub’s security policy blocks inline scripts, so interactive controls may be unavailable. Press `Esc` or use the close button to return. Select the filename to download larger or unsupported files.
 
 ### Metrics workbench
 
@@ -286,4 +290,6 @@ Missing Activity items are accepted loss and never block Finish. The complete st
 
 ## Keep Hub and Workers aligned
 
-Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: drain each Worker (`--draining true`, then wait for `activeTasks` to reach `0`), stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, clear draining, and verify the handshake plus one submitted Task being claimed, opening a Round, and reaching `finished`. See [Backup and recovery](backup-and-recovery.md).
+For a compatible native Worker refresh, follow the [Worker restart runbook](backup-and-recovery.md#restart-a-compatible-worker-without-stopping-harnesses). Standalone shims keep existing Harnesses running while the Worker reconnects.
+
+Pre-release versions provide no mixed-version wire compatibility guarantee. For Hub or schema changes or uncertain compatibility, [drain and upgrade together](backup-and-recovery.md#upgrade-and-roll-back). Before resuming submissions, confirm reconnection, clear draining and verify that a test Task is claimed, opens a Round and reaches `finished`.
