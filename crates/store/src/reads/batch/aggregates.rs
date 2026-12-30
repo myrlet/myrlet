@@ -41,67 +41,128 @@ pub(super) fn load_activity_counts(
 
 fn subtree_sql(count: usize) -> String {
     format!(
-        "WITH RECURSIVE seeds(root_id, id) AS ( \
-             SELECT id, id FROM tasks WHERE id IN ({marks}) \
-         ), subtree(root_id, id) AS ( \
-             SELECT root_id, id FROM seeds \
+        "WITH RECURSIVE subtree(id) AS ( \
+             SELECT id FROM tasks WHERE id IN ({marks}) \
              UNION \
-             SELECT s.root_id, t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id \
+             SELECT t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id \
          ) \
-         SELECT s.root_id, COUNT(t.status), \
-                COALESCE(SUM(t.status = 'draft'), 0), \
-                COALESCE(SUM(t.status = 'held'), 0), \
-                COALESCE(SUM(t.status = 'queued'), 0), \
-                COALESCE(SUM(t.status = 'starting'), 0), \
-                COALESCE(SUM(t.status = 'running'), 0), \
-                COALESCE(SUM(t.status = 'idle'), 0), \
-                COALESCE(SUM(t.status = 'closing'), 0), \
-                COALESCE(SUM(t.status = 'finished'), 0), \
-                COALESCE(SUM(t.status = 'failed'), 0), \
-                COALESCE(SUM(t.status = 'cancelled'), 0) \
-         FROM subtree s JOIN tasks t ON t.id = s.id GROUP BY s.root_id",
+         SELECT t.id, t.parent_task_id, t.status \
+         FROM subtree s JOIN tasks t ON t.id = s.id",
         marks = super::placeholders(count)
     )
 }
 
+struct SubtreeNode {
+    parent: Option<TaskId>,
+    children: usize,
+    counts: SubtreeCounts,
+}
+
+fn counts_for(status: &str) -> SubtreeCounts {
+    let mut counts = SubtreeCounts {
+        total: 1,
+        ..SubtreeCounts::default()
+    };
+    match status {
+        "draft" => counts.draft = 1,
+        "held" => counts.held = 1,
+        "queued" => counts.queued = 1,
+        "starting" => counts.starting = 1,
+        "running" => counts.running = 1,
+        "idle" => counts.idle = 1,
+        "closing" => counts.closing = 1,
+        "finished" => counts.finished = 1,
+        "failed" => counts.failed = 1,
+        "cancelled" => counts.cancelled = 1,
+        _ => {}
+    }
+    counts
+}
+
+fn add_counts(total: &mut SubtreeCounts, child: &SubtreeCounts) {
+    total.total += child.total;
+    total.draft += child.draft;
+    total.held += child.held;
+    total.queued += child.queued;
+    total.starting += child.starting;
+    total.running += child.running;
+    total.idle += child.idle;
+    total.closing += child.closing;
+    total.finished += child.finished;
+    total.failed += child.failed;
+    total.cancelled += child.cancelled;
+}
+
+fn fold_subtrees(nodes: &mut HashMap<TaskId, SubtreeNode>) {
+    let parents: Vec<Option<TaskId>> = nodes.values().map(|node| node.parent.clone()).collect();
+    for parent in parents.into_iter().flatten() {
+        if let Some(node) = nodes.get_mut(&parent) {
+            node.children += 1;
+        }
+    }
+
+    let mut ready: Vec<TaskId> = nodes
+        .iter()
+        .filter(|(_, node)| node.children == 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    while let Some(id) = ready.pop() {
+        let Some(node) = nodes.get(&id) else {
+            continue;
+        };
+        let Some(parent_id) = node.parent.clone() else {
+            continue;
+        };
+        let counts = node.counts.clone();
+        let Some(parent) = nodes.get_mut(&parent_id) else {
+            continue;
+        };
+        add_counts(&mut parent.counts, &counts);
+        parent.children -= 1;
+        if parent.children == 0 {
+            ready.push(parent_id);
+        }
+    }
+}
+
 /// Subtree counts for every requested root in one recursive query per ID chunk.
 ///
-/// The anchor seeds `(root_id, id)` pairs from the requested Task rows through the primary
-/// key index. One traversal serves every root, `UNION` de-duplicates a descendant reached
-/// under multiple roots (nested or overlapping selections), and `GROUP BY root_id` yields
-/// each root's own counts.
+/// The recursive CTE propagates only node IDs and `UNION` de-duplicates the reachable
+/// subtree once, including nested or overlapping roots. The reached rows are then folded
+/// bottom-up once in Rust so each requested root reads its own totals from that fold.
 pub(super) fn load_subtree_counts(
     conn: &Connection,
     ids: &[TaskId],
 ) -> Result<HashMap<TaskId, SubtreeCounts>, StoreError> {
     let mut map = HashMap::new();
     for chunk in ids.chunks(PARAM_CHUNK) {
+        let mut nodes = HashMap::with_capacity(chunk.len());
         let mut stmt = conn.prepare(&subtree_sql(chunk.len()))?;
         let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            let mut counts = [0i64; 11];
-            for (index, slot) in counts.iter_mut().enumerate() {
-                *slot = row.get(index + 1)?;
-            }
-            Ok((row.get::<_, String>(0)?, counts))
+            let id = stored_id("subtree.id", row.get::<_, String>(0)?)?;
+            let parent = row
+                .get::<_, Option<String>>(1)?
+                .map(|raw| stored_id("subtree.parent_task_id", raw))
+                .transpose()?;
+            let status = row.get::<_, String>(2)?;
+            Ok((id, parent, status))
         })?;
         for row in rows {
-            let (root_id, counts) = row?;
-            map.insert(
-                stored_id("subtree.root_id", root_id)?,
-                SubtreeCounts {
-                    total: u64::try_from(counts[0]).unwrap_or(0),
-                    draft: u64::try_from(counts[1]).unwrap_or(0),
-                    held: u64::try_from(counts[2]).unwrap_or(0),
-                    queued: u64::try_from(counts[3]).unwrap_or(0),
-                    starting: u64::try_from(counts[4]).unwrap_or(0),
-                    running: u64::try_from(counts[5]).unwrap_or(0),
-                    idle: u64::try_from(counts[6]).unwrap_or(0),
-                    closing: u64::try_from(counts[7]).unwrap_or(0),
-                    finished: u64::try_from(counts[8]).unwrap_or(0),
-                    failed: u64::try_from(counts[9]).unwrap_or(0),
-                    cancelled: u64::try_from(counts[10]).unwrap_or(0),
+            let (id, parent, status) = row?;
+            nodes.insert(
+                id,
+                SubtreeNode {
+                    parent,
+                    children: 0,
+                    counts: counts_for(&status),
                 },
             );
+        }
+        fold_subtrees(&mut nodes);
+        for root_id in chunk {
+            if let Some(node) = nodes.get(root_id) {
+                map.insert(root_id.clone(), node.counts.clone());
+            }
         }
     }
     Ok(map)

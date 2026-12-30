@@ -5,10 +5,12 @@
 //! filtering, and that an identical Result report with a newer stamp advances the watermark.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use protocol::{
     ActivityItem, ActivityStatus, ActivityUploadRequest, ProgressReportRequest,
-    ResultReportRequest, TaskDefinition, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection,
+    ResultReportRequest, SubtreeCounts, TaskDefinition, TaskId, TaskListQuery, TaskStatus,
+    TaskTreeDirection,
 };
 use store::{HubStore, StoreError};
 
@@ -281,6 +283,83 @@ async fn nested_selected_roots_report_overlapping_subtree_counts_once() {
             .total,
         2
     );
+}
+
+#[tokio::test]
+async fn subtree_counts_do_not_multiply_roots_by_descendants() {
+    const CHAIN_LENGTH: usize = 10_000;
+    const SELECTED_ROOTS: usize = 500;
+
+    fn expected_subtree_counts(start: usize) -> SubtreeCounts {
+        let mut counts = SubtreeCounts::default();
+        for position in start..CHAIN_LENGTH {
+            counts.total += 1;
+            match position % 10 {
+                0 => counts.draft += 1,
+                1 => counts.held += 1,
+                2 => counts.queued += 1,
+                3 => counts.starting += 1,
+                4 => counts.running += 1,
+                5 => counts.idle += 1,
+                6 => counts.closing += 1,
+                7 => counts.finished += 1,
+                8 => counts.failed += 1,
+                9 => counts.cancelled += 1,
+                _ => unreachable!(),
+            }
+        }
+        counts
+    }
+
+    let store = HubStore::open_in_memory().unwrap();
+    // Seed through SQL because production creation caps depth at five, while subtree reads
+    // still have to stay linear for deeply malformed or legacy parent chains.
+    store
+        .execute_test_sql(
+            "WITH RECURSIVE chain(n) AS ( \
+                 SELECT 0 UNION ALL SELECT n + 1 FROM chain WHERE n < 9999 \
+             ) \
+             INSERT INTO tasks (id, parent_task_id, root_task_id, depth, space_id, title, \
+                                definition_json, status, created_at_ms, updated_at_ms) \
+             SELECT printf('A%015d', n), \
+                    CASE WHEN n = 0 THEN NULL ELSE printf('A%015d', n - 1) END, \
+                    'A000000000000000', CASE WHEN n < 5 THEN n + 1 ELSE 5 END, \
+                    'general', printf('task %d', n), '{}', \
+                    CASE n % 10 \
+                        WHEN 0 THEN 'draft' WHEN 1 THEN 'held' WHEN 2 THEN 'queued' \
+                        WHEN 3 THEN 'starting' WHEN 4 THEN 'running' WHEN 5 THEN 'idle' \
+                        WHEN 6 THEN 'closing' WHEN 7 THEN 'finished' WHEN 8 THEN 'failed' \
+                        ELSE 'cancelled' END, \
+                    10000 - n, 10000 - n \
+             FROM chain"
+                .into(),
+        )
+        .await
+        .unwrap();
+
+    let started = Instant::now();
+    let snapshot = store
+        .list_snapshot(HashSet::new(), Default::default(), SELECTED_ROOTS, T0)
+        .await
+        .unwrap();
+    let elapsed = started.elapsed();
+
+    assert_eq!(snapshot.tasks.len(), SELECTED_ROOTS);
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "500 nested subtree counts took {elapsed:?}"
+    );
+    for (index, task) in snapshot.tasks.iter().enumerate() {
+        assert_eq!(task.id.as_str(), format!("A{index:015}"));
+        assert_eq!(task.subtree.total, (CHAIN_LENGTH - index) as u64);
+    }
+    for index in [0, 1, SELECTED_ROOTS - 1] {
+        assert_eq!(
+            snapshot.tasks[index].subtree,
+            expected_subtree_counts(index),
+            "nested root {index} has its own complete subtree totals"
+        );
+    }
 }
 
 #[tokio::test]
