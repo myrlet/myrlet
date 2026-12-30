@@ -1150,6 +1150,233 @@ async fn zero_round_terminated_is_failed_with_diagnostic_and_blocks_dependents()
 }
 
 #[tokio::test]
+async fn cancellation_keeps_dependents_held_and_preserves_durable_idle_satisfaction() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, connection) = hub.enrolled().await;
+
+    // A manual prerequisite settles a durable idle Round, then is cancelled.
+    let manual_definition = json!({
+        "title": "Prereq",
+        "prompt": "p",
+        "execution": { "completionPolicy": "manual" },
+    })
+    .to_string();
+    let prereq = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("cancel-after-idle"),
+            Some(&manual_definition),
+        )
+        .await;
+    assert_eq!(prereq.0, 201, "{}", prereq.1);
+    let prereq_id = prereq.1["task"]["id"].as_str().unwrap().to_string();
+    let idle_dependent = submit_dependent(&hub, "idle-dependent", &prereq_id, "idle", "held").await;
+    let finished_dependent =
+        submit_dependent(&hub, "finished-dependent", &prereq_id, "finished", "held").await;
+
+    let claimed = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&prereq_id),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    for (seq, event) in [
+        (1u64, json!({ "kind": "begin", "roundNumber": 1 })),
+        (
+            2u64,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" }),
+        ),
+    ] {
+        let reported = hub
+            .post_worker(
+                &format!("/v1/worker/tasks/{prereq_id}/lifecycle"),
+                &credential,
+                &connection,
+                &json!({ "seq": seq, "observedAtMs": seq as i64, "event": event }).to_string(),
+            )
+            .await;
+        assert_eq!(reported.0, 200, "{}", reported.1);
+    }
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{idle_dependent}"))
+            .await
+            .1["task"]["status"],
+        "queued"
+    );
+    let held = hub
+        .get_admin(&format!("/v1/tasks/{finished_dependent}"))
+        .await;
+    assert_eq!(held.1["task"]["status"], "held");
+    assert_eq!(
+        held.1["task"]["blockedBy"],
+        json!([{ "taskId": prereq_id, "status": "idle", "condition": "finished" }])
+    );
+
+    let cancelled = hub
+        .post_admin(
+            &format!("/v1/tasks/{prereq_id}/cancel"),
+            Some("cancel-idle-prereq"),
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+    assert_eq!(cancelled.1["status"], "cancelled");
+
+    // The durable idle Round still satisfies `idle`; the `finished` dependent stays held.
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{idle_dependent}"))
+            .await
+            .1["task"]["status"],
+        "queued"
+    );
+    let held = hub
+        .get_admin(&format!("/v1/tasks/{finished_dependent}"))
+        .await;
+    assert_eq!(held.1["task"]["status"], "held");
+    assert_eq!(
+        held.1["task"]["blockedBy"],
+        json!([{ "taskId": prereq_id, "status": "cancelled", "condition": "finished" }])
+    );
+    let eligibility = hub
+        .get_admin(&format!("/v1/tasks/{finished_dependent}/eligibility"))
+        .await;
+    assert_eq!(eligibility.1["claimable"], false);
+    assert_eq!(eligibility.1["blockedBy"][0]["status"], "cancelled");
+    let late_idle =
+        submit_dependent(&hub, "late-idle-dependent", &prereq_id, "idle", "queued").await;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{late_idle}")).await.1["task"]["status"],
+        "queued"
+    );
+
+    // Finish releases the cancelled claim without changing any dependent.
+    let finished = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{prereq_id}/lifecycle"),
+            &credential,
+            &connection,
+            &report(3, json!({ "kind": "finish" })).to_string(),
+        )
+        .await;
+    assert_eq!(finished.0, 200, "{}", finished.1);
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{prereq_id}")).await.1["task"]["status"],
+        "cancelled"
+    );
+
+    // Cancelling while the first Round is open makes a late idle settlement drain as
+    // `cancelled`, so it never satisfies an idle dependency.
+    let running_prereq = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("cancel-while-running"),
+            Some(&manual_definition),
+        )
+        .await;
+    assert_eq!(running_prereq.0, 201, "{}", running_prereq.1);
+    let running_prereq_id = running_prereq.1["task"]["id"].as_str().unwrap().to_string();
+    let running_dependent = submit_dependent(
+        &hub,
+        "running-idle-dependent",
+        &running_prereq_id,
+        "idle",
+        "held",
+    )
+    .await;
+    let claimed = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&running_prereq_id),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    let begun = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{running_prereq_id}/lifecycle"),
+            &credential,
+            &connection,
+            &report(1, json!({ "kind": "begin", "roundNumber": 1 })).to_string(),
+        )
+        .await;
+    assert_eq!(begun.0, 200, "{}", begun.1);
+    let cancelled = hub
+        .post_admin(
+            &format!("/v1/tasks/{running_prereq_id}/cancel"),
+            Some("cancel-running-prereq"),
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+    let late = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{running_prereq_id}/lifecycle"),
+            &credential,
+            &connection,
+            &report(
+                2,
+                json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" }),
+            )
+            .to_string(),
+        )
+        .await;
+    assert_eq!(late.0, 200, "{}", late.1);
+    let round = hub
+        .get_admin(&format!("/v1/tasks/{running_prereq_id}/rounds/1"))
+        .await;
+    assert_eq!(round.1["reason"], "cancelled");
+    let held = hub
+        .get_admin(&format!("/v1/tasks/{running_dependent}"))
+        .await;
+    assert_eq!(held.1["task"]["status"], "held");
+    assert_eq!(
+        held.1["task"]["blockedBy"],
+        json!([{ "taskId": running_prereq_id, "status": "cancelled", "condition": "idle" }])
+    );
+    let finished = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{running_prereq_id}/lifecycle"),
+            &credential,
+            &connection,
+            &report(3, json!({ "kind": "finish" })).to_string(),
+        )
+        .await;
+    assert_eq!(finished.0, 200, "{}", finished.1);
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{running_dependent}"))
+            .await
+            .1["task"]["status"],
+        "held"
+    );
+}
+
+/// Submit one Task that depends on `prerequisite` with the given condition.
+async fn submit_dependent(
+    hub: &Hub,
+    key: &str,
+    prerequisite: &str,
+    condition: &str,
+    expected_status: &str,
+) -> String {
+    let definition = json!({
+        "title": key,
+        "prompt": "p",
+        "dependencies": [{ "taskId": prerequisite, "condition": condition }],
+    })
+    .to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some(key), Some(&definition))
+        .await;
+    assert_eq!(created.0, 201, "{key}: {}", created.1);
+    assert_eq!(created.1["task"]["status"], expected_status);
+    created.1["task"]["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
 async fn an_oversized_or_misplaced_terminated_diagnostic_is_rejected() {
     let hub = start().await;
     let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
