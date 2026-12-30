@@ -236,7 +236,35 @@ myrlet --json create task --space project \
 
 记下返回的 Task ID 作为 `<epic-id>`，让 Epic 保持 `draft`。只有当你希望 Worker 同时承担协调执行时，才触发该 Epic。
 
-### 2. 提交带关系的子 Task
+### 2. 原子提交子 Task
+
+将上一步的草稿 Epic ID 赋给 shell 变量 `epic_id`。使用上面定义的 Role，先离线预览两个子 Task。
+
+```bash
+cat > release.yaml <<'YAML'
+tasks:
+  - clientRef: api
+    parentTaskId: "{epic}"
+    role: backend
+    tags: [api, release]
+    title: Implement API
+    prompt: Implement and verify the API change in the Epic.
+    execution: {completionPolicy: manual}
+  - clientRef: audit
+    parentTaskId: "{epic}"
+    dependsOn: api
+    role: auditor
+    tags: [release]
+    title: Audit API
+    prompt: Check the API change against the Epic.
+    execution: {completionPolicy: auto}
+YAML
+myrlet import --file release.yaml --var "epic=$epic_id" --dry-run
+```
+
+确认后运行 `myrlet import --file release.yaml --var "epic=$epic_id"`。Hub 在同一事务中提交两个子 Task，Epic 保持草稿状态。Hub 合并 Role 与 Task 的标签，显式的结束策略优先。验收后关闭手动模式的 API Task，等它进入 `finished` 后，审计 Task 才会进入队列。
+
+#### 另一种方式是逐个提交子 Task
 
 提交子 Task 时使用 `--parent-task-id <epic-id>`、Role 与标签。同级依赖必须引用同一父 Task 且同一 Space 的 Task：
 

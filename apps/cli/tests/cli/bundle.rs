@@ -148,6 +148,55 @@ async fn import_yaml_accepts_roles_handles_and_idle_dependencies() {
 }
 
 #[tokio::test]
+async fn import_preserves_epic_parent_role_tags_and_completion_policy_in_one_bundle() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let file = temp_json(
+        "bundle-epic-child-tasks",
+        r#"{
+          "tasks": [
+            {
+              "clientRef": "api", "handle": "api", "parentTaskId": "R1DX502S605EFK24",
+              "role": "backend", "tags": ["api", "release"],
+              "title": "Implement API", "prompt": "Implement and verify the API.",
+              "execution": {"completionPolicy": "manual"}
+            },
+            {
+              "clientRef": "audit", "parentTaskId": "R1DX502S605EFK24",
+              "dependsOn": "@api", "role": "auditor", "tags": ["audit", "release"],
+              "title": "Audit API", "prompt": "Audit the API change.",
+              "execution": {"completionPolicy": "auto"}
+            }
+          ]
+        }"#,
+    );
+
+    let _ = ok(&["import", "--file", file.path().to_str().unwrap()], &url).await;
+    let requests = hub.all();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.path, "/v1/task-bundles/import");
+    let tasks = request.body["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0]["clientRef"], "api");
+    assert_eq!(tasks[0]["parentTaskId"], "R1DX502S605EFK24");
+    assert_eq!(tasks[0]["role"], "backend");
+    assert_eq!(tasks[0]["tags"], json!(["api", "release"]));
+    assert_eq!(tasks[0]["execution"]["completionPolicy"], "manual");
+    assert_eq!(tasks[1]["clientRef"], "audit");
+    assert_eq!(tasks[1]["parentTaskId"], "R1DX502S605EFK24");
+    assert_eq!(
+        tasks[1]["dependencies"],
+        json!([
+            {"taskId": "@api", "condition": "finished"}
+        ])
+    );
+    assert_eq!(tasks[1]["role"], "auditor");
+    assert_eq!(tasks[1]["tags"], json!(["audit", "release"]));
+    assert_eq!(tasks[1]["execution"]["completionPolicy"], "auto");
+}
+
+#[tokio::test]
 async fn import_rejects_cycles_missing_variables_and_unknown_handles_without_requests() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
@@ -200,6 +249,20 @@ async fn import_rejects_cycles_missing_variables_and_unknown_handles_without_req
         hub.all().is_empty(),
         "malformed --var is rejected before any request"
     );
+
+    let duplicate = temp_yaml(
+        "duplicate-dependency",
+        "tasks:\n  - title: Audit\n    prompt: Check API\n    dependsOn: R1DX502S605EFK24\n    dependsOnIdle: R1DX502S605EFK24\n",
+    );
+    let (code, _, error) = ok_err(
+        &["import", "--file", duplicate.path().to_str().unwrap()],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8));
+    assert!(error.contains("index 0"), "{error}");
+    assert!(error.contains("dependencies must be unique"), "{error}");
+    assert!(hub.all().is_empty());
 
     let unknown = temp_json(
         "bundle-unknown-handle",
