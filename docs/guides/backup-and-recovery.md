@@ -68,6 +68,17 @@ Drain the running release before an upgrade or rollback. Pause external submissi
 
 Stop Workers first, then the Hub. Retain a consistent private backup of the complete data roots, including SQLite and its sidecars, Artifacts, configuration and each Worker’s local tasks and credentials. To roll back, drain and back up the new release separately, restore matching previous binaries and roots together, then start the Hub before Workers. Reconcile any work performed after cutover before submitting more work. There is no automatic merge of histories or external side effects.
 
+### Restart a compatible Worker without stopping Harnesses
+
+Use this narrower procedure only for a native Worker binary refresh known to work with the current Hub, data and running standalone shims. For unknown compatibility, schema changes, `worker shim` fallback or plain `process` jobs, drain as above. Keep the same data root, sockets and `myrlet-shim` executable (including its macOS code identity). Pause new work and keep the previous Worker binary for recovery.
+
+1. Download the matching release assets and trusted `SHA256SUMS.txt` from the same release. For example, on Linux amd64 run `sha256sum worker-linux-amd64 myrlet-linux-amd64`; on Apple silicon run `shasum -a 256 worker-macos-arm64 myrlet-macos-arm64`. Compare each full digest with its exact filename in the manifest. Stop on any missing entry or mismatch.
+2. From the repository root on the Worker host, use an operator credential with stats access and permission to inspect processes. Record every active Task's `shimPid` from `worker/tasks/<taskId>/task.json` under `MYRLET_HOME`. Run `scripts/verify-worker-upgrade.sh 1234 5678` with those PIDs instead of the examples. Save the output privately. With no live shim, continuity is untested.
+3. Stage verified `worker` and CLI as new executable files beside their installed paths with correct ownership and permissions. Rename each into place on the same filesystem (for example `mv worker.new worker` in the install directory); never overwrite a running executable in place. Restart only the Worker:
+   - **Linux/systemd:** before restarting, require `systemctl show "$unit" -p KillMode` to report `KillMode=process` for the Worker unit. If needed, use `systemctl edit "$unit"` to set `KillMode=process` under `[Service]`, then `systemctl daemon-reload` and recheck. Group-wide killing would also terminate detached shims. Run `systemctl restart "$unit"`.
+   - **macOS/launchd:** confirm the job relaunches on clean exit (`KeepAlive`), then use `launchctl print "$target"` to identify the Worker service and `launchctl kill SIGTERM "$target"` with its service target. Leave detached shim sessions alone; do not unload the job or signal a process group.
+4. Confirm a new Worker PID at the expected path and reconnection to the Hub. Repeat the helper with the **original** PIDs. Require identical shim PIDs and start times, continuing Task activity, the expected CLI revision (`myrlet --version` is not the Worker version), healthy `myrlet doctor` and expected online counts and backlog in `myrlet stats`. On failure keep submissions paused, inspect service logs and reconcile Task exits before retrying. Never replay uncertain input.
+
 ## Schema changes
 
 Back up before opening an existing database on a newer build. Review the [targeted schema cutovers](../architecture/storage.md#schema-cutover) and check older API credentials: an added `tier` defaults to `admin`. An incompatible database is not automatically migrated.
