@@ -3,6 +3,71 @@
 use crate::support::*;
 
 #[tokio::test]
+async fn role_flags_preserve_omitted_fields_and_file_replaces() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    ok(
+        &[
+            "update",
+            "role:reviewer",
+            "--preferred-model",
+            "group/codex",
+        ],
+        &url,
+    )
+    .await;
+    let requests = hub.all();
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path, "/v1/roles/reviewer");
+    assert_eq!(requests[1].method, "PUT");
+    let body = &requests[1].body;
+    assert_eq!(body["description"], "Reviews changes");
+    assert_eq!(body["promptKey"], "review");
+    assert_eq!(body["spaceId"], "general");
+    assert_eq!(body["tags"], json!(["review"]));
+    assert_eq!(body["routing"]["requiredCapabilities"], json!(["docker"]));
+    assert_eq!(body["routing"]["preferredWorkerId"], "00000000000A0000");
+    assert_eq!(body["routing"]["preferredExecutorKind"], "claude");
+    assert_eq!(body["execution"]["preferredModel"], "group/codex");
+    assert_eq!(body["execution"]["timeoutSeconds"], 1800);
+    assert_eq!(body["execution"]["completionPolicy"], "manual");
+
+    ok(
+        &[
+            "update",
+            "role:reviewer",
+            "--clear-preferred-worker",
+            "--tag",
+            "new",
+        ],
+        &url,
+    )
+    .await;
+    let edit = hub.all().pop().unwrap();
+    assert!(edit.body["routing"]["preferredWorkerId"].is_null());
+    assert_eq!(edit.body["routing"]["preferredExecutorKind"], "claude");
+    assert_eq!(edit.body["tags"], json!(["new"]));
+
+    let file = temp_json("role-replace", r#"{"description":"New"}"#);
+    let before = hub.all().len();
+    ok(
+        &[
+            "update",
+            "role:reviewer",
+            "--file",
+            file.path().to_str().unwrap(),
+        ],
+        &url,
+    )
+    .await;
+    let requests = hub.all();
+    assert_eq!(requests.len(), before + 1);
+    assert_eq!(requests[before].method, "PUT");
+    assert!(requests[before].body["promptKey"].is_null());
+    assert_eq!(requests[before].body["tags"], json!([]));
+}
+
+#[tokio::test]
 async fn role_list_show_create_update_and_delete_use_canonical_routes() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
