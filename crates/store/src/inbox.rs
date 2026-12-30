@@ -174,6 +174,15 @@ pub fn explain_inbox_summary(conn: &Connection) -> Result<Vec<String>, StoreErro
     crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {INBOX_SUMMARY_SQL}"))
 }
 
+/// `EXPLAIN QUERY PLAN` for the Space-filtered per-Task Inbox summary.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_inbox_summary_for_space(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(
+        conn,
+        &format!("EXPLAIN QUERY PLAN {}", inbox_summary_sql(true)),
+    )
+}
+
 /// Bounded per-Task aggregation over all Inbox messages, never one page only.
 pub(crate) fn summary(
     conn: &Connection,

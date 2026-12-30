@@ -317,6 +317,7 @@ These bounds are fixed and are not configurable.
 | SSE live backlog | 128 events | Per-subscriber bounded broadcast backlog; a lagging live subscriber disconnects and resumes via `after_event` or authoritative HTTP reads. |
 | Concurrent live SSE streams | 128 | Shared by `GET /v1/events` and `GET /mcp`. The permit is acquired before subscribing or resolving replay and held by the response body; overflow returns `503`. |
 | Concurrent MCP attention watches | 32 | Hub-wide long-poll `myrlet_watch_attention` permits. Store polls still borrow command permits; overflow rejects immediately without subscribing or polling. |
+| OAuth JWKS refresh waiters | 64 | Maximum concurrent callers waiting for one shared in-flight OIDC discovery/JWKS refresh; overflow returns `503`. Invalid-signature refresh attempts claim their cooldown before waiting. |
 | Active MCP Events subscriptions | 256 global / 32 per principal | New or reactivated subscription identities over either fixed cap are rejected before callback verification; refreshing an already-active identity remains allowed. |
 | Webhooks per static config or dynamic table | 64 entries | Maximum static `hub.yaml` entries and maximum rows in the dynamic `webhooks` table; updates and deletes remain allowed when full. |
 | Webhook id | `[a-z0-9][a-z0-9._-]*`, ≤ 64 chars | Unique entry id within `hub.yaml` or the dynamic `webhooks` table; a dynamic id cannot collide with a static entry. |

@@ -52,14 +52,17 @@ const ROUND_USAGE_INDEXES: &str = "
             usage_reasoning_tokens
         );";
 
-// Partial indexes serve archive retention, the per-Task Inbox summary, and attention
-// failure watermarks.
+// Partial indexes serve archive retention, the per-Task and per-Space Inbox summaries,
+// and attention failure watermarks.
 const PARTIAL_QUERY_INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS idx_task_archives_unpruned_confirmed
         ON task_archives(confirmed_at_ms)
         WHERE pruned_at_ms IS NULL;
     CREATE INDEX IF NOT EXISTS idx_messages_inbox_task
         ON messages(task_id)
+        WHERE in_inbox = 1;
+    CREATE INDEX IF NOT EXISTS idx_messages_inbox_space_task
+        ON messages(space_id, task_id)
         WHERE in_inbox = 1;
     CREATE INDEX IF NOT EXISTS idx_tasks_failed_terminal
         ON tasks(terminal_at_ms, id)
