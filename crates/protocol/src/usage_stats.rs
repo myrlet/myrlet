@@ -32,6 +32,19 @@ pub struct UsageStatsResponse {
     /// Per-Worker breakdown, ordered by `workerId`; only Workers with a claimed Task in
     /// the filtered Task cohort appear.
     pub workers: Vec<WorkerUsage>,
+    #[serde(default)]
+    pub models: Vec<ModelUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsage {
+    pub model: Option<String>,
+    pub executor_kind: crate::ExecutorKind,
+    pub tasks: u64,
+    pub settled_rounds: u64,
+    pub median_duration_ms: Option<u64>,
+    pub tokens: TokenTotals,
 }
 
 /// Task counts in the filtered cohort.
@@ -362,6 +375,7 @@ mod tests {
             rounds: UsageRoundAggregate::default(),
             tokens: TokenTotals::default(),
             workers: Vec::new(),
+            models: Vec::new(),
         };
         let value = serde_json::to_value(&response).unwrap();
         assert_eq!(value["generatedAtMs"], 100);
@@ -378,5 +392,14 @@ mod tests {
         assert_eq!(value["tokens"]["cacheHitRate"], serde_json::Value::Null);
         assert!(value["tokens"].get("inputTokens").is_some());
         assert_eq!(value["workers"], serde_json::json!([]));
+        let mut legacy = value;
+        assert_eq!(
+            legacy.as_object_mut().unwrap().remove("models"),
+            Some(serde_json::json!([]))
+        );
+        assert_eq!(
+            serde_json::from_value::<UsageStatsResponse>(legacy).unwrap(),
+            response
+        );
     }
 }

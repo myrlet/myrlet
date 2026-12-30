@@ -151,6 +151,7 @@ fn assert_zero_safe_cohort(body: &Value) {
     );
     assert_eq!(body["tokens"], zero_safe_tokens());
     assert_eq!(body["workers"], json!([]));
+    assert_eq!(body["models"], json!([]));
 }
 
 /// Seed two Workers and five execution Tasks across two Spaces at controlled timestamps.

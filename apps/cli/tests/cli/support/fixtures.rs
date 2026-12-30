@@ -113,6 +113,11 @@ pub(crate) fn usage_stats_value() -> Value {
             "cacheReadTokens": 700, "cacheWriteTokens": 0,
             "reasoningTokens": null, "cacheHitRate": 0.7
         },
+        "models": [{
+            "model": null, "executorKind": "pi", "tasks": 2,
+            "settledRounds": 3, "medianDurationMs": 1500,
+            "tokens": {"inputTokens": 300, "outputTokens": 100, "cacheReadTokens": 700, "cacheHitRate": 0.7}
+        }],
         "workers": [{
             "workerId": "0000000000000000",
             "tasks": 2,

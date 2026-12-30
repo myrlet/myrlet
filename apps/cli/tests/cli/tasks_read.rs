@@ -340,6 +340,7 @@ async fn stats_usage_sends_filters_renders_and_validates() {
     assert_eq!(value["tasks"]["failed"], 1);
     assert_eq!(value["rounds"]["durationMs"]["p90"], 4_000);
     assert_eq!(value["tokens"]["cacheHitRate"], 0.7);
+    assert_eq!(value["models"][0]["executorKind"], "pi");
     assert_eq!(value["workers"][0]["workerId"], "0000000000000000");
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "GET");
@@ -351,6 +352,10 @@ async fn stats_usage_sends_filters_renders_and_validates() {
         "{human}"
     );
     assert!(human.contains("median=2000ms"), "{human}");
+    assert!(
+        human.contains("unknown (pi)  tasks=2  settledRounds=3  median=1500ms"),
+        "{human}"
+    );
     assert!(human.contains("cacheHitRate=70.00%"), "{human}");
     assert!(human.contains("0000000000000000  tasks=2"), "{human}");
     assert!(

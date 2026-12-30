@@ -133,6 +133,23 @@ pub fn usage_stats<W: Write>(out: &mut W, stats: &UsageStatsResponse) -> io::Res
         format_ratio(stats.rounds.tool_error_rate)
     )?;
     writeln!(out, "Tokens: {}", format_tokens(&stats.tokens))?;
+    if stats.models.is_empty() {
+        writeln!(out, "Models: none")?;
+    } else {
+        writeln!(out, "Models:")?;
+        for model in &stats.models {
+            writeln!(
+                out,
+                "  {} ({})  tasks={}  settledRounds={}  median={}  {}",
+                model.model.as_deref().unwrap_or("unknown"),
+                model.executor_kind.as_str(),
+                model.tasks,
+                model.settled_rounds,
+                format_duration(model.median_duration_ms),
+                format_tokens(&model.tokens)
+            )?;
+        }
+    }
     if stats.workers.is_empty() {
         writeln!(out, "Workers: none")?;
     } else {

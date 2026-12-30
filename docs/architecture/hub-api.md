@@ -595,7 +595,7 @@ The route accepts two optional query parameters, each at most once; an unknown o
 - `spaceId` restricts the cohort to Tasks in that Space (a syntactically valid unknown Space yields an empty cohort, not `404`). A malformed Space ID is `400 InvalidInput` with `param: "spaceId"`.
 - `since` accepts either a positive duration (`500ms`, `45s`, `30m`, `24h`, `7d`, `2w`) resolved against the Hub clock, or an RFC3339 timestamp (for example `2026-12-18T00:00:00Z`). A malformed value is `400 InvalidInput` with `param: "since"`. The resolved absolute lower bound is echoed as `sinceMs`.
 
-`sinceMs` selects the **Task cohort** by `created_at_ms >= sinceMs`; with no `since`, the cohort is unrestricted. Task counts, Rounds, tokens, durations, and the per-Worker breakdown are all computed over that same cohort, so the response is internally consistent.
+`sinceMs` selects the **Task cohort** by `created_at_ms >= sinceMs`; with no `since`, the cohort is unrestricted. Task counts, Rounds, tokens, durations, and both breakdowns are computed over that same cohort.
 
 ```json
 {
@@ -620,6 +620,23 @@ The route accepts two optional query parameters, each at most once; an unknown o
     "reasoningTokens": 15,
     "cacheHitRate": 0.75
   },
+  "models": [
+    {
+      "model": null,
+      "executorKind": "pi",
+      "tasks": 12,
+      "settledRounds": 18,
+      "medianDurationMs": 120000,
+      "tokens": {
+        "inputTokens": 1000,
+        "outputTokens": 500,
+        "cacheReadTokens": 3000,
+        "cacheWriteTokens": 100,
+        "reasoningTokens": 15,
+        "cacheHitRate": 0.75
+      }
+    }
+  ],
   "workers": [
     {
       "workerId": "0000000000000000",
@@ -642,7 +659,8 @@ The route accepts two optional query parameters, each at most once; an unknown o
 - `rounds.toolDurationMs`, `rounds.toolCallCount`, and `rounds.toolErrorCount` sum reported tool metrics over settled Rounds in the cohort; each stays `null` when no such Round reported it, while an observed zero stays zero. `rounds.toolLatencyShare` is summed `toolDurationMs` divided by the summed duration of those reporting settled Rounds, clamped to `0..=1` and `null` when unknown or the denominator is zero. `rounds.toolErrorRate` is `toolErrorCount / toolCallCount` and `null` when unknown or the call count is zero.
 - `tokens` sums each normalized usage counter across the cohort's Rounds. Unknown is not zero: a counter stays `null` when no Round reported it, while an observed zero stays zero. `cacheHitRate` is `cacheReadTokens / (inputTokens + cacheReadTokens)`, a ratio in `0..=1`; it is `null` when either counter is unknown or the denominator is zero.
 - `workers` is ordered by `workerId` and contains only Workers with at least one claimed Task in the cohort. `tasks` counts the cohort Tasks whose committed claim belongs to that Worker (unclaimed Tasks are not attributed, so per-Worker task counts can sum to less than `tasks.total`); `tokens` uses the same token aggregation over Rounds belonging to those claimed Tasks, reusing the same unknown/zero and cache-hit-rate rules.
-- An empty store or empty cohort returns zero counts, `null` unknown token/percentile/tool fields, and an empty `workers` array without dividing by zero.
+- `models` groups the same claimed Tasks across Workers by the Run record's observed `model` and the claim's `executorKind`, ordered by model (`null` first) then Harness. A missing or blank model is `null` (shown as `unknown`), never inferred from routing preferences. Each Task counts once, including those without Rounds. `settledRounds` and `medianDurationMs` use only settled Rounds and the same duration rules as above; `tokens` uses all Rounds and the same rules as `workers`.
+- An empty store or empty cohort returns zero counts, `null` unknown token/percentile/tool fields, and empty `workers` and `models` arrays.
 
 ## Prometheus metrics
 

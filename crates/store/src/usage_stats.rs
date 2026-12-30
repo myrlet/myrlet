@@ -5,15 +5,16 @@
 //! `--since` bound selects the Task cohort by `created_at_ms`; every Round, token, duration,
 //! and per-Worker total is then computed over that same cohort.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::{params, Connection, Row, ToSql};
 
 use protocol::{
-    RoundDurationPercentiles, TaskStatus, TokenTotals, Usage, UsageRoundAggregate, UsageStatsQuery,
-    UsageStatsResponse, UsageTaskCounts, WorkerId, WorkerUsage,
+    ExecutorKind, ModelUsage, RoundDurationPercentiles, TaskStatus, TokenTotals, Usage,
+    UsageRoundAggregate, UsageStatsQuery, UsageStatsResponse, UsageTaskCounts, WorkerId,
+    WorkerUsage,
 };
 
 use crate::error::StoreError;
@@ -53,11 +54,14 @@ pub(crate) fn usage_stats_filter(query: &UsageStatsQuery) -> &'static str {
     }
 }
 
+const MODEL_COLUMNS: &str =
+    "NULLIF(trim(json_extract(c.run_json, '$.model')), '') AS model, c.executor_kind";
+
 pub(crate) fn usage_stats_task_sql(filter: &str) -> String {
     format!(
-        "SELECT t.status, c.worker_id, COUNT(*) \
+        "SELECT t.status, c.worker_id, COUNT(*), {MODEL_COLUMNS} \
          FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id \
-         WHERE {filter} GROUP BY t.status, c.worker_id"
+         WHERE {filter} GROUP BY t.status, c.worker_id, model, c.executor_kind"
     )
 }
 
@@ -78,19 +82,36 @@ pub(crate) fn usage_stats_round_sql(filter: &str) -> String {
          myrlet_u64_sum(CASE WHEN {reported_tool_round} THEN r.tool_error_count END), \
          myrlet_u64_sum(CASE WHEN {reported_tool_round} THEN \
              CASE WHEN r.ended_at_ms > r.started_at_ms \
-                  THEN r.ended_at_ms - r.started_at_ms ELSE 0 END END) \
+                  THEN r.ended_at_ms - r.started_at_ms ELSE 0 END END), {MODEL_COLUMNS} \
          FROM tasks t JOIN task_rounds r ON r.task_id = t.id \
          LEFT JOIN task_claims c ON c.task_id = t.id \
-         WHERE {filter} GROUP BY c.worker_id"
+         WHERE {filter} GROUP BY c.worker_id, model, c.executor_kind"
     )
 }
 
 pub(crate) fn usage_stats_duration_sql(filter: &str) -> String {
     format!(
-        "SELECT r.started_at_ms, r.ended_at_ms \
+        "SELECT r.started_at_ms, r.ended_at_ms, {MODEL_COLUMNS} \
          FROM tasks t JOIN task_rounds r ON r.task_id = t.id \
+         LEFT JOIN task_claims c ON c.task_id = t.id \
          WHERE {filter} AND r.ended_at_ms IS NOT NULL"
     )
+}
+
+#[derive(Default)]
+struct ModelTotals {
+    tasks: u64,
+    usage: Usage,
+    durations: Vec<u64>,
+}
+
+fn model_key(row: &Row<'_>) -> Result<Option<(Option<String>, ExecutorKind)>, StoreError> {
+    let Some(kind) = row.get::<_, Option<String>>("executor_kind")? else {
+        return Ok(None);
+    };
+    let executor = ExecutorKind::parse(&kind)
+        .ok_or_else(|| StoreError::corrupt(format!("unknown executor kind {kind}")))?;
+    Ok(Some((row.get("model")?, executor)))
 }
 
 /// Return owned work so response construction can run after the connection is released.
@@ -108,6 +129,7 @@ fn scan_usage(
     };
     let mut tasks = UsageTaskCounts::default();
     let mut per_worker: BTreeMap<WorkerId, (u64, Usage)> = BTreeMap::new();
+    let mut per_model: HashMap<_, ModelTotals> = HashMap::new();
     let filter = usage_stats_filter(query);
     {
         let sql = usage_stats_task_sql(filter);
@@ -116,6 +138,9 @@ fn scan_usage(
         while let Some(row) = rows.next()? {
             let count = read_count(row, 2)?;
             accumulate_task(&mut tasks, &row.get::<_, String>(0)?, count)?;
+            if let Some(key) = model_key(row)? {
+                per_model.entry(key).or_default().tasks += count;
+            }
             if let Some(raw) = row.get::<_, Option<String>>(1)? {
                 let worker_id = crate::error::stored_id("task_claims.worker_id", raw)?;
                 let entry = per_worker.entry(worker_id).or_default();
@@ -134,6 +159,13 @@ fn scan_usage(
             rounds = rounds.saturating_add(read_count(row, 1)?);
             let group_usage = read_tokens_at(row, 2)?;
             usage.accumulate(&group_usage);
+            if let Some(key) = model_key(row)? {
+                per_model
+                    .entry(key)
+                    .or_default()
+                    .usage
+                    .accumulate(&group_usage);
+            }
             tool.merge(RoundToolAggregate {
                 duration_ms: read_u64(row, 7)?,
                 call_count: read_u64(row, 8)?,
@@ -158,7 +190,11 @@ fn scan_usage(
         while let Some(row) = rows.next()? {
             let start = row.get::<_, i64>(0)?;
             let end = row.get::<_, i64>(1)?;
-            durations.push(u64::try_from(end.saturating_sub(start)).unwrap_or(0));
+            let duration = u64::try_from(end.saturating_sub(start)).unwrap_or(0);
+            durations.push(duration);
+            if let Some(key) = model_key(row)? {
+                per_model.entry(key).or_default().durations.push(duration);
+            }
         }
     }
     let since_ms = query.since_ms;
@@ -178,6 +214,24 @@ fn scan_usage(
             tool_error_rate: tool.error_rate(),
         },
         tokens: TokenTotals::from_usage(usage),
+        models: {
+            let mut models: Vec<_> = per_model
+                .into_iter()
+                .map(|((model, executor_kind), totals)| ModelUsage {
+                    model,
+                    executor_kind,
+                    tasks: totals.tasks,
+                    settled_rounds: totals.durations.len() as u64,
+                    median_duration_ms: round_duration_percentiles(totals.durations).median,
+                    tokens: TokenTotals::from_usage(totals.usage),
+                })
+                .collect();
+            models.sort_unstable_by(|left, right| {
+                (&left.model, left.executor_kind.as_str())
+                    .cmp(&(&right.model, right.executor_kind.as_str()))
+            });
+            models
+        },
         workers: per_worker
             .into_iter()
             .map(|(worker_id, (tasks, usage))| WorkerUsage {
