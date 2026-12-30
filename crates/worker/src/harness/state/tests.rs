@@ -187,6 +187,16 @@ fn started(kind: HarnessKind) -> Machine {
     started_policy(kind, CompletionPolicy::Auto)
 }
 
+fn active_claude(policy: CompletionPolicy) -> Machine {
+    let mut machine = started_policy(HarnessKind::Claude, policy);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    machine
+}
+
 /// A manual machine that has settled its first turn and is idle and available.
 fn idle_manual(kind: HarnessKind) -> Machine {
     let mut machine = started_policy(kind, CompletionPolicy::Manual);
@@ -772,12 +782,7 @@ fn pi_steer_response_after_turn_end_is_withdrawn_and_rejected() {
 
 #[test]
 fn a_claude_steer_crossing_turn_end_keeps_the_same_round() {
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Manual);
     let actions = drive!(machine, machine.control(1, &follow("f", "late")));
     let (op, command) = commands(&actions)[0].clone();
     assert_eq!(command, Command::Steer("late".into()));
@@ -810,12 +815,7 @@ fn a_claude_steer_crossing_turn_end_keeps_the_same_round() {
 
 #[test]
 fn a_claude_queued_acceptance_after_result_stays_in_the_same_round() {
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Auto);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Auto);
     let actions = drive!(machine, machine.control(1, &follow("f", "late")));
     let (op, _) = commands(&actions)[0].clone();
     let before = machine.native(Native::Settled { interrupted: false });
@@ -840,12 +840,7 @@ fn a_claude_queued_acceptance_after_result_stays_in_the_same_round() {
 
 #[test]
 fn claude_timed_out_steer_blocks_round_and_keeps_late_next_turn_inside_it() {
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Auto);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Auto);
     let actions = drive!(
         machine,
         machine.control(1, &follow("f", "late after timeout"))
@@ -887,12 +882,7 @@ fn claude_timed_out_steer_blocks_round_and_keeps_late_next_turn_inside_it() {
 
 #[test]
 fn claude_timed_out_steer_rejection_releases_blocked_settlement() {
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Manual);
     let actions = drive!(machine, machine.control(1, &follow("f", "rejected late")));
     let (op, _) = commands(&actions)[0].clone();
     let _ = machine.timer(Timer::Response(op));
@@ -1075,12 +1065,7 @@ fn timed_out_steer_correlations_are_bounded_and_dropped_at_settlement() {
 
 #[test]
 fn claude_timed_out_steers_are_bounded_and_expired_entries_do_not_block_settlement() {
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Manual);
     assert_eq!(machine.open_round(), Some(1));
 
     let window = STEER_CORRELATION_WINDOW as usize;
@@ -1125,12 +1110,7 @@ fn claude_timed_out_steers_are_bounded_and_expired_entries_do_not_block_settleme
 
 #[test]
 fn claude_timed_out_steer_outside_the_window_is_never_left_pending() {
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Manual);
 
     let actions = drive!(
         machine,
@@ -1331,12 +1311,7 @@ fn claude_interrupt_is_capability_gated_and_session_preserving() {
 
 #[test]
 fn claude_interrupt_receipt_cancels_queued_steers() {
-    let mut machine = started(HarnessKind::Claude);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Auto);
     let actions = drive!(machine, machine.control(1, &follow("f", "queued")));
     let (steer_op, _) = commands(&actions)[0].clone();
     let accepted = machine.native(ok(steer_op));
@@ -1362,12 +1337,7 @@ fn claude_interrupt_receipt_cancels_queued_steers() {
 
 #[test]
 fn claude_unconfirmed_interrupt_receipt_blocks_interrupted_idle_and_next_append() {
-    let mut machine = started(HarnessKind::Claude);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Auto);
     let actions = drive!(machine, machine.control(1, &follow("f", "queued")));
     let (steer_op, _) = commands(&actions)[0].clone();
     let accepted = machine.native(ok(steer_op));
@@ -1408,12 +1378,7 @@ fn claude_unconfirmed_interrupt_receipt_blocks_interrupted_idle_and_next_append(
 
 #[test]
 fn claude_failed_receipt_with_zero_pending_steers_still_blocks_idle_and_closes() {
-    let mut machine = started(HarnessKind::Claude);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Auto);
     let pause = drive!(machine, machine.control(1, &interrupt("pause")));
     let (interrupt_op, _) = commands(&pause)[0].clone();
     let failed = machine.native(Native::Response {
@@ -1442,12 +1407,7 @@ fn claude_failed_receipt_with_zero_pending_steers_still_blocks_idle_and_closes()
 
 #[test]
 fn claude_aborted_result_before_receipt_waits_for_receipt_confirmation() {
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Manual);
     let actions = drive!(machine, machine.control(1, &follow("f", "queued")));
     let (steer_op, _) = commands(&actions)[0].clone();
     let accepted = machine.native(ok(steer_op));
@@ -2331,12 +2291,7 @@ fn foreground_completion_settles_without_any_child_check_for_pi() {
 
 #[test]
 fn settled_round_is_final_and_late_child_events_cannot_mutate_it() {
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    let _ = machine.native(Native::Capabilities {
-        steer: true,
-        interrupt: true,
-    });
-    machine.native(Native::TurnStarted);
+    let mut machine = active_claude(CompletionPolicy::Manual);
     machine.native(Native::Note {
         text: Some("ROUND ONE".into()),
         usage: None,

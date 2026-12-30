@@ -369,18 +369,7 @@ async fn submit_queued(
 ) -> TaskId {
     let mut definition = definition();
     definition.priority = priority;
-    state
-        .store
-        .create_task(
-            key.to_string(),
-            definition,
-            store::access::Coordinator::admin(),
-            created_at_ms,
-        )
-        .await
-        .unwrap()
-        .0
-        .id
+    submit_definition(state, key, definition, created_at_ms).await
 }
 
 /// A created or reprioritized queued Task that now sorts at or before the resume cursor
@@ -715,6 +704,27 @@ async fn a_throttled_high_task_suppresses_lower_priority_hints_across_passes() {
     );
 }
 
+async fn submit_split_backlog(
+    state: &HubState,
+    a_prefix: &str,
+    b_title: &str,
+) -> (Vec<TaskId>, TaskId) {
+    let mut a_tasks = Vec::new();
+    for index in 0..150 {
+        let title = format!("{a_prefix}-{index}");
+        let mut task = definition();
+        task.title = title.clone();
+        task.routing.required_capabilities = vec!["a-only".into()];
+        a_tasks.push(submit_definition(state, &title, task, 10 + index).await);
+    }
+    let mut b = definition();
+    b.title = b_title.into();
+    b.priority = TaskPriority::Low;
+    b.routing.required_capabilities = vec!["b-only".into()];
+    let b_task = submit_definition(state, b_title, b, 1_000).await;
+    (a_tasks, b_task)
+}
+
 /// A long A-only backlog cannot pin the global scan cursor: an idle B Worker's head on a
 /// later page is still offered while A's budget is busy with its own head.
 #[tokio::test]
@@ -726,24 +736,7 @@ async fn an_a_only_backlog_does_not_block_an_idle_worker_on_a_later_page() {
         connect_test_worker(&state, "00000000000A0000", test_inventory(1, &["a-only"])).await;
     let (_worker_b, mut rx_b) =
         connect_test_worker(&state, "00000000000B0000", test_inventory(1, &["b-only"])).await;
-
-    for index in 0..150 {
-        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
-            "title": format!("a-{index}"),
-            "prompt": "p",
-            "routing": { "requiredCapabilities": ["a-only"] },
-        }))
-        .unwrap();
-        submit_definition(&state, &format!("a-{index}"), definition, 10 + index as i64).await;
-    }
-    let b_definition: TaskDefinition = serde_json::from_value(serde_json::json!({
-        "title": "b-later-page",
-        "prompt": "p",
-        "priority": "low",
-        "routing": { "requiredCapabilities": ["b-only"] },
-    }))
-    .unwrap();
-    let b_task = submit_definition(&state, "b-later-page", b_definition, 1_000).await;
+    let (_, b_task) = submit_split_backlog(&state, "a", "b-later-page").await;
 
     let mut scheduler = Scheduler::default();
     scheduler.pass(&state).await;
@@ -771,33 +764,7 @@ async fn repeated_a_finishes_reoffer_a_heads_without_starving_b() {
         connect_test_worker(&state, "00000000000A0000", test_inventory(1, &["a-only"])).await;
     let (_worker_b, mut rx_b) =
         connect_test_worker(&state, "00000000000B0000", test_inventory(1, &["b-only"])).await;
-
-    let mut a_tasks = Vec::new();
-    for index in 0..150 {
-        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
-            "title": format!("a-finish-{index}"),
-            "prompt": "p",
-            "routing": { "requiredCapabilities": ["a-only"] },
-        }))
-        .unwrap();
-        a_tasks.push(
-            submit_definition(
-                &state,
-                &format!("a-finish-{index}"),
-                definition,
-                10 + index as i64,
-            )
-            .await,
-        );
-    }
-    let b_definition: TaskDefinition = serde_json::from_value(serde_json::json!({
-        "title": "b-after-finishes",
-        "prompt": "p",
-        "priority": "low",
-        "routing": { "requiredCapabilities": ["b-only"] },
-    }))
-    .unwrap();
-    let b_task = submit_definition(&state, "b-after-finishes", b_definition, 1_000).await;
+    let (a_tasks, b_task) = submit_split_backlog(&state, "a-finish", "b-after-finishes").await;
 
     let mut scheduler = Scheduler::default();
     scheduler.pass(&state).await;
