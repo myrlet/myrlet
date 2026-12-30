@@ -13,6 +13,7 @@ import {
   relatedTaskIds,
 } from "../../model/taskRelations";
 import { selectTaskPresentation, type TaskPresentation } from "../../model/taskPresentation";
+import { taskSalience } from "../../model/taskSalience";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { silence } from "../../model/dispatch";
 import { dependencyPeersOf } from "../../model/taskDependencyHighlight";
@@ -80,9 +81,10 @@ function CompactRow({
   const { title, worker, stateFacts } = presentation;
   const pending = context.inboxSummaryByTask.get(task.id)?.pendingDecisionCount;
   const openDecision = !filteredOut && !!pending && context.onOpenInboxForTask;
-  const signal = activity && activity.tone !== "active" ? activity.text : compactSignal(task, presentation);
   const facts = context.factsById.get(task.id);
   const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
+  const detail = activity && activity.tone !== "active" ? activity.text : compactSignal(task, presentation);
+  const signal = failed ? `Failed run · ${detail}` : detail;
   const slot = stateFacts ? slotLabel(worker.slotId) : null;
 
   return (
@@ -91,6 +93,7 @@ function CompactRow({
       className="atlas-compact-row"
       data-task-id={task.id}
       data-status={task.status}
+      data-salience={taskSalience(task.status)}
       data-selected={selected}
       data-arrival={pulses.has(task.id) || undefined}
       data-relation-focus={relationFocus}
@@ -105,7 +108,7 @@ function CompactRow({
         aria-label={[...taskCardAriaParts(presentation, { slotLabel: slot }), failed && "Failed run"].filter(Boolean).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        <TaskCardStatus state={failed ? "failed" : task.status} stale={presentation.signal.tone === "stale"} />
+        <TaskCardStatus state={task.status} stale={presentation.signal.tone === "stale"} />
         <span className="atlas-compact-title truncate" title={title}>
           <PriorityMark priority={presentation.priority} />{title}
         </span>

@@ -196,7 +196,8 @@
   position: relative;
   inset: auto;
   --history-height: 40px;
-  height: max(var(--history-height), var(--workbench-control-min));
+  height: var(--history-height);
+  min-height: var(--workbench-control-min);
   max-height: calc(100% - 150px);
   width: 100%;
   display: flex;
@@ -238,6 +239,11 @@
   background: color-mix(in srgb, var(--text-muted) 80%, transparent);
 }
 .history-resize:is(:focus-visible, :active)::before { background: var(--accent); }
+.history-resize:focus-visible { outline: none; }
+.history-resize:focus-visible::before {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
 @media (max-width: 640px), (any-pointer: coarse) {
   /* Grow into the header, not across the camera buttons just above it. */
   .history-resize { top: calc(-1 * var(--space-2)); height: var(--workbench-control-min); align-items: start; }

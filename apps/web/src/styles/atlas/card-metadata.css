@@ -171,12 +171,11 @@
 .atlas-stage[data-low-zoom] .atlas-node .triage .triage-title { margin-top: var(--space-3); font-size: 22px; line-height: 1.2; -webkit-line-clamp: 3; }
 .atlas-stage[data-low-zoom] .atlas-node .triage .triage-body { margin-top: auto; }
 .atlas-stage[data-low-zoom] .atlas-node .triage .triage-footer { margin-top: var(--space-3); font-size: var(--text-xl); }
-.atlas-stage .atlas-node .triage[data-reading] { min-height: 0; gap: calc(3px / var(--atlas-zoom)); }
+.atlas-stage .atlas-node .triage[data-reading] { min-height: 0; gap: var(--card-gap); }
 .atlas-stage .atlas-node .triage[data-reading] > * { margin-block: 0; padding-block: 0; flex-shrink: 0; }
 .atlas-stage .atlas-node .triage[data-reading] .triage-title { -webkit-line-clamp: 1; }
 .atlas-stage .atlas-node .triage[data-reading] .triage-body { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
 .card-readout { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0,1fr) auto; min-height: 0; width: 100%; gap: var(--space-1); font-size: calc(12px / var(--atlas-zoom)); }
-.atlas-node[data-density="expanded"]:has(.card-readout) { padding-block: calc(10px / var(--atlas-zoom)); }
 .card-step-list { height: round(down, 100%, calc(16px / var(--atlas-zoom))); scroll-snap-type: y mandatory; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; pointer-events: auto; position: relative; }
 .card-tools { min-width: 0; pointer-events: auto; position: relative; border-top: 1px solid var(--border-subtle); padding-top: var(--space-1); }
 .card-readout :is(.card-step-list,.card-tools) > div { display: flex; align-items: center; gap: var(--space-2); line-height: calc(16px / var(--atlas-zoom)); scroll-snap-align: start; }

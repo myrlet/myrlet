@@ -131,3 +131,19 @@ it("resizes by keyboard, restores the chosen height and returns Escape to the do
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(toggle);
 });
+
+it("snaps a short drag back to the collapsed dock and measures longer drags from its outer height", () => {
+  render(<StandaloneHistoryLedger finished={[makeSnapshot("done", { status: "finished" })]}
+    cancelled={[]} selectedTaskId={null} onSelectTask={vi.fn()} />);
+  const handle = screen.getByRole("separator", { name: "Resize History" });
+  handle.setPointerCapture = vi.fn();
+  handle.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 390, 48);
+  function drag(distance: number) {
+    fireEvent(handle, new MouseEvent("pointerdown", { bubbles: true, clientY: 400 }));
+    fireEvent(handle, new MouseEvent("pointerup", { bubbles: true, clientY: 400 - distance }));
+  }
+  drag(4);
+  expect(handle.getAttribute("aria-valuetext")).toBe("Collapsed");
+  drag(210);
+  expect(handle.getAttribute("aria-valuenow")).toBe("258");
+});

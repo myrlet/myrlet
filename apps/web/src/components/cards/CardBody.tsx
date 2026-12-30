@@ -110,7 +110,7 @@ export function TriageBody({ model: m, density, suppressResult, summaryOnly, inb
         <CardOutputs model={m} expanded={expanded} />
       ) : status === "queued" && !m.routingPending && m.missingCapabilities.length ? (
         <CapabilityDiff model={m} />
-      ) : (
+      ) : signal.text !== m.statusLabel && (
         <span className="truncate" title={signal.ariaText}>
           {signal.text}
         </span>

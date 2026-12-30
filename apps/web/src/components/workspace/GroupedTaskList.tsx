@@ -92,10 +92,28 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
   const { workerById, factsById, observeCard } = useTaskCardFacts();
   const { groups, order } = useMemo(() => groupedTasks(tasks, group, workerById), [tasks, group, workerById]);
   const list = useRef<HTMLDivElement>(null);
+  const focused = useRef<{ row: HTMLButtonElement; top: number; index: number } | null>(null);
   const readingId = useWorkspaceStore(s => s.surface?.kind === "task" ? s.surface.reading.id : null);
   useLayoutEffect(() => {
     if (selectedTaskId) list.current?.querySelector('[data-selected]')?.scrollIntoView?.({ block: "nearest" });
   }, [selectedTaskId]);
+
+  useLayoutEffect(() => {
+    const port = list.current;
+    const previous = focused.current;
+    if (!port || !previous) return;
+    const { row, top, index } = previous;
+    const nextIndex = order.indexOf(row.dataset.taskId!);
+    const next = row.offsetTop;
+    focused.current = { row, top: next, index: nextIndex };
+    if (index === nextIndex || nextIndex < 0 || top === next || !row.matches(":focus-visible")) return;
+    // Compare both positions with the current scroll, not the scroll at focus time.
+    const first = port.scrollTop + port.querySelector<HTMLElement>(".grouped-columns")!.offsetHeight;
+    const last = port.scrollTop + port.clientHeight - row.offsetHeight;
+    if (top >= first && top <= last && (next < first || next > last)) {
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }, [order]);
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
     if (!isPlainKey(event) || !(event.target instanceof HTMLButtonElement)) return;
@@ -142,7 +160,13 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
     </button>;
   }
 
-  return <div className="grouped-body" ref={list} onKeyDown={move}>
+  return <div className="grouped-body" ref={list} onKeyDown={move}
+    onFocus={({ target }) => {
+      if (target instanceof HTMLButtonElement && target.dataset.taskId) {
+        focused.current = { row: target, top: target.offsetTop, index: order.indexOf(target.dataset.taskId) };
+      }
+    }}
+    onBlur={() => { focused.current = null; }}>
     <div className="grouped-grid grouped-columns" aria-hidden>
       <span>{group !== "status" && "Status"}</span><span>Task</span>
       {group !== "role" && <span className="grouped-role">Role</span>}

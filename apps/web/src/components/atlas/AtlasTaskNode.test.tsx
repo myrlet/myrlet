@@ -422,6 +422,13 @@ describe("Atlas Task card information allocation", () => {
     expect(node?.getAttribute("aria-label")).toContain("Running");
   });
 
+  it("does not repeat Failed in the body or drop its accessible explanation", () => {
+    const { container } = renderCard(makeSnapshot("terminated", { status: "failed" }));
+    expect(statusName(container)).toBe("Failed");
+    expect(textOf(container, ".triage-body")).not.toContain("Failed");
+    expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Execution terminated abnormally");
+  });
+
   it("renders a draft as captured but not released, never as a held execution", () => {
     const task = makeSnapshot("task-draft", {
       title: "Captured idea",

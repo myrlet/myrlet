@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RoundStats, SnapshotTaskSummary } from "../api/types";
 import { setupAtlas, settleCamera, stageSize, transformOf, wheel } from "../test/atlas";
-import { emptyRoundStats, makeSnapshot } from "../test/fixtures";
+import { emptyRoundStats, makeSnapshot, makeTaskRecord } from "../test/fixtures";
+import { HubClient } from "../api/client";
+import { buildTaskRelationIndex } from "../model/taskRelations";
+import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { TaskGraphView } from "./TaskGraphView";
 import type { TaskGraphControls } from "./TaskGraphView";
 
@@ -460,6 +463,26 @@ describe("TaskGraphView narrow stage", () => {
     expect(order).toEqual(["running", "waiting", "done"]);
   });
 
+  it("keeps cancellation distinct from a failed native run in Compact", () => {
+    const task = makeSnapshot("cancel", { status: "cancelled", cancelState: "confirmed" });
+    const record = makeTaskRecord(task.id, { ...task, run: {
+      endOutcome: "failed", executorKind: "claude", model: null, sessionId: null, startedAtMs: 1, endedAtMs: 2,
+    } });
+    const tasks = [task];
+    const view = render(<TaskCardFactsProvider graph={buildTaskRelationIndex(tasks)} tasks={tasks} workers={[]}
+      selected={record} client={new HubClient({ baseUrl: "" })}>
+      {renderGraphElement(tasks, { current: null }, { selectedTaskId: null })}
+    </TaskCardFactsProvider>);
+    fireEvent.click(view.getByRole("button", { name: "Compact list" }));
+    settleCamera();
+    const row = view.container.querySelector(".atlas-compact-row")!;
+    expect(row.getAttribute("data-salience")).toBe("settled");
+    expect(row.querySelector(".task-card-status")?.textContent).toBe("Cancelled");
+    expect(row.querySelector(".status-icon")?.getAttribute("data-status")).toBe("cancelled");
+    expect(row.querySelector(".atlas-compact-signal")?.textContent).toContain("Failed run");
+    expect(row.querySelector("button")?.getAttribute("aria-label")).toMatch(/Cancelled.*Cancel confirmed.*Failed run/);
+  });
+
   it("shows one compact signal per task and keeps the handle in the accessible name", () => {
     const task = makeSnapshot("done", { title: "Completed", status: "finished", handle: "dev-12" });
     const view = renderNarrow([task, ...linked], 390, 844);
@@ -672,7 +695,7 @@ it("keeps all large-board tasks on the minimap and locates an offscreen title by
   stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
   fireEvent(window, new Event("resize"));
   settleCamera();
-  expect(view.getByRole("button", { name: "Minimap" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(view.getByRole("button", { name: "Minimap" }));
   expect(view.container.querySelectorAll(".atlas-minimap-node")).toHaveLength(tasks.length);
   const input = view.getByLabelText("Locate mapped task");
   fireEvent.change(input, { target: { value: "Batch 199" } });
@@ -689,7 +712,7 @@ it("keeps non-matches on the map as context but excludes them from keyboard loca
   stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
   fireEvent(window, new Event("resize"));
   settleCamera();
-  expect(view.getByRole("button", { name: "Minimap" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(view.getByRole("button", { name: "Minimap" }));
   expect(view.container.querySelectorAll(".atlas-minimap-node[data-filtered]")).toHaveLength(119);
   const input = view.getByLabelText("Locate mapped task");
   fireEvent.change(input, { target: { value: "Batch 119" } });

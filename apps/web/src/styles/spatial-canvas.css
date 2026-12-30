@@ -212,7 +212,7 @@
   border-bottom: 1px solid var(--border-subtle);
   transition: var(--transition-colors);
 }
-.atlas-compact-row[data-status="finished"] .atlas-compact-title { color: var(--text-secondary); }
+.atlas-compact-row[data-salience="settled"] .atlas-compact-title { color: var(--text-secondary); }
 .atlas-compact-row:is([data-selected="true"], [data-relation-focus="true"]) { background: var(--bg-selected); }
 .atlas-compact-row[data-related="true"] { border-inline-start: var(--space-half) solid var(--selection-ring); }
 .atlas-compact-row[data-filtered="out"] { opacity: 0.4; }
