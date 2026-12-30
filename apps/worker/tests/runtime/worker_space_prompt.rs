@@ -43,7 +43,10 @@ fn fixture() -> ClaimFixture {
 
 /// The exact bootstrap text with the Task ID substituted.
 fn expected_bootstrap(task_id: &str) -> String {
-    format!("Run myrlet context {task_id}.\n")
+    format!(
+        "Run myrlet context {task_id}.\n\
+         Follow the returned instructions and execute the assigned Task in this turn.\n"
+    )
 }
 
 /// Start one Worker runtime over `home` and return its handle plus the shutdown sender.
