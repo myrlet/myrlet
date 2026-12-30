@@ -5,7 +5,7 @@
 
 import type { SnapshotTaskSummary, SpaceMessage, WorkerRecord } from "../../api/types";
 import { chatHeader } from "../../model/chatHeader";
-import { chatTarget, chatTaskName, draftMentions } from "../../model/chatTargets";
+import { chatTarget, chatTaskName, draftMentions, indexChatTasks } from "../../model/chatTargets";
 import { isTaskTerminal } from "../../model/taskState";
 import { workerLabel } from "../../model/workerPresence";
 
@@ -56,11 +56,12 @@ export function buildChatRows(
   tasks: readonly SnapshotTaskSummary[],
   workerById: ReadonlyMap<string, WorkerRecord>,
 ): ChatRow[] {
+  const index = indexChatTasks(tasks);
   return messages.map((msg) => {
     const task = msg.taskId ? taskById.get(msg.taskId) : undefined;
     const deliveries = msg.deliveries.map((delivery) => ({
       ...delivery,
-      ...chatTarget(msg, delivery.target, tasks),
+      ...chatTarget(msg, delivery.target, tasks, index),
     }));
     return {
       msg,

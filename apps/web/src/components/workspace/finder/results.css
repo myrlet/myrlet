@@ -32,7 +32,7 @@
   .list-panel-slot-time { grid-column: -3; }
   .list-panel-detail-btn { grid-column: -2; }
 }
-@media (min-width: 640px) {
+@media (width > 640px) {
   .list-panel-rows[data-searching]:has(.list-panel-pr a) .list-panel-row {
     grid-template-columns: minmax(0, 1fr) var(--finder-facts) var(--finder-pr) var(--finder-time) var(--workbench-control-min);
   }

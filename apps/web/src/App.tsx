@@ -9,7 +9,7 @@
  * finish, subtask, and retry belong to the CLI, never here.
  */
 
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Button } from "./shared/ui/Button";
 import { AuthGate } from "./components/AuthGate";
 import { BrandMark } from "./components/BrandMark";
@@ -18,7 +18,8 @@ import { useAppearance } from "./state/useAppearance";
 import { useHub } from "./state/useHub";
 import { useToasts } from "./state/useToasts";
 
-const AuthenticatedWorkspace = lazy(() => import("./components/AuthenticatedWorkspace").then(
+const loadWorkspace = () => import("./components/AuthenticatedWorkspace");
+const AuthenticatedWorkspace = lazy(() => loadWorkspace().then(
   module => ({ default: module.AuthenticatedWorkspace }),
 ));
 
@@ -26,6 +27,10 @@ export default function App() {
   const hub = useHub();
   const appearance = useAppearance();
   const { toasts, dismissToast, pauseToast, resumeToast, notify, announced } = useToasts(!!hub.session);
+
+  useEffect(() => {
+    if (hub.restoring || hub.session) void loadWorkspace();
+  }, [hub.restoring, hub.session]);
 
   if (!hub.session) {
     if (hub.restoring) {

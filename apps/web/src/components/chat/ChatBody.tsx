@@ -22,7 +22,7 @@ export function ChatBody({ reveal, markdown, renderText, onToggle }: {
     return () => observer.disconnect();
   }, []);
   return <>
-    <div id={id} className="chat-prose" data-folded={long && !reveal && !expanded || undefined}
+    <div id={id} className="chat-prose" data-folded={(!reveal && !expanded) || undefined}
       onFocus={event => {
         if (event.target.getBoundingClientRect().bottom > event.currentTarget.getBoundingClientRect().bottom) {
           onToggle();

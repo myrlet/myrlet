@@ -6,11 +6,13 @@ import { useLayoutEffect, useRef, useState } from "react";
  */
 export function GlidingPill({ activeKey }: { readonly activeKey: string | null | undefined }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [box, setBox] = useState<{ left: number; width: number } | null>(null);
+  const hadBoxRef = useRef(false);
+  const [box, setBox] = useState<{ left: number; width: number; animate: boolean } | null>(null);
 
   useLayoutEffect(() => {
     const parent = ref.current?.parentElement;
     if (!parent || !activeKey) {
+      hadBoxRef.current = false;
       setBox(null);
       return;
     }
@@ -19,11 +21,14 @@ export function GlidingPill({ activeKey }: { readonly activeKey: string | null |
         'button[data-active="true"], button[aria-selected="true"], [role="menuitemradio"][data-active="true"]',
       );
       if (!target) {
+        hadBoxRef.current = false;
         setBox(null);
         return;
       }
-      const next = { left: target.offsetLeft, width: target.offsetWidth };
-      setBox((prev) => (prev && prev.left === next.left && prev.width === next.width ? prev : next));
+      const animate = hadBoxRef.current;
+      hadBoxRef.current = true;
+      const next = { left: target.offsetLeft, width: target.offsetWidth, animate };
+      setBox((prev) => (prev && prev.left === next.left && prev.width === next.width && prev.animate === next.animate ? prev : next));
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -38,7 +43,11 @@ export function GlidingPill({ activeKey }: { readonly activeKey: string | null |
       ref={ref}
       className="gliding-pill"
       aria-hidden="true"
-      style={{ width: `${box.width}px`, transform: `translateX(${box.left}px)` }}
+      style={{
+        width: `${box.width}px`,
+        transform: `translateX(${box.left}px)`,
+        transition: box.animate ? undefined : "none",
+      }}
     />
   );
 }

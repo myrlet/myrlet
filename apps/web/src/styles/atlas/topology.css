@@ -10,7 +10,7 @@
 .chain-dots i:last-child { width: 7px; }
 .chain-dots i:not(:last-child)::after { content: ""; height: 1px; flex: 1; background: var(--border-strong); }
 .chain-dots i::before { content: ""; width: 7px; height: 7px; border: 1px solid; border-radius: 50%; }
-.chain-dots [data-status="finished"]::before { background: var(--status-idle-fg); border-color: transparent; }
+.chain-dots [data-status="finished"]::before { background: var(--status-positive-fg); border-color: transparent; }
 .chain-dots [data-status="running"]::before { background: var(--accent); border-color: var(--bg-canvas); box-shadow: 0 0 0 1px var(--accent); }
 .chain-dots [data-status="idle"]::before { border-color: var(--status-queued-fg); }
 @container group-head (max-width: 410px) {

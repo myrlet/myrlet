@@ -94,7 +94,7 @@ export function DocumentsModal(props: Props) {
       {tab !== "Hub memory" && <span className="docs-space truncate" title={spaceId}>{spaceId}</span>}
       <IconButton label="Refresh document" disabled={editing} onClick={() => refresh(v => v + 1)}><RefreshCw size={14} /></IconButton>
     </>}>
-    <DocumentSlot key={`${id}-${version}`} {...props} id={id} positions={positions}
+    <DocumentSlot key={`${id}-${version}`} {...props} id={id} positions={positions} forceRefresh={version > 0}
       editButton={editButton} historyButton={historyButton} setEditing={setEditing} onDirtyChange={setDirty} />
     {confirmClose && <Dialog label="Discard document draft" className="dialog-panel document-discard-dialog" onClose={() => setConfirmClose(false)}>
       <div className="hub-empty-hint">
@@ -111,13 +111,31 @@ export function DocumentsModal(props: Props) {
 
 type ReadingPosition = { top: number; heading?: string; delta?: number };
 
-function DocumentSlot({ positions, editButton, historyButton, clientRef, id, initialId, searchTerm, canManage, workers, onCopyText, setEditing, onDirtyChange }: Props & {
+const docSessionCache = new WeakMap<HubClient, Map<string, DocumentRecord>>();
+
+function cachedDocFor(client: HubClient | null, id: string): DocumentRecord | undefined {
+  return client ? docSessionCache.get(client)?.get(id) : undefined;
+}
+
+function storeCachedDoc(client: HubClient | null, doc: DocumentRecord) {
+  if (!client) return;
+  let map = docSessionCache.get(client);
+  if (!map) {
+    map = new Map();
+    docSessionCache.set(client, map);
+  }
+  map.set(doc.id, doc);
+}
+
+function DocumentSlot({ positions, editButton, historyButton, clientRef, id, initialId, searchTerm, canManage, workers, onCopyText, setEditing, onDirtyChange, forceRefresh }: Props & {
   positions: RefObject<Map<string, ReadingPosition>>;
   editButton: RefObject<HTMLButtonElement | null>;
   historyButton: RefObject<HTMLButtonElement | null>;
   id: string; setEditing: (editing: boolean) => void; onDirtyChange: (dirty: boolean) => void;
+  forceRefresh: boolean;
 }) {
-  const [doc, setDoc] = useState<DocumentRecord>();
+  const [doc, setDoc] = useState<DocumentRecord | undefined>(() => (forceRefresh ? undefined : cachedDocFor(clientRef.current, id)));
+  const [reloadCount, setReloadCount] = useState(0);
   const [error, setError] = useState<{ message: string; conflict?: boolean } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -195,7 +213,6 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
   }, [id, initialId, searchTerm, positions, preview]);
   const client = clientRef.current;
   useEffect(() => {
-    if (doc) return;
     if (!client) {
       setError({ message: "Documents are unavailable without a Hub connection." });
       return;
@@ -204,13 +221,16 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
     const controller = new AbortController();
     const { signal } = controller;
     void client.getDocument(id, signal).then(next => {
-      if (!signal.aborted && next.id === id) setDoc(next);
+      if (!signal.aborted && next.id === id) {
+        storeCachedDoc(client, next);
+        setDoc(next);
+      }
     }).catch(err => {
       if (!signal.aborted) setError({ message: err instanceof HubApiError && err.status === 404
         ? "This document is unavailable on this Hub or the Space no longer exists." : describeHubError(err, "Could not load document.") });
     });
     return () => controller.abort();
-  }, [client, id, doc]);
+  }, [client, id, reloadCount]);
   const edit = (value: string | null) => {
     if (value !== null) {
       const bounds = reader.current?.getBoundingClientRect();
@@ -265,6 +285,7 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
     setSaving(true);
     try {
       const saved = await client.putDocument(id, { markdown: draft, expectedRevision: doc.revision });
+      storeCachedDoc(client, saved);
       setDoc(saved);
       edit(null);
     } catch (err) {
@@ -279,12 +300,13 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
   const worker = author?.kind === "worker" && workers.find(w => w.workerId === author.workerId);
   const byline = author?.kind === "admin" ? "Admin" : author && (worker ? workerLabel(worker) : `Worker ${author.workerId}`);
   const markdown = (draft ?? doc?.markdown)?.replace(/\r\n/g, "\n");
-  const rail = sections.length >= 3;
+  // Pre-reserve the outline rail from raw Markdown headings so the reader doesn't shift sideways after Markdown mounts.
+  const rail = sections.length >= 3 || (markdown?.match(/^ {0,3}#{1,4}[ \t]+\S/gm)?.length ?? 0) >= 3;
   const draftStatus = saving ? "Saving…" : draftEditing && !canManage ? "Read only" : dirty ? "Unsaved changes" : null;
   return <>
     {error && <div role="status" className="hub-empty-hint">{error.message}
       {draft !== null && <div><Button size="sm" onClick={() => onCopyText("draft", draft)}>Copy draft</Button>
-        <Button size="sm" onClick={() => { edit(null); setDoc(undefined); }}>Discard &amp; reload</Button></div>}
+        <Button size="sm" onClick={() => { if (client) docSessionCache.get(client)?.delete(id); edit(null); setDoc(undefined); setReloadCount(c => c + 1); }}>Discard &amp; reload</Button></div>}
       {error.conflict && client && draft !== null && <ConflictDiff client={client} id={id} draft={draft} />}
     </div>}
     {!doc ? !error && <EmptyState>Loading document…</EmptyState> : <>

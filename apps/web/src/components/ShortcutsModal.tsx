@@ -38,11 +38,12 @@ const SHORTCUTS = [
 
 export interface ShortcutsModalProps {
   readonly open: boolean;
+  readonly nested?: boolean;
   readonly onClose: () => void;
   readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
-export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModalProps) {
+export function ShortcutsModal({ open, nested, onClose, returnFocusRef }: ShortcutsModalProps) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   /* One shared modal contract: focus enters the sheet, Tab stays inside it,
      Escape closes only this layer, and focus returns to the opener. */
@@ -52,7 +53,7 @@ export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModal
   }
 
   return (
-    <Dialog instant label="Keyboard shortcuts" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
+    <Dialog instant nestedBackdrop={nested} label="Keyboard shortcuts" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
       <div className="dialog-header items-center">
         <h2 className="dialog-heading dialog-title">Keyboard shortcuts</h2>
         <IconButton ref={closeRef}  label="Close keyboard shortcuts" onClick={onClose}>

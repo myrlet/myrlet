@@ -8,7 +8,7 @@
  * user opens a Round explicitly to read its detail.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
@@ -16,6 +16,8 @@ import { tokenCount } from "../model/triage";
 import { isAbortError } from "../api/http";
 import { readCachedTaskRound, roundGeneration } from "./taskEntityCache";
 import type { RoundDetail, RoundPage, RoundSummary, TaskRecord } from "../api/types";
+
+const NO_ROUNDS: readonly RoundSummary[] = [];
 
 /** One page of Round history as the Hub returned it, tagged with its session. */
 interface RoundHistory {
@@ -180,9 +182,10 @@ export function useRoundHistory({
 
   const current =
     history !== null && history.taskId === taskId && history.client === clientRef.current ? history : null;
+  const client = clientRef.current;
 
-  return {
-    rounds: current?.rounds ?? [],
+  return useMemo(() => ({
+    rounds: current?.rounds ?? NO_ROUNDS,
     loading,
     loadingMore,
     error,
@@ -192,10 +195,10 @@ export function useRoundHistory({
     awaitingFirstPage:
       current === null &&
       taskId !== null &&
-      clientRef.current !== null &&
+      client !== null &&
       !loading &&
       error === null,
-  };
+  }), [current, loading, loadingMore, error, loadMore, retry, taskId, client]);
 }
 
 /** One Round's detail, fenced to the selection, the Round number and the session. */

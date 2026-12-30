@@ -123,6 +123,8 @@
 }
 .chat-message {
   font-size: var(--type-body);
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 96px;
   transition: background-color var(--duration-paint) var(--ease-out);
 }
 .chat-verdict, .chat-filters, .chat-routes button {
@@ -130,9 +132,9 @@
 }
 .chat-verdict { flex-wrap: wrap; }
 .chat-status { color: var(--status-running-fg); }
-.chat-status:is([data-status="approved"], [data-status="merged"]) { color: var(--status-idle-fg); }
+.chat-status:is([data-status="approved"], [data-status="merged"]) { color: var(--status-positive-fg); }
 .chat-status[data-status="changes-requested"] { color: var(--status-queued-fg); }
-.chat-status[data-status="blocked"] { color: var(--status-cancelled-fg); }
+.chat-status[data-status="blocked"] { color: var(--status-failed-fg); }
 .chat-pr, .chat-sha { color: var(--text-secondary); background: transparent; text-decoration: none; }
 .chat-sha { font-family: var(--font-mono); cursor: copy; border: none; padding: 0; }
 .chat-prose .chat-sha { font-size: var(--type-meta); }

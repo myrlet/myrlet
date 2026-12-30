@@ -1152,7 +1152,14 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
   expect(canvas.getAttribute("data-projection")).toBe("list");
 });
 
-it.each(["Topology", "List"])("keeps %s History in place across Inbox and returns focus to the original row", async projection => {
+it("hides the redundant bottom History bar in List when unarchived tasks exist", () => {
+  render(<Harness calls={[]} tasks={[TARGET, ENDED]} />);
+  fireEvent.click(screen.getByRole("tab", { name: "List" }));
+  expect(screen.queryByRole("button", { name: /^History/ })).toBeNull();
+  expect(screen.getByText("Ended visible")).toBeTruthy();
+});
+
+it("keeps Topology History in place across Inbox and returns focus to the original row", async () => {
   const client = new HubClient({ baseUrl: "" });
   vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [{
     id: "message", taskId: TARGET.id, senderWorkerId: WORKER.workerId, markdown: "Review handoff",
@@ -1160,7 +1167,7 @@ it.each(["Topology", "List"])("keeps %s History in place across Inbox and return
   }], nextCursor: null });
   vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
   render(<Harness calls={[]} client={client} tasks={[TARGET, ENDED]} />);
-  fireEvent.click(screen.getByRole("tab", { name: projection }));
+  fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
   fireEvent.click(screen.getByRole("button", { name: /^History/ }));
   fireEvent.click(screen.getByRole("button", { name: "Search history" }));
   const search = screen.getByRole("searchbox") as HTMLInputElement;

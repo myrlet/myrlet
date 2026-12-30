@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type RefObject } from "react";
 import { BookText, CalendarClock, Check, ChevronDown, FolderKanban, Layers, Monitor, KeyRound, Shield, SlidersHorizontal, Webhook } from "lucide-react";
 import { describeHubError } from "../../api/errors";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
@@ -6,21 +6,39 @@ import type { WorkspaceHub } from "../../state/workspaceHub";
 import { useWorkspaceStore, type SurfaceKind } from "../../state/useWorkspaceStore";
 import { Button } from "../../shared/ui/Button";
 import { DropdownMenu, MenuCheckbox } from "../../shared/ui/DropdownMenu";
-import { SettingsDialog, SettingsWorkbenchNavContext, type SettingsNavItem } from "../../shared/ui/SettingsDialog";
+import { SettingsDialog, SettingsWorkbenchHost, type SettingsNavItem } from "../../shared/ui/SettingsDialog";
 import { BrowserPreferences } from "./BrowserPreferences";
 import type { Theme } from "../../state/useAppearance";
 import { isSettingsSection } from "./useWorkspaceUrl";
 import { ShortcutsModal } from "../ShortcutsModal";
 
-const WebhooksPanel = lazy(() => import("../WebhooksPanel").then((m) => ({ default: m.WebhooksPanel })));
-const AdminAccessPanel = lazy(() => import("../AdminAccessPanel").then((m) => ({ default: m.AdminAccessPanel })));
-const CapabilitiesPanel = lazy(() => import("../CapabilitiesPanel").then((m) => ({ default: m.CapabilitiesPanel })));
-const SpacesPanel = lazy(() => import("../SpacesPanel").then((m) => ({ default: m.SpacesPanel })));
-const PromptsModal = lazy(() => import("../prompts/PromptsModal").then((m) => ({ default: m.PromptsModal })));
-const RolesModal = lazy(() => import("../roles/RolesModal").then((m) => ({ default: m.RolesModal })));
-const SchedulesModal = lazy(() => import("../schedules/SchedulesModal").then((m) => ({ default: m.SchedulesModal })));
+const loadWebhooksPanel = () => import("../WebhooksPanel");
+const loadAdminAccessPanel = () => import("../AdminAccessPanel");
+const loadCapabilitiesPanel = () => import("../CapabilitiesPanel");
+const loadSpacesPanel = () => import("../SpacesPanel");
+const loadPromptsModal = () => import("../prompts/PromptsModal");
+const loadRolesModal = () => import("../roles/RolesModal");
+const loadSchedulesModal = () => import("../schedules/SchedulesModal");
 
-const loading = <div role="status" className="surface-loading">Loading…</div>;
+const WebhooksPanel = lazy(() => loadWebhooksPanel().then((m) => ({ default: m.WebhooksPanel })));
+const AdminAccessPanel = lazy(() => loadAdminAccessPanel().then((m) => ({ default: m.AdminAccessPanel })));
+const CapabilitiesPanel = lazy(() => loadCapabilitiesPanel().then((m) => ({ default: m.CapabilitiesPanel })));
+const SpacesPanel = lazy(() => loadSpacesPanel().then((m) => ({ default: m.SpacesPanel })));
+const PromptsModal = lazy(() => loadPromptsModal().then((m) => ({ default: m.PromptsModal })));
+const RolesModal = lazy(() => loadRolesModal().then((m) => ({ default: m.RolesModal })));
+const SchedulesModal = lazy(() => loadSchedulesModal().then((m) => ({ default: m.SchedulesModal })));
+
+function preloadSettingsPanels() {
+  void loadSpacesPanel();
+  void loadRolesModal();
+  void loadPromptsModal();
+  void loadSchedulesModal();
+  void loadCapabilitiesPanel();
+  void loadAdminAccessPanel();
+  void loadWebhooksPanel();
+}
+
+const settingsPaneFallback = <div className="settings-workbench-pane" aria-busy="true" />;
 
 export function WorkspaceAdminModals({
   surface,
@@ -66,6 +84,11 @@ export function WorkspaceAdminModals({
     }
   }
 
+  const isSettingsOpen = Boolean(surface && isSettingsSection(surface));
+  useEffect(() => {
+    if (isSettingsOpen) preloadSettingsPanels();
+  }, [isSettingsOpen]);
+
   const navValue = useMemo(() => {
     if (!surface || !isSettingsSection(surface)) return null;
     const items: SettingsNavItem[] = [
@@ -74,7 +97,7 @@ export function WorkspaceAdminModals({
       { id: "roles", label: "Roles", group: "Spaces & Work", icon: <Shield size={14} aria-hidden /> },
       { id: "prompts", label: "Prompts", group: "Spaces & Work", icon: <BookText size={14} aria-hidden /> },
       { id: "schedules", label: "Schedules", group: "Spaces & Work", icon: <CalendarClock size={14} aria-hidden /> },
-      { id: "workers", label: "Manage workers", group: "Spaces & Work", icon: <Layers size={14} aria-hidden /> },
+      { id: "workers", label: "Manage workers", group: "Spaces & Work", icon: <Layers size={14} aria-hidden />, external: true },
       { id: "capabilities", label: "Capabilities", group: "Hub Configuration", icon: <SlidersHorizontal size={14} aria-hidden /> },
       ...(canInspectAdmin
         ? [
@@ -97,9 +120,10 @@ export function WorkspaceAdminModals({
 
   return (
     <>
-      <SettingsWorkbenchNavContext.Provider value={navValue}>
-      <Suspense fallback={loading}>
-        {surface === "preferences" && (
+      {navValue && (
+        <SettingsWorkbenchHost nav={navValue} onClose={onClose} returnFocus={settingsTriggerRef}>
+          <Suspense fallback={settingsPaneFallback}>
+            {surface === "preferences" && (
           <BrowserPreferences theme={theme} onChangeTheme={onChangeTheme} client={hub.clientRef.current}
             onClose={onClose} returnFocus={settingsTriggerRef} onDisconnect={() => { onClose(); void hub.logout(); }}
             disconnectPending={hub.logoutPending} />
@@ -215,8 +239,9 @@ export function WorkspaceAdminModals({
             returnFocusRef={settingsTriggerRef}
           />
         )}
-      </Suspense>
-      </SettingsWorkbenchNavContext.Provider>
+          </Suspense>
+        </SettingsWorkbenchHost>
+      )}
 
       <ShortcutsModal
         open={surface === "shortcuts"}

@@ -11,10 +11,12 @@ import { githubLabel } from "../model/triage";
  * Hub, never a verdict.
  */
 
-import { Children, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Children, createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Copy, ExternalLink } from "lucide-react";
-import Markdown, { type ExtraProps } from "react-markdown";
+import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
+
+const REMARK_PLUGINS = [remarkGfm];
 
 export interface ResultMarkdownProps {
   readonly documentMode?: boolean;
@@ -103,8 +105,126 @@ function DocumentTable({ children }: { children?: ReactNode }) {
   </div>;
 }
 
+interface MarkdownRenderContextValue {
+  readonly documentMode?: boolean;
+  readonly compactGitHubLinks?: boolean;
+  readonly onCopyText?: (label: string, text: string) => void;
+}
+
+const MarkdownRenderContext = createContext<MarkdownRenderContextValue>({});
+
+function PlainTable({ children }: { children?: ReactNode }) {
+  return (
+    <div className="result-table-scroll">
+      <table ref={prepareTable}>{children}</table>
+    </div>
+  );
+}
+
+function MarkdownPre({ children, node }: ExtraProps & { children?: ReactNode }) {
+  const { documentMode, onCopyText } = useContext(MarkdownRenderContext);
+  if (documentMode && onCopyText) {
+    const code = node?.children[0];
+    const classes = code?.type === "element" ? code.properties.className : null;
+    const lang = Array.isArray(classes) && classes.find(name => String(name).startsWith("language-"));
+    return <div className="docs-code">
+      <div><span>{lang ? String(lang).slice(9) : "Text"}</span>
+        <button type="button" aria-label="Copy code" onClick={event => {
+          const text = event.currentTarget.parentElement?.nextElementSibling?.textContent;
+          if (text) onCopyText("code", text.replace(/\n$/, ""));
+        }}><Copy size={14} aria-hidden />Copy</button>
+      </div>
+      <pre>{children}</pre>
+    </div>;
+  }
+  if (!onCopyText) return <pre>{children}</pre>;
+  return (
+    <div className="result-code">
+      <pre>{children}</pre>
+      <IconButton title="Copy code" label="Copy code"
+        onClick={event => {
+          // Markdown adds a final newline to code blocks. Never copy a soft wrap.
+          const code = event.currentTarget.previousElementSibling?.textContent;
+          if (code) onCopyText("code", code.replace(/\n$/, ""));
+        }}>
+        <Copy size={14} aria-hidden />
+      </IconButton>
+    </div>
+  );
+}
+
+function MarkdownCode({ children, className }: ComponentPropsWithoutRef<"code">) {
+  const short = typeof children === "string" && children.length <= 24 && !children.includes("\n");
+  return (
+    <code className={className} data-short={short || undefined}>
+      {children}
+    </code>
+  );
+}
+
+function MarkdownTh({ children, node: _node, ...props }: ExtraProps & ComponentPropsWithoutRef<"th">) {
+  return <th {...props} scope="col">{children}</th>;
+}
+
+function MarkdownTd({ children, node: _node, ...props }: ExtraProps & ComponentPropsWithoutRef<"td">) {
+  return <td {...props} data-short={typeof children === "string" && children.length <= 24 || undefined}><span>{children}</span></td>;
+}
+
+function MarkdownLink({ href, children }: ComponentPropsWithoutRef<"a">) {
+  const { compactGitHubLinks } = useContext(MarkdownRenderContext);
+  const target = typeof href === "string" ? href : undefined;
+  if (target === undefined || !isSafeHref(target)) {
+    return <span>{children}</span>;
+  }
+  const label = compactGitHubLinks && typeof children === "string" && children === target ? githubLabel(target) : undefined;
+  return (
+    <a href={target} target="_blank" rel="noreferrer noopener" className={label ? "github-ref" : undefined}
+      title={label ? target : undefined}>
+      {label ?? children}
+      <ExternalLink size={11} aria-hidden="true" />
+    </a>
+  );
+}
+
+function MarkdownImg({ alt }: ComponentPropsWithoutRef<"img">) {
+  return <span className="result-markdown-image-alt">[image: {alt ?? "untitled"}]</span>;
+}
+
+const BASE_COMPONENTS: Components = {
+  pre: MarkdownPre,
+  code: MarkdownCode,
+  th: MarkdownTh,
+  td: MarkdownTd,
+  table: PlainTable,
+  a: MarkdownLink,
+  img: MarkdownImg,
+};
+
+const DOC_COMPONENTS: Components = {
+  ...BASE_COMPONENTS,
+  ...documentHeadings,
+  table: DocumentTable,
+};
+
+const INLINE_BASE_COMPONENTS: Components = {
+  ...BASE_COMPONENTS,
+  ...inlineComponents,
+};
+
+const INLINE_DOC_COMPONENTS: Components = {
+  ...DOC_COMPONENTS,
+  ...inlineComponents,
+};
+
 export default function ResultMarkdown({ markdown, documentMode, onSections, onCopyText, renderText, compactGitHubLinks }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
+  const renderCtx = useMemo(
+    () => ({ documentMode, compactGitHubLinks, onCopyText }),
+    [documentMode, compactGitHubLinks, onCopyText],
+  );
+  const components = renderText
+    ? (documentMode ? INLINE_DOC_COMPONENTS : INLINE_BASE_COMPONENTS)
+    : (documentMode ? DOC_COMPONENTS : BASE_COMPONENTS);
   useEffect(() => {
     if (onSections && root.current) {
       if (documentMode) {
@@ -124,87 +244,17 @@ export default function ResultMarkdown({ markdown, documentMode, onSections, onC
   }, [markdown, onSections, documentMode]);
   return (
     <div className="result-markdown" ref={root}>
+      <MarkdownRenderContext.Provider value={renderCtx}>
       <TextRenderer.Provider value={renderText}>
       <Markdown
         skipHtml
-        remarkPlugins={[remarkGfm]}
-        components={{
-          ...(renderText && inlineComponents),
-          ...(documentMode && documentHeadings),
-          pre({ children, node }) {
-            if (documentMode && onCopyText) {
-              const code = node?.children[0];
-              const classes = code?.type === "element" ? code.properties.className : null;
-              const lang = Array.isArray(classes) && classes.find(name => String(name).startsWith("language-"));
-              return <div className="docs-code">
-                <div><span>{lang ? String(lang).slice(9) : "Text"}</span>
-                  <button type="button" aria-label="Copy code" onClick={event => {
-                    const text = event.currentTarget.parentElement?.nextElementSibling?.textContent;
-                    if (text) onCopyText("code", text.replace(/\n$/, ""));
-                  }}><Copy size={14} aria-hidden />Copy</button>
-                </div>
-                <pre>{children}</pre>
-              </div>;
-            }
-            if (!onCopyText) return <pre>{children}</pre>;
-            return (
-              <div className="result-code">
-                <pre>{children}</pre>
-                <IconButton title="Copy code" label="Copy code"
-                  onClick={event => {
-                    // Markdown adds a final newline to code blocks. Never copy a soft wrap.
-                    const code = event.currentTarget.previousElementSibling?.textContent;
-                    if (code) onCopyText("code", code.replace(/\n$/, ""));
-                  }}>
-                  <Copy size={14} aria-hidden />
-                </IconButton>
-              </div>
-            );
-          },
-          code({ children, className }) {
-            const short = typeof children === "string" && children.length <= 24 && !children.includes("\n");
-            return (
-              <code className={className} data-short={short || undefined}>
-                {children}
-              </code>
-            );
-          },
-          th({ children, node: _node, ...props }) {
-            return <th {...props} scope="col">{children}</th>;
-          },
-          td({ children, node: _node, ...props }) {
-            return <td {...props} data-short={typeof children === "string" && children.length <= 24 || undefined}><span>{children}</span></td>;
-          },
-          // Keep wide tables inside the reading pane.
-          table: documentMode ? DocumentTable : function Table({ children }) {
-            return (
-              <div className="result-table-scroll">
-                <table ref={prepareTable}>{children}</table>
-              </div>
-            );
-          },
-          a({ href, children }) {
-            const target = typeof href === "string" ? href : undefined;
-            if (target === undefined || !isSafeHref(target)) {
-              return <span>{children}</span>;
-            }
-            const label = compactGitHubLinks && typeof children === "string" && children === target ? githubLabel(target) : undefined;
-            return (
-              <a href={target} target="_blank" rel="noreferrer noopener" className={label ? "github-ref" : undefined}
-                title={label ? target : undefined}>
-                {label ?? children}
-                <ExternalLink size={11} aria-hidden="true" />
-              </a>
-            );
-          },
-          img({ alt }) {
-            return <span className="result-markdown-image-alt">[image: {alt ?? "untitled"}]</span>;
-          },
-        }}
+        remarkPlugins={REMARK_PLUGINS}
+        components={components}
       >
         {markdown}
       </Markdown>
       </TextRenderer.Provider>
+      </MarkdownRenderContext.Provider>
     </div>
   );
 }

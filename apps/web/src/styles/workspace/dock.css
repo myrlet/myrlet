@@ -132,10 +132,6 @@
 }
 .digest-body p { margin: 0 0 var(--space-1); padding: var(--space-1) var(--space-2) var(--space-2); border-bottom: 1px solid var(--border-subtle); }
 .digest-body button {
-  display: grid;
-  grid-template-columns: 12ch minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--space-3);
   width: 100%;
   min-height: var(--control-compact);
   line-height: 1.5;
@@ -180,8 +176,8 @@
   text-align: start;
 }
 .digest-event-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--status-finished-fg); }
-.digest-event-row[data-tone="failed"] .digest-event-dot { background: var(--status-cancelled-fg); }
-.digest-event-row[data-tone="merged"] .digest-event-dot { background: var(--status-idle-fg); }
+.digest-event-row[data-tone="failed"] .digest-event-dot { background: var(--status-failed-fg); }
+.digest-event-row[data-tone="merged"] .digest-event-dot { background: var(--status-positive-fg); }
 .digest-event-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .digest-event-action {
   flex: none;

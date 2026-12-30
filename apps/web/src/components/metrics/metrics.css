@@ -26,7 +26,7 @@
 .metrics-tabs button[aria-selected=true] { color: var(--text-primary); }
 .metrics-tabs button > span, .metrics-outcome { display: flex; gap: var(--space-2); align-items: center; }
 .metrics-bench :is(button, .metrics-body):focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-inset); }
-.metrics-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4) var(--space-6); overflow-wrap: anywhere; }
+.metrics-body { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: var(--space-4) var(--space-6); overflow-wrap: anywhere; }
 .metrics-body p { margin: var(--space-2) 0; color: var(--text-secondary); line-height: 1.55; }
 .metrics-body .metrics-scope { margin: 0; font-size: var(--type-fact); }
 .metrics-body p[role=status] { color: var(--text-primary); font-weight: 500; }

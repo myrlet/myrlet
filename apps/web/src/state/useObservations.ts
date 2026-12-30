@@ -109,14 +109,18 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
   }, [client]);
 
   useEffect(() => {
+    const resume = () => { if (!document.hidden) setRetry(v => v + 1); };
+    document.addEventListener("visibilitychange", resume);
+    return () => document.removeEventListener("visibilitychange", resume);
+  }, []);
+
+  useEffect(() => {
     if (!client || !connected) {
       for (const entry of inFlight.current.values()) entry.controller.abort();
       inFlight.current.clear();
       return;
     }
     const refresh = () => setRetry(v => v + 1);
-    const resume = () => { if (!document.hidden) refresh(); };
-    document.addEventListener("visibilitychange", resume);
 
     const ids = new Set(tasks.map(t => t.id));
     let removedAny = false;
@@ -169,15 +173,23 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
       let rounds = previous?.roundVersion === roundVersion ? previous.data.rounds : undefined;
       let sample: Observation | undefined;
       let incomplete = false;
+      const tasksToRun: Promise<void>[] = [];
       if (t.status === "running" && t.activityCount > 0) {
-        try { sample = await lastActivity(client, t, previous?.data, signal); }
-        catch { incomplete = true; }
+        tasksToRun.push(
+          lastActivity(client, t, previous?.data, signal)
+            .then(value => { sample = value; })
+            .catch(() => { incomplete = true; }),
+        );
       }
-      if (signal.aborted) return;
       if (t.rounds.observed && !rounds) {
-        try { rounds = await recentRounds(client, t, signal); }
-        catch { incomplete = true; }
+        tasksToRun.push(
+          recentRounds(client, t, signal)
+            .then(value => { rounds = value; })
+            .catch(() => { incomplete = true; }),
+        );
       }
+      await Promise.allSettled(tasksToRun);
+      if (signal.aborted) return;
       return { incomplete, data: { ...sample, rounds } };
     };
     let again: number | undefined;
@@ -212,7 +224,6 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
       complete.current = null;
       window.clearTimeout(timer);
       window.clearTimeout(again);
-      document.removeEventListener("visibilitychange", resume);
     };
   }, [client, tasks, wanted, retry, connected]);
   return rows;

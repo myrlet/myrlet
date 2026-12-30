@@ -45,6 +45,7 @@ export function SchedulesModal({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
 
 
   const loadAll = useCallback(async (signal?: AbortSignal) => {
@@ -77,7 +78,7 @@ export function SchedulesModal({
     const controller = new AbortController();
     void loadAll(controller.signal);
     return () => controller.abort();
-  }, [loadAll]);
+  }, [loadAll, version]);
 
   const selected = useMemo(
     () => schedules.find((s) => s.id === selectedId) ?? null,
@@ -106,7 +107,7 @@ export function SchedulesModal({
   return (
     <SettingsDialog wide label="Schedules" icon={<CalendarClock size={16} aria-hidden />}
       description="Read-only monitoring · Create, pause, resume, or delete standalone Schedules with the CLI or an Owner Agent."
-      onClose={onClose} returnFocus={returnFocusRef} error={error} busy={loading} onRefresh={() => void loadAll()}
+      onClose={onClose} returnFocus={returnFocusRef} error={error} busy={loading} onRefresh={() => setVersion((v) => v + 1)}
       compact={!loading && !schedules.length}>
       {upcoming24h.length > 0 && (
         <div className="schedule-ruler-24h" aria-label="Upcoming 24 hours schedule triggers">

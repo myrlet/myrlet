@@ -126,14 +126,15 @@ export function useWorkspaceUrl({
     };
   }, []);
 
+  const openTask = navigation.open;
   useEffect(() => {
     const taskId = pendingUrlTaskRef.current;
     if (!taskId || tasks.length === 0) return;
     pendingUrlTaskRef.current = null;
     if (tasks.some((t) => t.id === taskId)) {
-      navigation.open(taskId, useWorkspaceStore.getState().layoutMode === "list" ? "List" : "Topology");
+      openTask(taskId, useWorkspaceStore.getState().layoutMode === "list" ? "List" : "Topology");
     }
-  }, [tasks, navigation, projection]);
+  }, [tasks, openTask, projection]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !urlRevision) return;

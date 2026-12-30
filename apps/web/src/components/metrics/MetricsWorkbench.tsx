@@ -20,7 +20,7 @@ export default function MetricsWorkbench({ client, stale, ...source }: Sample & 
   const pending = loading && (missing == null || usage === undefined || messages === undefined);
   return <>
     <PanelHeader actions={<IconButton label="Refresh metrics" title="Refresh metrics"
-      disabled={loading || !client} onClick={refresh}><RefreshCw size={15} aria-hidden /></IconButton>}>
+      disabled={loading || !client} onClick={refresh}><RefreshCw size={15} className={loading ? "spin" : undefined} aria-hidden /></IconButton>}>
       <div className="bench-nav"><ChartColumn size={17} aria-hidden /><h1>Metrics</h1><span>{source.spaceId}</span></div>
     </PanelHeader>
     <div role="tablist" aria-label="Metrics views" className="metrics-tabs bench-modes" onKeyDown={e => navigate(e, "button")}>
@@ -31,7 +31,7 @@ export default function MetricsWorkbench({ client, stale, ...source }: Sample & 
       </button>)}
       <SelectionLine value={tab} />
     </div>
-    <div className="metrics-body" id="metrics-panel" key={tab} role="tabpanel" tabIndex={0}
+    <div className="metrics-body" id="metrics-panel" role="tabpanel" tabIndex={0}
       aria-labelledby={`metrics-view-${tabs.findIndex(([name]) => name === tab)}`}>
       {stale && <p role="status">Stale snapshot · Hub disconnected. Worker state may have changed.</p>}
       <p className="metrics-scope">{partial ? `Partial · ${analyzed} sampled from ${loaded} loaded` : `${analyzed} sampled`} · newest Space tasks by creation{truncated && " · workspace truncated"}

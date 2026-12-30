@@ -168,22 +168,24 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
               </Suspense>
             )}
           </div>
-          <StandaloneHistoryLedger
-            key={currentSpace}
-            historyOnly={historyOnly}
-            readingId={reading?.origin === "History" ? reading.id : undefined}
-            archiveOnly={model.archiveOnly}
-            workers={workers}
-            finished={history.standaloneFinished}
-            cancelled={history.standaloneCancelled}
-            selectedTaskId={selectedTaskId}
-            onSelectTask={(id, order) => openTask(id, "History", order)}
-            open={historyOpen}
-            onToggleOpen={open => {
-              if (open && (surface === "inbox" || surface === "chat")) onCloseListPanel();
-              setHistoryOpen(open);
-            }}
-          />
+          {(projection === "topology" || historyOnly) && (
+            <StandaloneHistoryLedger
+              key={currentSpace}
+              historyOnly={historyOnly}
+              readingId={reading?.origin === "History" ? reading.id : undefined}
+              archiveOnly={model.archiveOnly}
+              workers={workers}
+              finished={history.standaloneFinished}
+              cancelled={history.standaloneCancelled}
+              selectedTaskId={selectedTaskId}
+              onSelectTask={(id, order) => openTask(id, "History", order)}
+              open={historyOpen}
+              onToggleOpen={open => {
+                if (open && (surface === "inbox" || surface === "chat")) onCloseListPanel();
+                setHistoryOpen(open);
+              }}
+            />
+          )}
         </div>
       </div>
       {!boardMode ? (

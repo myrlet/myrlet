@@ -48,39 +48,52 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
 
   async function read(id: string, { version, generation, round, settled }: Demand, controller: AbortController) {
     const current = () => active.get(id) === controller && !controller.signal.aborted;
-    if (round !== null) {
-      try {
-        const detail = await readCachedTaskRound(client, id, round, controller.signal, version);
-        const latest = wanted.get(id);
-        if (current() && latest?.version === version && latest.round === round && latest.settled === settled &&
-            generation === roundGeneration(client, id) &&
-            detail.taskId === id && detail.number === round && (detail.endedAtMs !== null) === settled) {
-          generations.set(id, generation);
-          rounds.set(id, cardRound(detail, version));
-          changed();
-        }
-      } catch {
-        // Missing progress does not prevent reading the Task's independent Deliverable.
-      }
-    }
-    // Publish progress first. The same queue slot and abort signal cover both reads.
     const demand = wanted.get(id);
     const revision = invalidated.get(id);
-    if (current() && demand?.needsTask && demand.version === version) {
-      try {
-        const response = await client.getTask(id, controller.signal);
-        const latest = wanted.get(id);
-        if (current() && latest?.needsTask && revision === invalidated.get(id) &&
-            "task" in response && response.task.id === id && response.task.updatedAtMs >= latest.version) {
-          store(response.task);
+    const jobs: Promise<void>[] = [];
+
+    if (round !== null) {
+      jobs.push((async () => {
+        try {
+          const detail = await readCachedTaskRound(client, id, round, controller.signal, version);
+          const latest = wanted.get(id);
+          if (current() && latest?.version === version && latest.round === round && latest.settled === settled &&
+              generation === roundGeneration(client, id) &&
+              detail.taskId === id && detail.number === round && (detail.endedAtMs !== null) === settled) {
+            generations.set(id, generation);
+            rounds.set(id, cardRound(detail, version));
+            changed();
+          }
+        } catch {
+          // Missing progress does not prevent reading the Task's independent Deliverable.
         }
-      } catch {
-        if (current() && !cache.has(id)) {
-          cache.set(id, null);
-          changed();
-        }
-      }
+      })());
     }
+
+    if (current() && demand?.needsTask && demand.version === version) {
+      jobs.push((async () => {
+        // Yield one microtask so a synchronous reader handoff can satisfy needsTask
+        // without issuing a redundant getTask while still running in parallel with round I/O.
+        if (round !== null) await Promise.resolve();
+        const latestBefore = wanted.get(id);
+        if (!current() || !latestBefore?.needsTask || latestBefore.version !== version) return;
+        try {
+          const response = await client.getTask(id, controller.signal);
+          const latest = wanted.get(id);
+          if (current() && latest?.needsTask && revision === invalidated.get(id) &&
+              "task" in response && response.task.id === id && response.task.updatedAtMs >= latest.version) {
+            store(response.task);
+          }
+        } catch {
+          if (current() && !cache.has(id)) {
+            cache.set(id, null);
+            changed();
+          }
+        }
+      })());
+    }
+
+    await Promise.allSettled(jobs);
     if (active.get(id) !== controller) return;
     active.delete(id);
     const latest = wanted.get(id);

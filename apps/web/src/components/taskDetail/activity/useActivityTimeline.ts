@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ActivityFilter } from "../../../model/activityFilters";
 import { activityDurationReferences } from "../../../model/activityTiming";
 import { toggleIn } from "../../../shared/toggleIn";
@@ -120,18 +120,22 @@ export function useActivityTimeline({
     [beforeRowToggle],
   );
 
-  const trimmedQuery = query.trim();
+  const trimmedQuery = useDeferredValue(query).trim();
   // Search once across the loaded events. Counts and rows always use the same
   // matches, even if the selected category contains none of them.
   const matches = useMemo(() => {
     const all = trimmedQuery ? visibleItems.filter(item => matchesSearch(item, trimmedQuery)) : visibleItems;
-    return {
-      all,
-      key: all.filter(item => matchesFilter(item, "key")),
-      tools: all.filter(item => matchesFilter(item, "tools")),
-      edits: all.filter(item => matchesFilter(item, "edits")),
-      errors: all.filter(reportedError),
-    };
+    const key: typeof all = [];
+    const tools: typeof all = [];
+    const edits: typeof all = [];
+    const errors: typeof all = [];
+    for (const item of all) {
+      if (matchesFilter(item, "key")) key.push(item);
+      if (matchesFilter(item, "tools")) tools.push(item);
+      if (matchesFilter(item, "edits")) edits.push(item);
+      if (reportedError(item)) errors.push(item);
+    }
+    return { all, key, tools, edits, errors };
   }, [visibleItems, trimmedQuery]);
   const shownItems = matches[filter];
   function selectFilter(next: ActivityFilter) {

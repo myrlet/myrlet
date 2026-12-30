@@ -126,6 +126,8 @@
 
 .history-ledger-icon[data-tone="finished"] { color: var(--status-finished-fg); }
 
+.history-ledger-icon[data-tone="failed"] { color: var(--status-failed-fg); }
+
 .history-ledger-icon[data-tone="cancelled"] { color: var(--status-cancelled-fg); }
 
 .history-ledger-row-title { display: flex; align-items: center; gap: var(--space-1); min-width: 0; font-weight: 500; }

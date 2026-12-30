@@ -49,12 +49,46 @@ export function draftMentions(markdown: string) {
   return { names, query };
 }
 
+export interface ChatTaskIndex {
+  readonly byId: ReadonlyMap<string, SnapshotTaskSummary>;
+  readonly bySpaceHandle: ReadonlyMap<string, readonly SnapshotTaskSummary[]>;
+}
+
+export function indexChatTasks(
+  tasks: readonly SnapshotTaskSummary[],
+  byId?: ReadonlyMap<string, SnapshotTaskSummary>,
+): ChatTaskIndex {
+  const idMap = byId ?? new Map(tasks.map((t) => [t.id, t]));
+  const bySpaceHandle = new Map<string, SnapshotTaskSummary[]>();
+  for (const t of tasks) {
+    if (!t.handle || isTaskTerminal(t)) continue;
+    const key = `${t.spaceId}:${t.handle}`;
+    const list = bySpaceHandle.get(key);
+    if (list) list.push(t);
+    else bySpaceHandle.set(key, [t]);
+  }
+  return { byId: idMap, bySpaceHandle };
+}
+
 /** Prefer the durable target from a receipt. Handles can be reused after settlement. */
-export function targetTask(message: SpaceMessage, target: string, tasks: readonly SnapshotTaskSummary[]) {
+export function targetTask(
+  message: SpaceMessage,
+  target: string,
+  tasks: readonly SnapshotTaskSummary[],
+  index?: ChatTaskIndex,
+) {
   const delivery = message.deliveries.find(d => d.target === target);
   const prefix = `chat_${message.id}_`;
   const id = delivery?.requestId?.startsWith(prefix) ? delivery.requestId.slice(prefix.length)
     : target.startsWith("task:") ? target.slice(5) : null;
+  if (index) {
+    if (id) {
+      const hit = index.byId.get(id);
+      return hit && hit.spaceId === message.spaceId ? hit : undefined;
+    }
+    const candidates = index.bySpaceHandle.get(`${message.spaceId}:${target}`);
+    return candidates?.find(t => t.createdAtMs <= message.createdAtMs);
+  }
   return tasks.find(t => t.spaceId === message.spaceId && (id ? t.id === id :
     t.handle === target && !isTaskTerminal(t) && t.createdAtMs <= message.createdAtMs));
 }
@@ -65,7 +99,12 @@ export function chatTaskName(task?: SnapshotTaskSummary) {
   return title ? title.length > 32 ? `${title.slice(0, 31)}…` : title : "Task";
 }
 
-export function chatTarget(message: SpaceMessage, target: string, tasks: readonly SnapshotTaskSummary[]) {
-  const task = targetTask(message, target, tasks);
+export function chatTarget(
+  message: SpaceMessage,
+  target: string,
+  tasks: readonly SnapshotTaskSummary[],
+  index?: ChatTaskIndex,
+) {
+  const task = targetTask(message, target, tasks, index);
   return { task, label: target.startsWith("task:") ? chatTaskName(task) : `@${target}` };
 }

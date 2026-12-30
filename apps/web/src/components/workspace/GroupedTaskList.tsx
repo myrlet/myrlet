@@ -1,7 +1,7 @@
 import "./grouped-tasks.css";
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from "react";
-import { GanttChart, Shield } from "lucide-react";
-import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
+import { lazy, startTransition, Suspense, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronRight, GanttChart, Shield } from "lucide-react";
+import type { SnapshotTaskSummary, TokenUsage, WorkerRecord } from "../../api/types";
 import { formatCompactDateTime, formatCount, formatDuration, formatTimestamp, slotLabel, TASK_STATUS_META } from "../../format";
 import { liveActiveMs } from "../../model/dispatch";
 import { formatActiveTime } from "../../model/taskRounds";
@@ -9,6 +9,7 @@ import { groupedTasks } from "../../model/groupedTasks";
 import { workerPresentation } from "../../model/taskRouting";
 import { taskSalience } from "../../model/taskSalience";
 import { holdsClaim } from "../../model/taskState";
+import { tokenCount } from "../../model/triage";
 import { LIST_GROUPS, type ListGroup } from "../../model/workspaceMode";
 import { Button } from "../../shared/ui/Button";
 import { GlidingPill } from "../../shared/ui/GlidingPill";
@@ -23,6 +24,70 @@ import { WorkerMark } from "../workers/WorkerMark";
 
 const Slots = lazy(() => import("../workers/ByWorkerCanvas").then(module => ({ default: module.ByWorkerCanvas })));
 const labels = { worker: "Worker", role: "Role", status: "Status" };
+
+function formatCompactTokens(total: number): string {
+  if (total >= 1_000_000) {
+    const m = total / 1_000_000;
+    return `${m >= 100 ? Math.round(m) : m.toFixed(1)}M`;
+  }
+  if (total >= 1_000) {
+    const k = total / 1_000;
+    return `${k >= 100 ? Math.round(k) : k.toFixed(1)}K`;
+  }
+  return formatCount(total);
+}
+
+function tokenTitle(usage: TokenUsage | null | undefined): string | undefined {
+  if (!usage) return undefined;
+  const parts: string[] = [];
+  if (usage.inputTokens != null) parts.push(`In ${formatCount(usage.inputTokens)}`);
+  if (usage.cacheReadTokens != null && usage.cacheReadTokens > 0) parts.push(`Cache ${formatCount(usage.cacheReadTokens)}`);
+  if (usage.outputTokens != null) parts.push(`Out ${formatCount(usage.outputTokens)}`);
+  return parts.length ? parts.join(" · ") : undefined;
+}
+
+function compactModelLabel(model: string): string {
+  const trimmed = model.trim();
+  const slash = trimmed.lastIndexOf("/");
+  return slash >= 0 && slash < trimmed.length - 1 ? trimmed.slice(slash + 1) : trimmed;
+}
+
+function ProgressCell({ task }: { task: SnapshotTaskSummary }) {
+  const { completedSteps, knownSteps } = task.rounds;
+  if (knownSteps > 0) {
+    const pct = Math.max(0, Math.min(100, Math.round((completedSteps / knownSteps) * 100)));
+    return (
+      <span className="grouped-progress" title={`Steps: ${completedSteps} of ${knownSteps} completed`}>
+        <span className="grouped-progress-track" aria-hidden>
+          <span className="grouped-progress-fill" style={{ width: `${pct}%` }} data-complete={completedSteps >= knownSteps || undefined} />
+        </span>
+        <span className="grouped-progress-label">{completedSteps}/{knownSteps}</span>
+      </span>
+    );
+  }
+  const childTotal = Math.max(0, task.subtree.total - 1);
+  if (childTotal > 0) {
+    const selfFinished = task.status === "finished" ? 1 : 0;
+    const childDone = Math.max(0, task.subtree.finished - selfFinished);
+    const pct = Math.max(0, Math.min(100, Math.round((childDone / childTotal) * 100)));
+    return (
+      <span className="grouped-progress" title={`Subtasks: ${childDone} of ${childTotal} finished`}>
+        <span className="grouped-progress-track" aria-hidden>
+          <span className="grouped-progress-fill" style={{ width: `${pct}%` }} data-complete={childDone >= childTotal || undefined} />
+        </span>
+        <span className="grouped-progress-label">{childDone}/{childTotal}</span>
+      </span>
+    );
+  }
+  if (task.status === "held" && task.blockedBy.length > 0) {
+    return (
+      <span className="grouped-progress grouped-progress-blocked" title={`Blocked by ${task.blockedBy.length} prerequisite task${task.blockedBy.length === 1 ? "" : "s"}`}>
+        Blocked · {task.blockedBy.length}
+      </span>
+    );
+  }
+  return <span className="grouped-progress grouped-muted">—</span>;
+}
 
 function WorkerName({ worker }: { worker: ReturnType<typeof workerPresentation> }) {
   return <span className="grouped-worker" title={worker.title}>
@@ -76,7 +141,7 @@ export default function GroupedTaskList(props: Props) {
       <span>Group by:</span>
       <GroupSwitch group={group} />
       {group === "worker" && <Button size="sm" aria-label="Slots and timeline" title="Slots and timeline"
-        aria-pressed={slots} onClick={() => setSlots(!slots)}>
+        aria-pressed={slots} onClick={() => startTransition(() => setSlots(!slots))}>
         <GanttChart size={15} aria-hidden /><span>Slots and timeline</span>
       </Button>}
     </div>
@@ -84,16 +149,27 @@ export default function GroupedTaskList(props: Props) {
       <Suspense fallback={<div className="surface-loading" role="status">Loading slots…</div>}>
         <Slots {...props} />
       </Suspense>
-    ) : <TaskRows key={group} {...props} group={group} />}
+    ) : <TaskRows {...props} group={group} />}
   </section>;
 }
 
 function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { group: ListGroup }) {
   const { workerById, factsById, observeCard } = useTaskCardFacts();
   const { groups, order } = useMemo(() => groupedTasks(tasks, group, workerById), [tasks, group, workerById]);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const list = useRef<HTMLDivElement>(null);
   const focused = useRef<{ row: HTMLButtonElement; top: number; index: number } | null>(null);
   const readingId = useWorkspaceStore(s => s.surface?.kind === "task" ? s.surface.reading.id : null);
+
+  function toggleGroup(groupKey: string) {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  }
+
   useLayoutEffect(() => {
     if (selectedTaskId) list.current?.querySelector('[data-selected]')?.scrollIntoView?.({ block: "nearest" });
   }, [selectedTaskId]);
@@ -116,14 +192,16 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
   }, [order]);
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
-    if (!isPlainKey(event) || !(event.target instanceof HTMLButtonElement)) return;
-    const index = order.indexOf(event.target.dataset.taskId ?? "");
-    const next = event.key === "Home" ? 0 : event.key === "End" ? order.length - 1
+    if (!isPlainKey(event) || !(event.target instanceof HTMLButtonElement) || !event.target.dataset.taskId) return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-task-id]"));
+    const index = buttons.indexOf(event.target);
+    if (index < 0) return;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
       : event.key === "ArrowDown" || event.key === "j" ? index + 1
       : event.key === "ArrowUp" || event.key === "k" ? index - 1 : null;
     if (next === null) return;
     event.preventDefault();
-    event.currentTarget.querySelectorAll("button")[next]?.focus();
+    buttons[next]?.focus();
   }
 
   if (!order.length) return <AtlasEmptyBoard activeStatusLabel={null} showAll={false} onClearFilter={() => {}}
@@ -137,6 +215,21 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
     const title = task.title || task.id;
     const status = TASK_STATUS_META[task.status].label;
     const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
+    const rawModel = facts?.runModel ?? task.executorKind ?? null;
+    const modelLabel = rawModel ? compactModelLabel(rawModel) : null;
+    const usage = task.rounds.usage ?? facts?.rounds.usage ?? null;
+    const totalTokens = tokenCount(usage);
+    const outputLabel = facts?.links.length
+      ? `${facts.links[0].shortLabel}${facts.links.length > 1 ? ` +${facts.links.length - 1}` : ""}`
+      : facts?.totalArtifacts
+        ? `${facts.totalArtifacts} ${facts.totalArtifacts === 1 ? "file" : "files"}`
+        : facts?.resultExcerpt
+          ? "Result"
+          : null;
+    const outputTitle = facts?.links.length
+      ? facts.links.map(link => link.fullLabel).join(", ")
+      : facts?.firstArtifact ?? facts?.resultExcerpt ?? undefined;
+
     return <button key={task.id} className="grouped-task-row grouped-grid" type="button" ref={observeCard}
       data-status={task.status} data-salience={taskSalience(task.status)}
       data-task-id={task.id} data-selected={(selectedTaskId ?? readingId) === task.id || undefined}
@@ -152,9 +245,13 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
         <span className="grouped-title truncate" title={title}>{title}</span>
         {tags?.length ? <span className="grouped-tag truncate" title={tags.join(", ")}>{tags[0]}{tags.length > 1 && ` +${tags.length - 1}`}</span> : null}
       </span>
+      <ProgressCell task={task} />
       {group !== "role" && <span className="grouped-role truncate" title={task.role ?? "No role"}>{task.role ?? "—"}</span>}
       {group !== "worker" ? <WorkerName worker={worker} /> : <span className="grouped-slot truncate">{slot ?? "—"}</span>}
+      <span className="grouped-model truncate" title={rawModel ?? undefined}>{modelLabel ?? "—"}</span>
+      <span className="grouped-output truncate" data-kind={facts?.links.length ? "link" : undefined} title={outputTitle}>{outputLabel ?? "—"}</span>
       <span className="grouped-rounds">{formatCount(task.rounds.observed)}</span>
+      <span className="grouped-tokens" title={tokenTitle(usage)}>{totalTokens != null ? formatCompactTokens(totalTokens) : "—"}</span>
       <span className="grouped-active">{task.status === "running" ? <ActiveTime task={task} /> : formatActiveTime(task.rounds)}</span>
       <time className="truncate" title={formatTimestamp(task.updatedAtMs)}>{formatCompactDateTime(task.updatedAtMs)}</time>
     </button>;
@@ -168,19 +265,34 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
     }}
     onBlur={() => { focused.current = null; }}>
     <div className="grouped-grid grouped-columns" aria-hidden>
-      <span>{group !== "status" && "Status"}</span><span>Task</span>
+      <span>{group !== "status" && "Status"}</span>
+      <span>Task</span>
+      <span className="grouped-progress-col">Progress</span>
       {group !== "role" && <span className="grouped-role">Role</span>}
       {group !== "worker" ? <span className="grouped-worker">Worker</span> : <span className="grouped-slot">Slot</span>}
-      <span className="grouped-rounds">Rounds</span><span className="grouped-active">Active</span><span>Updated</span>
+      <span className="grouped-model">Model</span>
+      <span className="grouped-output">Output</span>
+      <span className="grouped-rounds">Rounds</span>
+      <span className="grouped-tokens">Tokens</span>
+      <span className="grouped-active">Active</span>
+      <span>Updated</span>
     </div>
-    {groups.flatMap(({ key, label, rows }) => [
-      <h2 key={`group:${key ?? ""}`} className="grouped-heading">
-        {group === "worker" ? <WorkerName worker={workerPresentation({ ...rows[0], slotId: null }, workerById, null)} />
-          : group === "status" ? <TaskCardStatus state={rows[0].status} />
-          : <><Shield size={14} aria-hidden /><span className="truncate" title={label}>{label}</span></>}
-        <span className="grouped-count">{formatCount(rows.length)}</span>
-      </h2>,
-      ...rows.map(row),
-    ])}
+    {groups.flatMap(({ key, label, rows }) => {
+      const groupKey = `${group}:${key ?? ""}`;
+      const isCollapsed = collapsed.has(groupKey);
+      return [
+        <h2 key={`group:${groupKey}`} className="grouped-heading-wrap">
+          <button type="button" className="grouped-heading"
+            aria-expanded={!isCollapsed} onClick={() => toggleGroup(groupKey)}>
+            <ChevronRight size={14} className="grouped-chevron" data-open={!isCollapsed || undefined} aria-hidden />
+            {group === "worker" ? <WorkerName worker={workerPresentation({ ...rows[0], slotId: null }, workerById, null)} />
+              : group === "status" ? <TaskCardStatus state={rows[0].status} />
+              : <><Shield size={14} aria-hidden /><span className="truncate" title={label}>{label}</span></>}
+            <span className="grouped-count">{formatCount(rows.length)}</span>
+          </button>
+        </h2>,
+        ...(isCollapsed ? [] : rows.map(row)),
+      ];
+    })}
   </div>;
 }
