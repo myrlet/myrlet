@@ -851,3 +851,318 @@ async fn login_fails_closed_on_unsafe_roots_and_keeps_existing_credentials() {
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(err.contains("accessible by group or others"), "{err}");
 }
+
+#[tokio::test]
+async fn env_sources_override_stored_credentials_and_empty_values_fall_through() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_credential(
+        home.path(),
+        "https://stored.example",
+        "adm_stored",
+        "stored-admin-secret",
+    );
+
+    // MYRLET_ADMIN_TOKEN wins over a stored credential bound to a different origin.
+    let (code, _, err) = run_with_home_env(
+        &["list", "tasks"],
+        &url,
+        home.path(),
+        &[("MYRLET_ADMIN_TOKEN", "override-admin-secret")],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(
+        recorded.authorization.as_deref(),
+        Some("Bearer override-admin-secret")
+    );
+
+    // The env token also wins when the stored root file is unsafe to read.
+    let unsafe_home = short_worker_home("worker-bearer", &url);
+    save_credential(
+        unsafe_home.path(),
+        "https://stored.example",
+        "adm_stored",
+        "stored-admin-secret",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            unsafe_home.path().join("credentials.json"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+    }
+    let (code, _, err) = run_with_home_env(
+        &["list", "tasks"],
+        &url,
+        unsafe_home.path(),
+        &[("MYRLET_ADMIN_TOKEN", "override-admin-secret")],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(
+        recorded.authorization.as_deref(),
+        Some("Bearer override-admin-secret")
+    );
+
+    // Empty or blank env values count as unset, so the stored credential and hubOrigin apply.
+    let fallback_home = short_worker_home("worker-bearer", &url);
+    save_credential(
+        fallback_home.path(),
+        &url,
+        "adm_stored",
+        "stored-admin-secret",
+    );
+    for extras in [
+        vec![
+            ("MYRLET_HUB_URL", ""),
+            ("MYRLET_ADMIN_TOKEN", ""),
+            ("MYRLET_CREDENTIAL_MODE", ""),
+        ],
+        vec![("MYRLET_HUB_URL", "   ")],
+    ] {
+        let (code, _, err) =
+            run_with_home_env(&["list", "tasks"], &url, fallback_home.path(), &extras).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{extras:?}: {err}");
+        let recorded = hub.all().pop().unwrap();
+        assert_eq!(
+            recorded.authorization.as_deref(),
+            Some("Bearer stored-admin-secret"),
+            "{extras:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn configured_hub_url_overrides_stored_origin_and_mismatch_omits_the_token() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_credential(
+        home.path(),
+        "https://stored.example",
+        "adm_stored",
+        "stored-secret-token",
+    );
+
+    // The configured origin wins over the stored hubOrigin and refuses a foreign binding.
+    let (code, out, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("bound to https://stored.example"), "{err}");
+    assert!(err.contains(&url), "{err}");
+    assert!(!err.contains("stored-secret-token"), "{err}");
+    assert!(hub.all().is_empty(), "{:?}", hub.all());
+}
+
+#[tokio::test]
+async fn stored_origin_matches_canonically_without_forwarding_to_a_path() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let port = url.rsplit(':').next().unwrap();
+    save_credential(
+        home.path(),
+        &format!("HTTP://127.0.0.1:{port}/ignored/path?q=1#fragment"),
+        "adm_canonical",
+        "canonical-secret-token",
+    );
+
+    let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.path, "/v1/tasks");
+    assert_eq!(
+        recorded.authorization.as_deref(),
+        Some("Bearer canonical-secret-token")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unsafe_credential_files_fail_closed_without_sending_or_leaking_either_token() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    // A permissive root file falls back to the Worker file only when that file is safe.
+    let home = short_worker_home("worker-secret-token", &url);
+    save_credential(home.path(), &url, "adm_stored", "stored-admin-secret");
+    std::fs::set_permissions(
+        home.path().join("credentials.json"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        home.path().join("worker/credentials.json"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let (code, out, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("accessible by group or others"), "{err}");
+    assert!(err.contains("mode 644"), "{err}");
+    for secret in ["stored-admin-secret", "worker-secret-token"] {
+        assert!(
+            !out.contains(secret) && !err.contains(secret),
+            "{secret}: {err}"
+        );
+    }
+    assert!(hub.all().is_empty());
+
+    // Worker mode rejects a permissive Worker file even when an Admin source is present.
+    let worker_home = short_worker_home("worker-secret-token", &url);
+    save_credential(
+        worker_home.path(),
+        &url,
+        "adm_stored",
+        "stored-admin-secret",
+    );
+    std::fs::set_permissions(
+        worker_home.path().join("worker/credentials.json"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let (code, out, err) = run_with_home_env(
+        &["list", "tasks"],
+        &url,
+        worker_home.path(),
+        &[
+            ("MYRLET_CREDENTIAL_MODE", "worker"),
+            ("MYRLET_ADMIN_TOKEN", "admin-override-secret"),
+        ],
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("MYRLET_CREDENTIAL_MODE=worker"), "{err}");
+    assert!(err.contains("mode 644"), "{err}");
+    for secret in [
+        "stored-admin-secret",
+        "admin-override-secret",
+        "worker-secret-token",
+    ] {
+        assert!(
+            !out.contains(secret) && !err.contains(secret),
+            "{secret}: {err}"
+        );
+    }
+    assert!(hub.all().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinked_admin_credential_is_unreadable_for_commands_but_not_for_worker_fallback() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let target_dir = private_tempdir();
+    let target = target_dir.path().join("admin.json");
+    // Write the real private target outside the home and link credentials.json to it.
+    protocol::save_admin_credentials(
+        &target,
+        &protocol::AdminCredentials {
+            hub_origin: url.clone(),
+            credential_id: "adm_linked".to_string(),
+            tier: None,
+            token: "linked-admin-secret".to_string(),
+        },
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&target, home.path().join("credentials.json")).unwrap();
+
+    let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(
+        recorded.authorization.as_deref(),
+        Some("Bearer worker-bearer")
+    );
+
+    let (code, out, err) = run_with_home(&["enroll"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("Admin credential"), "{err}");
+    assert!(!out.contains("linked-admin-secret") && !err.contains("linked-admin-secret"));
+    assert_eq!(
+        hub.all().len(),
+        1,
+        "only the Worker command reached the Hub"
+    );
+}
+
+#[tokio::test]
+async fn explicit_myrlet_home_overrides_xdg_and_home_defaults() {
+    let url = "https://hub.example";
+    let explicit = private_tempdir();
+    let xdg_root = private_tempdir();
+    let xdg_home = xdg_root.path().join("myrlet");
+    let user_home = private_tempdir();
+    let config_dir = user_home.path().join(".config");
+    let dot_home = config_dir.join("myrlet");
+    protocol::ensure_private_dir(&xdg_home).unwrap();
+    protocol::ensure_private_dir(&config_dir).unwrap();
+    protocol::ensure_private_dir(&dot_home).unwrap();
+    save_credential(explicit.path(), url, "adm_explicit", "explicit-token");
+    save_credential(&xdg_home, url, "adm_xdg", "xdg-token");
+    save_credential(&dot_home, url, "adm_dot", "dot-token");
+
+    let env = [
+        ("MYRLET_HUB_URL", url),
+        ("MYRLET_HOME", explicit.path().to_str().unwrap()),
+        ("XDG_CONFIG_HOME", xdg_root.path().to_str().unwrap()),
+        ("HOME", user_home.path().to_str().unwrap()),
+    ];
+    let (code, out, err) = run_with_env(&["--json", "whoami"], &env).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialId"], "adm_explicit");
+    assert!(!out.contains("explicit-token"));
+
+    // An explicitly blank MYRLET_HOME falls back to XDG_CONFIG_HOME, then HOME.
+    let (code, out, err) = run_with_env(
+        &["--json", "whoami"],
+        &[
+            ("MYRLET_HUB_URL", url),
+            ("MYRLET_HOME", ""),
+            ("XDG_CONFIG_HOME", xdg_root.path().to_str().unwrap()),
+            ("HOME", user_home.path().to_str().unwrap()),
+        ],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialId"], "adm_xdg");
+
+    // Without XDG_CONFIG_HOME, a blank explicit override falls back to HOME.
+    let (code, out, err) = run_with_env(
+        &["--json", "whoami"],
+        &[
+            ("MYRLET_HUB_URL", url),
+            ("MYRLET_HOME", ""),
+            ("XDG_CONFIG_HOME", ""),
+            ("HOME", user_home.path().to_str().unwrap()),
+        ],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialId"], "adm_dot");
+}
+
+fn save_credential(home: &std::path::Path, hub_origin: &str, id: &str, token: &str) {
+    protocol::save_admin_credentials(
+        &home.join("credentials.json"),
+        &protocol::AdminCredentials {
+            hub_origin: hub_origin.to_string(),
+            credential_id: id.to_string(),
+            tier: None,
+            token: token.to_string(),
+        },
+    )
+    .unwrap();
+}

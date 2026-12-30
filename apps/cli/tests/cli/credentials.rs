@@ -388,3 +388,94 @@ async fn an_unknown_credential_mode_fails_closed_without_any_request() {
     assert!(err.contains("MYRLET_CREDENTIAL_MODE"), "{err}");
     assert!(hub.all().is_empty());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn worker_credential_file_and_directory_must_be_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let file_home = short_worker_home("worker-secret-token", &url);
+    std::fs::set_permissions(
+        file_home.path().join("worker/credentials.json"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let (code, out, err) = run_with_home(&["list", "tasks"], &url, None, file_home.path()).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("accessible by group or others"), "{err}");
+    assert!(err.contains("mode 644"), "{err}");
+    assert!(!out.contains("worker-secret-token") && !err.contains("worker-secret-token"));
+    assert!(hub.all().is_empty());
+
+    let dir_home = short_worker_home("worker-secret-token", &url);
+    std::fs::set_permissions(
+        dir_home.path().join("worker"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let (code, out, err) = run_with_home(&["list", "tasks"], &url, None, dir_home.path()).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("accessible by group or others"), "{err}");
+    assert!(err.contains("mode 755"), "{err}");
+    assert!(!out.contains("worker-secret-token") && !err.contains("worker-secret-token"));
+    assert!(hub.all().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinked_worker_credential_is_refused_without_leaking_the_bearer() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = private_tempdir();
+    protocol::ensure_private_dir(&home.path().join("worker")).unwrap();
+    let target_dir = private_tempdir();
+    let target = target_dir.path().join("real-worker.json");
+    save_credentials(&target, "worker-secret-token", &url);
+    std::os::unix::fs::symlink(&target, home.path().join("worker/credentials.json")).unwrap();
+
+    let (code, out, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("symlink"), "{err}");
+    assert!(!out.contains("worker-secret-token") && !err.contains("worker-secret-token"));
+    assert!(hub.all().is_empty());
+}
+
+#[tokio::test]
+async fn invalid_hub_urls_are_rejected_before_any_credential_is_sent_or_echoed() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_admin(home.path(), &url, "adm_stored");
+    let port = url.rsplit(':').next().unwrap();
+    let secret = "invalid-url-admin-secret";
+
+    for bad in [
+        format!("http://{secret}@127.0.0.1:{port}"),
+        format!("ftp://hub.example/{secret}"),
+        format!("not-a-url/{secret}"),
+        "http://".to_string(),
+    ] {
+        let (code, out, err) = run_with_home_env(
+            &["--json", "list", "tasks"],
+            &url,
+            home.path(),
+            &[
+                ("MYRLET_HUB_URL", bad.as_str()),
+                ("MYRLET_ADMIN_TOKEN", secret),
+            ],
+        )
+        .await;
+        assert_eq!(code, ExitCode::from(2u8), "{bad}: {err}");
+        assert!(out.is_empty(), "{bad}: {out}");
+        assert!(err.contains("Hub URL"), "{bad}: {err}");
+        assert!(
+            !out.contains(secret) && !err.contains(secret),
+            "{bad}: {err}"
+        );
+        assert!(!err.contains("not-a-url"), "{bad}: {err}");
+    }
+    assert!(hub.all().is_empty(), "invalid origins never reach a Hub");
+}
