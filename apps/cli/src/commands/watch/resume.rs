@@ -14,7 +14,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-pub(super) use checks::{failed_task, settled_task, worker_events, Check};
+pub(super) use checks::{failed_task, read_task, settled_task, worker_events, Check};
 pub(super) use driver::{pause_or_event, ResumeDriver};
 pub(super) use events::{
     failed_event_task_id, is_settlement, notification_field, worker_offline_id, worker_pending_id,

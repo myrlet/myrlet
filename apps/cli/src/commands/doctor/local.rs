@@ -1,7 +1,5 @@
 //! Local `MYRLET_HOME` permissions, Worker config, and local-data diagnostics.
 
-use std::path::Path;
-
 use protocol::MyrletHome;
 
 use super::super::credential::resolve_home;
@@ -97,38 +95,38 @@ fn inspect_home(home: &MyrletHome) -> DoctorCheck {
 }
 
 fn inspect_local_data(home: &MyrletHome) -> DoctorCheck {
-    let home_path = home.root().display().to_string();
-    let hub_dir = home
-        .hub_database()
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| home.root().join("hub"));
-    let hub_data = match directory_size(&hub_dir) {
-        Ok(size) => size,
-        Err(reason) => return failed_local_data(home_path, reason),
-    };
-    let worker_data = match directory_size(&home.worker_tasks_dir()) {
-        Ok(size) => size,
-        Err(reason) => return failed_local_data(home_path, reason),
-    };
+    local_data(home).unwrap_or_else(|detail| {
+        DoctorCheck::local_data(
+            CheckStatus::Fail,
+            detail,
+            LocalDataCheck {
+                path: Some(home.root().display().to_string()),
+                ..LocalDataCheck::default()
+            },
+        )
+    })
+}
+
+fn local_data(home: &MyrletHome) -> Result<DoctorCheck, String> {
     let database_path = home.hub_database();
-    let database_bytes = match file_size_if_present(&database_path) {
-        Ok(size) => size,
-        Err(reason) => return failed_local_data(home_path, reason),
-    };
+    let hub_dir = database_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| home.root().join("hub"));
+    let hub_data = directory_size(&hub_dir)?;
+    let worker_data = directory_size(&home.worker_tasks_dir())?;
+    let database_bytes = file_size_if_present(&database_path)?;
     let wal_bytes = if database_bytes.is_some() {
-        match file_size_if_present(&sidecar_path(&database_path, "-wal")) {
-            Ok(size) => Some(size.unwrap_or(0)),
-            Err(reason) => return failed_local_data(home_path, reason),
-        }
+        Some(file_size_if_present(&sidecar_path(&database_path, "-wal"))?.unwrap_or(0))
     } else {
         None
     };
+    let home_path = home.root().display().to_string();
     let data_bytes = hub_data
         .unwrap_or(0)
         .saturating_add(worker_data.unwrap_or(0));
     if database_bytes.is_none() && data_bytes == 0 {
-        return DoctorCheck::local_data(
+        return Ok(DoctorCheck::local_data(
             CheckStatus::Skipped,
             "no local Hub database or Worker task data under MYRLET_HOME",
             LocalDataCheck {
@@ -137,7 +135,7 @@ fn inspect_local_data(home: &MyrletHome) -> DoctorCheck {
                 worker_data_bytes: worker_data,
                 ..LocalDataCheck::default()
             },
-        );
+        ));
     }
 
     let (total_disk_bytes, free_disk_bytes) = disk_capacity(home.root());
@@ -192,7 +190,7 @@ fn inspect_local_data(home: &MyrletHome) -> DoctorCheck {
         detail.push_str(&format!("; {}", issues.join("; ")));
     }
 
-    DoctorCheck::local_data(
+    Ok(DoctorCheck::local_data(
         status,
         detail,
         LocalDataCheck {
@@ -206,16 +204,5 @@ fn inspect_local_data(home: &MyrletHome) -> DoctorCheck {
             free_disk_bytes,
             total_disk_bytes,
         },
-    )
-}
-
-fn failed_local_data(home_path: String, detail: String) -> DoctorCheck {
-    DoctorCheck::local_data(
-        CheckStatus::Fail,
-        detail,
-        LocalDataCheck {
-            path: Some(home_path),
-            ..LocalDataCheck::default()
-        },
-    )
+    ))
 }
