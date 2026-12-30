@@ -684,6 +684,7 @@ dependencies = [
  "sha2",
  "store",
  "subtle",
+ "tar",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
