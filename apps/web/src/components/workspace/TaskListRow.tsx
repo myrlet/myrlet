@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ArrowUpRight, CalendarClock, ChevronRight } from "lucide-react";
 import { formatCount, formatDuration, formatRelativeTime } from "../../format";
 import { liveActiveMs } from "../../model/dispatch";
@@ -12,7 +13,19 @@ import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { WorkerMark } from "../workers/WorkerMark";
 
-export function TaskListRow({
+function LiveRowDuration({ task, fallback }: { task: TreeRow["task"]; fallback: string }) {
+  const { observations } = useDispatchFacts();
+  const nowMs = useTaskClock();
+  const active = liveActiveMs(task, observations.get(task.id), nowMs);
+  return <span className="list-panel-slot-duration">{active ? formatDuration(0, active) : fallback}</span>;
+}
+
+function LiveRowTime({ updatedAtMs }: { updatedAtMs: number }) {
+  const nowMs = useTaskClock();
+  return <span className="list-panel-slot-time">{formatRelativeTime(updatedAtMs, nowMs)}</span>;
+}
+
+export const TaskListRow = memo(function TaskListRow({
   row, model, treeId, selected, filterActive, query, hasPr, showDetail, onFocus, onOpen, onToggleExpand,
 }: {
   row: TreeRow;
@@ -28,15 +41,12 @@ export function TaskListRow({
   onToggleExpand: (id: string) => void;
 }) {
   const { observeCard } = useTaskCardFacts();
-  const { observations } = useDispatchFacts();
   const searching = !!query;
   const { completedSteps, knownSteps } = model.progress;
   const progress = knownSteps > 0 ? `${formatCount(completedSteps)}/${formatCount(knownSteps)}` : null;
   const done = model.status === "finished" || (model.status === "idle" && completedSteps === knownSteps);
   const { executorKind } = model;
   const linked = model.links.find(link => link.kind === "github_pr");
-  const nowMs = useTaskClock();
-  const active = liveActiveMs(row.task, observations.get(row.id), nowMs);
   const harness = executorKind && `${model.executorPreferred ? "Preferred harness" : "Harness"} · ${harnessName(executorKind)}`;
   const workerName = model.routingPending
     ? ""
@@ -137,9 +147,9 @@ export function TaskListRow({
             {(!searching ? hasPr : !!linked) && <span className="list-panel-pr" data-empty={!linked || undefined}>{linked ? <a href={linked.url} title={linked.fullLabel}
               aria-label={`Open PR ${linked.fullLabel}`} target="_blank" rel="noopener noreferrer"
               onClick={event => event.stopPropagation()}>{linked.shortLabel.replace(/^PR /, "")}</a> : "—"}</span>}
-            {!searching && <span className="list-panel-slot-duration">{active ? formatDuration(0, active) : model.activeTime}</span>}
+            {!searching && <LiveRowDuration task={row.task} fallback={model.activeTime} />}
           </>}
-          <span className="list-panel-slot-time">{formatRelativeTime(model.updatedAtMs, nowMs)}</span>
+          <LiveRowTime updatedAtMs={model.updatedAtMs} />
           {showDetail ? (
             <button
               type="button"
@@ -158,4 +168,4 @@ export function TaskListRow({
       </div>
     </li>
   );
-}
+});

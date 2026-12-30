@@ -57,7 +57,7 @@ it("keeps the draft through IME, Escape on discard, and a settings section chang
   fireEvent.click(screen.getByRole("button", { name: "Roles" }));
   expect(onSelect).not.toHaveBeenCalled();
   const warning = screen.getByRole("alertdialog", { name: "Unsaved Prompt changes" });
-  fireEvent.click(within(warning).getByText("Discard & close"));
+  fireEvent.click(within(warning).getByText("Discard"));
   expect(onSelect).toHaveBeenCalledWith("roles");
 });
 

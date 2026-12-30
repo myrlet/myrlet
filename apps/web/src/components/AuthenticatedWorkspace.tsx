@@ -159,11 +159,10 @@ export function AuthenticatedWorkspace({
   const { rotateWorker, revokeWorker, approveWorker, updateWorker } =
     useWorkerCommandNotices(hub, notify);
 
-  useWorkspaceUrl({
-    tasks, navigation, projection, currentSpace, surface,
-    activeMsgId: surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined,
-    actions: { changeSpace, openOverlay, setLayoutMode: setProjection, openInbox, closeSurface, clearSelection },
-  });
+  const urlActions = useMemo(
+    () => ({ changeSpace, openOverlay, setLayoutMode: setProjection, openInbox, closeSurface, clearSelection }),
+    [changeSpace, openOverlay, setProjection, openInbox, closeSurface, clearSelection],
+  );
   useWorkspaceShortcuts({ atlasRef, selectProjection, historyOpen, filterApplied: statuses.size > 0, clearFilter, clearWorkspace: clearSelection });
 
   // Keep the originating reader mounted underneath the inspector so its tab,
@@ -249,6 +248,15 @@ export function AuthenticatedWorkspace({
     >
       <DispatchProvider client={hub.clientRef.current} tasks={tasks} noticeTasks={model.scopedTasks} feed={feed} connected={connection === "connected"} inspect={inspect} byWorker={viewingSlots}>
       <ActivityUiCacheProvider>
+        <WorkspaceUrlSync
+          tasks={tasks}
+          navigation={navigation}
+          projection={projection}
+          currentSpace={currentSpace}
+          surface={surface}
+          activeMsgId={surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined}
+          actions={urlActions}
+        />
         <div
           className="workspace-root"
           data-modal-open={hasModalOpen ? "true" : undefined}
@@ -387,4 +395,9 @@ export function AuthenticatedWorkspace({
       </DispatchProvider>
     </TaskCardFactsProvider>
   );
+}
+
+function WorkspaceUrlSync(props: Parameters<typeof useWorkspaceUrl>[0]) {
+  useWorkspaceUrl(props);
+  return null;
 }

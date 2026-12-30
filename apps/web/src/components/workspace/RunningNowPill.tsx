@@ -120,7 +120,7 @@ export function RunningNowPill({
         })}
       </ul>
       {active.length > 12 && (
-        <div className="running-now-head border-t border-subtle">
+        <div className="running-now-foot">
           <button
             type="button"
             className="workspace-filter-clear"

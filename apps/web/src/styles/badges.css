@@ -209,7 +209,7 @@
 .fleet-slot-actions > *::before { content: ""; height: 11px; border-radius: 2px; background: var(--border-default); }
 .fleet-slot-actions button { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
-  .inbox-card-action:hover { filter: brightness(0.95); }
+  .inbox-card-action:hover { background: var(--bg-hover); }
   .fleet-slot-actions button:hover { background: var(--bg-hover); }
 }
 .fleet-slots [data-busy], .fleet-slot-actions button::before { background: currentColor; }

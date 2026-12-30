@@ -128,6 +128,7 @@ export function SpaceCatalog({
                     <>
                       <Button
                         variant="ghost"
+                        size="sm"
                         onClick={(event) => {
                           renameTrigger.current = event.currentTarget;
                           deletion.close();
@@ -140,6 +141,7 @@ export function SpaceCatalog({
                       {!isGeneral && (
                         <Button
                           variant="ghost"
+                          size="sm"
                           onClick={(event) => {
                             deletion.open(space.id, event.currentTarget);
                           }}
