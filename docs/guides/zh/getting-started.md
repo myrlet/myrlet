@@ -184,4 +184,5 @@ Harness 可以把每轮的执行步骤发布到任务目录中的 `rounds/<numbe
 - [Hub 与 Worker 管理](hub-worker-management.md)介绍批准、权限层级、capability、Space 和作用域 Prompt。
 - [任务工作流](tasks.md)介绍依赖、编辑、Round、飞行中的 `append`、取消、后续任务、重试、bundle，以及由 Owner 驱动的 Review/Fix 示例。
 - [Owner Agent 指南](agent-integration.md)展示你的编码 Harness 如何通过 `myrlet` 协调和评估跨主机工作。
+- [Prompt 与 Role 架构](prompt-and-role-architecture.md)介绍 Prompt 分层、Role 蓝图、可复用命名 SOP 与依赖图快速上手。
 - [运维](operations.md)介绍监控、drain、关闭和故障排查。

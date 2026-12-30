@@ -50,6 +50,8 @@ Guides are organized around user journeys, not architecture chapters. Every guid
 
 The published guide set and its navigation groups are declared in `site/docs-config.json`, and the documentation build rejects a guide missing from navigation, an incomplete locale pair, or a broken guide link or anchor. The website navigation adds a **Technical Reference** group of links to the authoritative architecture, CLI, API, protocol, and data-model sources. Technical Reference is navigation only: those internal documents are not published as site pages, and the Doc Site never becomes Prompt storage or a runtime dependency.
 
+For Prompt layers, the placement checklist, starter templates, and Role blueprints, see [Prompt and Role Architecture](guides/prompt-and-role-architecture.md).
+
 A guide contains only what a user needs for its task: purpose, prerequisites, practical instructions, executable examples, expected outcomes, verification, relevant troubleshooting, and links to related guides or internal constraints. A guide may state an operational consequence, but normative schemas, permission matrices, DTOs, and complete configuration tables stay in their owning internal document.
 
 ## Maintenance rules

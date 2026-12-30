@@ -184,4 +184,5 @@ Open **Search** (`⌘K` or `Ctrl+K`), enter the Task ID, and press `Enter`. Chec
 - [Hub and Worker management](hub-worker-management.md) covers approval, tiers, capabilities, Spaces, and scoped Prompts.
 - [Task workflow](tasks.md) covers dependencies, edits, Rounds, in-flight `append`, cancellation, follow-up Tasks, retries, bundles, and an owner-driven Review/Fix example.
 - [Owner Agent guide](agent-integration.md) shows how your coding Harness coordinates and evaluates cross-host work over `myrlet`.
+- [Prompt and Role architecture](prompt-and-role-architecture.md) covers Prompt layers, Role blueprints, reusable named SOPs, and a dependency-graph quickstart.
 - [Operations](operations.md) covers monitoring, drain, shutdown, and troubleshooting.
