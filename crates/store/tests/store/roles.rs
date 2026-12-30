@@ -88,15 +88,36 @@ async fn role_crud_validates_references_and_preserves_creation_time() {
         .await
         .unwrap_err();
     assert!(matches!(missing_prompt, StoreError::InvalidInput(_)));
-    let invalid_prompt = store
-        .put_role(
-            RoleName::new("invalid-prompt").unwrap(),
-            role_request(serde_json::json!({"promptKey": "hub"})),
-            T0,
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(invalid_prompt, StoreError::InvalidInput(_)));
+    let too_long_key = "k".repeat(protocol::MAX_PROMPT_KEY_CHARS + 1);
+    for key in [
+        "Review",
+        ".review",
+        "review/x",
+        "review:extra",
+        "hub",
+        "space",
+        "worker",
+        too_long_key.as_str(),
+    ] {
+        let invalid_prompt = store
+            .put_role(
+                RoleName::new("invalid-prompt").unwrap(),
+                role_request(serde_json::json!({"promptKey": key})),
+                T0,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(invalid_prompt, StoreError::InvalidInput(_)),
+            "{key:?}: {invalid_prompt}"
+        );
+        assert!(matches!(
+            store
+                .get_role(RoleName::new("invalid-prompt").unwrap())
+                .await,
+            Err(StoreError::NotFound)
+        ));
+    }
     let missing_space = store
         .put_role(
             RoleName::new("missing-space").unwrap(),
@@ -295,6 +316,16 @@ async fn explicit_submit_fields_override_role_defaults() {
 async fn role_prompt_composes_or_stands_alone() {
     let store = HubStore::open_in_memory().unwrap();
     store
+        .create_space(
+            protocol::CreateSpaceRequest {
+                id: protocol::SpaceId::new("review"),
+                name: "Review".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    store
         .put_prompt(
             "review".into(),
             PutPromptRequest {
@@ -305,9 +336,22 @@ async fn role_prompt_composes_or_stands_alone() {
         .await
         .unwrap();
     store
+        .put_prompt(
+            "space:review".into(),
+            PutPromptRequest {
+                text: "SCOPED REVIEW".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    store
         .put_role(
             RoleName::new("reviewer").unwrap(),
-            role_request(serde_json::json!({"promptKey": "review"})),
+            role_request(serde_json::json!({
+                "promptKey": "review",
+                "spaceId": "review"
+            })),
             T0,
         )
         .await
@@ -319,13 +363,9 @@ async fn role_prompt_composes_or_stands_alone() {
         "role": "reviewer"
     }))
     .unwrap();
-    assert_eq!(
-        submit(&store, "composed-prompt", composed)
-            .await
-            .task
-            .prompt,
-        "ROLE PROMPT\n\nTASK BODY"
-    );
+    let composed = submit(&store, "composed-prompt", composed).await;
+    assert_eq!(composed.task.space_id.as_str(), "review");
+    assert_eq!(composed.task.prompt, "ROLE PROMPT\n\nTASK BODY");
 
     let blank: TaskDefinition = serde_json::from_value(serde_json::json!({
         "title": "Blank prompt",
@@ -337,6 +377,67 @@ async fn role_prompt_composes_or_stands_alone() {
         submit(&store, "blank-prompt", blank).await.task.prompt,
         "ROLE PROMPT",
         "a blank Task prompt leaves only the Role's Named Prompt"
+    );
+
+    store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: "ROLE PROMPT V2".into(),
+            },
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let renewed: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Renewed prompt",
+        "prompt": "TASK BODY",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    assert_eq!(
+        submit(&store, "renewed-prompt", renewed).await.task.prompt,
+        "ROLE PROMPT V2\n\nTASK BODY"
+    );
+    assert_eq!(
+        store.get_task(composed.id).await.unwrap().task.prompt,
+        "ROLE PROMPT\n\nTASK BODY",
+        "editing the Named Prompt must not rewrite an existing Task snapshot"
+    );
+
+    store
+        .put_prompt(
+            "audit".into(),
+            PutPromptRequest {
+                text: "AUDIT PROMPT".into(),
+            },
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    store
+        .put_role(
+            RoleName::new("reviewer").unwrap(),
+            role_request(serde_json::json!({
+                "promptKey": "audit",
+                "spaceId": "review"
+            })),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let relinked: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Relinked prompt",
+        "prompt": "TASK BODY",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    assert_eq!(
+        submit(&store, "relinked-prompt", relinked)
+            .await
+            .task
+            .prompt,
+        "AUDIT PROMPT\n\nTASK BODY"
     );
 
     store
@@ -357,6 +458,63 @@ async fn role_prompt_composes_or_stands_alone() {
         submit(&store, "plain-role-prompt", plain).await.task.prompt,
         "UNCHANGED BODY",
         "a Role without promptKey does not change the Task prompt"
+    );
+}
+
+#[tokio::test]
+async fn role_named_prompt_composition_enforces_the_task_prompt_bound() {
+    let store = HubStore::open_in_memory().unwrap();
+    let full_prompt = "a".repeat(protocol::MAX_PROMPT_TEXT_BYTES);
+    store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: full_prompt.clone(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .put_role(
+            RoleName::new("reviewer").unwrap(),
+            role_request(serde_json::json!({"promptKey": "review"})),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let oversized: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Oversized composition",
+        "prompt": "x",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    let error = store
+        .create_task(
+            "oversized-role-prompt".into(),
+            oversized,
+            Coordinator::admin(),
+            T0 + 1,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
+    assert_eq!(
+        store.list_tasks(list_limit(10)).await.unwrap().total_tasks,
+        0,
+        "the rejected composition must not create a Task"
+    );
+
+    let blank: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Exact composition",
+        "prompt": " \n\t ",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    assert_eq!(
+        submit(&store, "exact-role-prompt", blank).await.task.prompt,
+        full_prompt
     );
 }
 

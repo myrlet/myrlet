@@ -314,6 +314,7 @@ async fn space_delete_removes_its_prompt_in_the_same_transaction() {
     let store = HubStore::open_in_memory().unwrap();
     create_space(&store, "ops").await;
     put_prompt(&store, "space:ops", "ops text").await;
+    put_prompt(&store, "ops", "named ops text").await;
     assert!(store.get_prompt("space:ops".into()).await.is_ok());
 
     store
@@ -324,6 +325,11 @@ async fn space_delete_removes_its_prompt_in_the_same_transaction() {
         store.get_prompt("space:ops".into()).await.unwrap_err(),
         StoreError::NotFound
     ));
+    assert_eq!(
+        store.get_prompt("ops".into()).await.unwrap().text,
+        "named ops text",
+        "deleting a Space Prompt must not delete a colliding named Prompt"
+    );
     // `general` is protected and keeps its (absent) Prompt untouched.
     assert!(matches!(
         store
@@ -564,6 +570,85 @@ async fn named_prompts_crud_is_independent_and_exact() {
         store.delete_prompt("review".into()).await.unwrap_err(),
         StoreError::NotFound
     ));
+}
+
+#[tokio::test]
+async fn named_prompt_key_and_text_bounds_are_exact_and_all_verbs_validate_ids() {
+    let store = HubStore::open_in_memory().unwrap();
+    let max_key = "k".repeat(protocol::MAX_PROMPT_KEY_CHARS);
+    let exact_text = "é".repeat(protocol::MAX_PROMPT_TEXT_BYTES / "é".len());
+    assert_eq!(exact_text.len(), protocol::MAX_PROMPT_TEXT_BYTES);
+
+    let created = put_prompt(&store, &max_key, &exact_text).await;
+    assert_eq!(created.id, max_key);
+    assert_eq!(created.name, max_key);
+    assert_eq!(created.text.len(), protocol::MAX_PROMPT_TEXT_BYTES);
+    assert!(!created.is_default);
+    let list = store.list_prompts().await.unwrap();
+    assert_eq!(list.prompts.len(), 1);
+    assert_eq!(list.prompts[0].id, max_key);
+    assert_eq!(
+        list.prompts[0].byte_length,
+        protocol::MAX_PROMPT_TEXT_BYTES as u64
+    );
+
+    let oversized = format!("{exact_text}a");
+    assert!(matches!(
+        store
+            .put_prompt(
+                max_key.clone(),
+                PutPromptRequest { text: oversized },
+                T0 + 1
+            )
+            .await
+            .unwrap_err(),
+        StoreError::InvalidInput(_)
+    ));
+    assert_eq!(
+        store.get_prompt(max_key.clone()).await.unwrap().text,
+        exact_text
+    );
+
+    let too_long_key = format!("{max_key}k");
+    for invalid in [
+        too_long_key.as_str(),
+        "space",
+        "worker",
+        ".review",
+        "review/x",
+        "review:extra",
+        "space:",
+    ] {
+        assert!(
+            matches!(
+                store
+                    .put_prompt(
+                        invalid.into(),
+                        PutPromptRequest { text: "x".into() },
+                        T0 + 2
+                    )
+                    .await
+                    .unwrap_err(),
+                StoreError::InvalidInput(_)
+            ),
+            "put {invalid:?}"
+        );
+        assert!(
+            matches!(
+                store.get_prompt(invalid.into()).await.unwrap_err(),
+                StoreError::InvalidInput(_)
+            ),
+            "get {invalid:?}"
+        );
+        assert!(
+            matches!(
+                store.delete_prompt(invalid.into()).await.unwrap_err(),
+                StoreError::InvalidInput(_)
+            ),
+            "delete {invalid:?}"
+        );
+    }
+    assert_eq!(store.list_prompts().await.unwrap().prompts, list.prompts);
 }
 
 #[tokio::test]
