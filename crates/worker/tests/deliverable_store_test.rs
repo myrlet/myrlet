@@ -196,6 +196,25 @@ fn recovery_rejects_a_symlinked_staged_copy_without_unlinking_it() {
 }
 
 #[test]
+fn recovery_rejects_a_non_regular_referenced_staged_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let mut record = task_record(&tasks, "5TAK5W8A35EV69NH");
+    let staging = record.task_dir.join("artifacts");
+    ensure_private_dir(&staging).unwrap();
+    let staged = staging.join(".staging-art_directory");
+    ensure_private_dir(&staged).unwrap();
+    record
+        .deliverable_artifacts
+        .push(artifact("art_directory", staged.clone(), true));
+    persist(&record);
+
+    let recovered = TaskStore::open(tasks).and_then(|store| store.reconcile_deliverables());
+    assert!(recovered.is_err());
+    assert!(staged.is_dir(), "an unsafe staging entry is not removed");
+}
+
+#[test]
 fn recovery_releases_confirmed_copies_and_keeps_abandoned_staging() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());

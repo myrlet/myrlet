@@ -126,6 +126,14 @@ pub enum DeliverableMode {
     Success,
     /// Answer every operation with a retryable server error.
     Transient,
+    /// Send response headers and then terminate the response body, modelling a network drop.
+    Drop,
+    /// Return a successful-looking receipt with a different Task ID.
+    MismatchTask,
+    /// Return a successful-looking receipt with a different Artifact or Link ID.
+    MismatchId,
+    /// Return a matching Artifact receipt with `confirmed: false`.
+    Unconfirmed,
     /// Reject every operation permanently with a conflict.
     Reject,
 }
@@ -242,7 +250,7 @@ pub(super) struct HubState {
     /// Hub-authoritative archive stamps returned by `GET /v1/tasks/{id}`.
     pub(super) archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     /// How Deliverable Artifact/Link writes are answered.
-    pub(super) deliverable_mode: DeliverableMode,
+    pub(super) deliverable_mode: Arc<std::sync::Mutex<DeliverableMode>>,
     /// Hold an Artifact PUT response after the upload is observed.
     pub(super) artifact_gate: Option<Arc<tokio::sync::Notify>>,
     pub(super) artifact_gate_used: Arc<AtomicBool>,
@@ -253,6 +261,12 @@ pub(super) struct HubState {
     pub(super) delayed_artifact_used: Arc<AtomicBool>,
     /// Number of Artifact PUT requests observed.
     pub(super) artifact_attempts: Arc<AtomicUsize>,
+    /// Number of Link PUT requests observed.
+    pub(super) link_attempts: Arc<AtomicUsize>,
+    /// Number of Artifact DELETE requests observed.
+    pub(super) artifact_delete_attempts: Arc<AtomicUsize>,
+    /// Number of Link DELETE requests observed.
+    pub(super) link_delete_attempts: Arc<AtomicUsize>,
     /// Artifact PUT requests currently being handled and their observed peak.
     pub(super) artifact_active: Arc<AtomicUsize>,
     pub(super) artifact_peak: Arc<AtomicUsize>,
@@ -295,7 +309,11 @@ pub struct StubHub {
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
     archive_attempt_events: UnboundedReceiver<(String, tokio::time::Instant)>,
+    deliverable_mode: Arc<std::sync::Mutex<DeliverableMode>>,
     artifact_attempts: Arc<AtomicUsize>,
+    link_attempts: Arc<AtomicUsize>,
+    artifact_delete_attempts: Arc<AtomicUsize>,
+    link_delete_attempts: Arc<AtomicUsize>,
     artifact_peak: Arc<AtomicUsize>,
     artifact_hold: Option<Arc<tokio::sync::watch::Sender<bool>>>,
     artifact_connections: Arc<std::sync::Mutex<Vec<Option<String>>>>,
@@ -323,6 +341,11 @@ pub struct StubHub {
 }
 
 impl StubHub {
+    /// Change how subsequent Deliverable writes are answered.
+    pub fn set_deliverable_mode(&self, mode: DeliverableMode) {
+        *self.deliverable_mode.lock().unwrap() = mode;
+    }
+
     /// Drop the Worker's current WSS connection while the stub Hub keeps serving, so the
     /// Worker reconnects as it would after a temporary Hub or network disconnect.
     pub fn disconnect_worker(&self) {
@@ -492,6 +515,21 @@ impl StubHub {
     /// Number of Artifact PUT requests the stub has observed.
     pub fn artifact_attempts(&self) -> usize {
         self.artifact_attempts.load(Ordering::SeqCst)
+    }
+
+    /// Number of Link PUT requests the stub has observed.
+    pub fn link_attempts(&self) -> usize {
+        self.link_attempts.load(Ordering::SeqCst)
+    }
+
+    /// Number of Artifact DELETE requests the stub has observed.
+    pub fn artifact_delete_attempts(&self) -> usize {
+        self.artifact_delete_attempts.load(Ordering::SeqCst)
+    }
+
+    /// Number of Link DELETE requests the stub has observed.
+    pub fn link_delete_attempts(&self) -> usize {
+        self.link_delete_attempts.load(Ordering::SeqCst)
     }
 
     /// Peak concurrent Artifact PUT requests the stub handled.
@@ -694,7 +732,11 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
     let (archive_attempt_events_tx, archive_attempt_events) = mpsc::unbounded_channel();
+    let deliverable_mode = Arc::new(std::sync::Mutex::new(options.deliverable_mode));
     let artifact_attempts = Arc::new(AtomicUsize::new(0));
+    let link_attempts = Arc::new(AtomicUsize::new(0));
+    let artifact_delete_attempts = Arc::new(AtomicUsize::new(0));
+    let link_delete_attempts = Arc::new(AtomicUsize::new(0));
     let artifact_active = Arc::new(AtomicUsize::new(0));
     let artifact_peak = Arc::new(AtomicUsize::new(0));
     let artifact_hold = options
@@ -765,12 +807,15 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archive_gate: options.archive_gate.clone(),
         archive_gate_used: Arc::new(AtomicBool::new(false)),
         archived_at_ms: Arc::clone(&archived_at_ms),
-        deliverable_mode: options.deliverable_mode,
+        deliverable_mode: Arc::clone(&deliverable_mode),
         artifact_gate: options.artifact_gate.clone(),
         artifact_gate_used: Arc::new(AtomicBool::new(false)),
         delayed_artifact_reply: options.delayed_artifact_reply,
         delayed_artifact_used,
         artifact_attempts: Arc::clone(&artifact_attempts),
+        link_attempts: Arc::clone(&link_attempts),
+        artifact_delete_attempts: Arc::clone(&artifact_delete_attempts),
+        link_delete_attempts: Arc::clone(&link_delete_attempts),
         artifact_active,
         artifact_peak: Arc::clone(&artifact_peak),
         artifact_hold: artifact_hold.clone(),
@@ -832,7 +877,11 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archive_fails,
         archive_attempts,
         archive_attempt_events,
+        deliverable_mode,
         artifact_attempts,
+        link_attempts,
+        artifact_delete_attempts,
+        link_delete_attempts,
         artifact_peak,
         artifact_hold,
         artifact_connections,
