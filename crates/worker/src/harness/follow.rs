@@ -168,8 +168,6 @@ pub struct Framer {
     position: u64,
     /// Absolute start of the record currently being assembled.
     record_start: u64,
-    /// A record is being assembled (its first byte has been seen).
-    in_record: bool,
 }
 
 impl Default for Framer {
@@ -185,17 +183,12 @@ impl Framer {
             discarding: false,
             position: offset,
             record_start: offset,
-            in_record: false,
         }
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Record> {
         let mut records = Vec::new();
         for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
-            if !self.in_record {
-                self.record_start = self.position;
-                self.in_record = true;
-            }
             // Count the payload independently of chunking. A trailing CR may still
             // become framing when LF arrives in the next read.
             let payload = piece.strip_suffix(b"\n").unwrap_or(piece);
@@ -214,27 +207,20 @@ impl Framer {
             }
             self.position += piece.len() as u64;
             if complete {
-                let start = self.record_start;
-                let end = self.position;
-                self.in_record = false;
-                if self.discarding {
-                    self.discarding = false;
-                    records.push(Record {
-                        start,
-                        end,
-                        bytes: None,
-                    });
-                } else {
+                let bytes = (!self.discarding).then(|| {
                     let mut record = std::mem::take(&mut self.pending);
                     if record.last() == Some(&b'\r') {
                         record.pop();
                     }
-                    records.push(Record {
-                        start,
-                        end,
-                        bytes: Some(record),
-                    });
-                }
+                    record
+                });
+                records.push(Record {
+                    start: self.record_start,
+                    end: self.position,
+                    bytes,
+                });
+                self.record_start = self.position;
+                self.discarding = false;
             }
         }
         records

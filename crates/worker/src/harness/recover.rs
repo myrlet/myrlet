@@ -100,29 +100,19 @@ where
         .iter()
         .rev()
         .find(|round| round.ended_at_ms.is_none());
-    let replay_from = match open_round {
-        Some(round) => Some(round.start_offset.unwrap_or(0)),
-        None if rounds.is_empty() => Some(0),
-        None => rounds.last().and_then(|round| round.end_offset),
+    let mut opening_boundary = match open_round {
+        Some(round) => round.start_offset,
+        None => rounds.last().map_or(Some(0), |round| round.end_offset),
     };
-    let next_round = open_round.map_or_else(
-        || {
-            rounds
-                .last()
-                .map_or(1, |round| round.number.saturating_add(1))
-        },
-        |round| round.number.saturating_add(1),
-    );
+    let replay_from = opening_boundary.or(open_round.map(|_| 0));
+    let next_round = open_round
+        .or_else(|| rounds.last())
+        .map_or(1, |round| round.number.saturating_add(1));
     // Zero Rounds alone cannot distinguish a prompt awaiting evidence from a
     // definitive rejection. Only the latter is already safe to drain on Close.
     let startup_active = rounds.is_empty() && !lifecycle.startup_rejected;
     let next_op = super::codec::recovered_id_base(0) as u64;
     let startup = (matches!(kind, HarnessKind::Acp) && startup_active).then_some(next_op);
-    let boundary = match open_round {
-        Some(round) => round.start_offset,
-        None if rounds.is_empty() => Some(0),
-        None => rounds.last().and_then(|round| round.end_offset),
-    };
     let (mut recovery, scan_from, mut capabilities) = if let Some(checkpoint) = checkpoint {
         if checkpoint.kind() != kind {
             return Err(io::Error::new(
@@ -130,7 +120,7 @@ where
                 "recovery checkpoint Harness kind does not match the Task",
             ));
         }
-        let target = boundary.ok_or_else(|| {
+        let target = opening_boundary.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 "recovery checkpoint has no durable Round boundary to anchor it",
@@ -153,10 +143,6 @@ where
     let mut framer = Framer::new(scan_from);
     let mut replay = Vec::new();
     let mut follow_offset = if file.is_some() { scan_from } else { 0 };
-    let mut opening_boundary = match open_round {
-        Some(round) => round.start_offset,
-        None => replay_from,
-    };
 
     if let Some(file) = file.as_mut() {
         file.seek(std::io::SeekFrom::Start(scan_from)).await?;
@@ -183,16 +169,14 @@ where
                     }
                 }
                 follow_offset = record.end;
-                if let Some(from) = replay_from {
-                    if record.start >= from && !events.is_empty() {
-                        replay.push((
-                            Span {
-                                start: record.start,
-                                end: record.end,
-                            },
-                            events,
-                        ));
-                    }
+                if replay_from.is_some_and(|from| record.start >= from) && !events.is_empty() {
+                    replay.push((
+                        Span {
+                            start: record.start,
+                            end: record.end,
+                        },
+                        events,
+                    ));
                 }
             }
         }
@@ -205,9 +189,6 @@ where
         recovery.begin_round();
     }
 
-    let pending_idle_request = (open_round.is_none() && !startup_active)
-        .then(|| lifecycle.pending_round_start(next_round))
-        .flatten();
     let turn_active = open_round.is_some() || startup_active;
 
     let harness = kind.harness();
@@ -225,8 +206,10 @@ where
     if startup.is_some() && codec.is_some() {
         machine.resume_startup();
     }
-    if let Some(request_id) = pending_idle_request {
-        machine.resume_idle_request(request_id.to_owned());
+    if !turn_active {
+        if let Some(request_id) = lifecycle.pending_round_start(next_round) {
+            machine.resume_idle_request(request_id.to_owned());
+        }
     }
     Ok(RecoveredSurface {
         codec,

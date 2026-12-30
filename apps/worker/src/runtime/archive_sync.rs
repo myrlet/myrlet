@@ -5,9 +5,7 @@ use execution::{compress_events, LocalTaskRecord};
 use futures::stream::{FuturesUnordered, StreamExt};
 use protocol::{ArchiveMetadata, TaskId};
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
 use std::path::Path;
-use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,8 +20,6 @@ const ARCHIVE_RETRY_MAX: Duration = Duration::from_secs(60);
 /// separately bounded by `ARCHIVE_CONCURRENCY` and one archive's compressed size.
 const ARCHIVE_CACHE_BUDGET_BYTES: usize = 2 * protocol::MAX_ARCHIVE_COMPRESSED_BYTES as usize;
 
-type ArchiveFuture = Pin<Box<dyn Future<Output = ArchiveAttempt> + Send>>;
-
 #[derive(Clone)]
 struct CachedArchive {
     metadata: ArchiveMetadata,
@@ -34,13 +30,6 @@ struct CachedArchive {
 struct ArchiveSyncState {
     failures: u32,
     retry_after: Option<Instant>,
-}
-
-impl ArchiveSyncState {
-    fn due(&self, now: Instant) -> bool {
-        self.retry_after
-            .is_none_or(|retry_after| now >= retry_after)
-    }
 }
 
 struct CachedArchiveEntry {
@@ -73,42 +62,36 @@ impl ArchiveCache {
     }
 
     fn complete(&mut self, task_id: &TaskId, cached: Option<CachedArchive>) {
+        self.remove(task_id);
         let Some(archive) = cached else {
-            self.remove(task_id);
             return;
         };
         self.clock = self.clock.saturating_add(1);
-        if let Some(entry) = self.entries.get_mut(task_id) {
-            self.used = self.used.saturating_sub(entry.archive.compressed.len());
-            self.used = self.used.saturating_add(archive.compressed.len());
-            entry.archive = archive;
-            entry.last_used = self.clock;
-            entry.active = false;
-        } else {
-            self.used = self.used.saturating_add(archive.compressed.len());
-            self.entries.insert(
-                task_id.clone(),
-                CachedArchiveEntry {
-                    archive,
-                    last_used: self.clock,
-                    active: false,
-                },
-            );
-        }
+        self.used += archive.compressed.len();
+        self.entries.insert(
+            task_id.clone(),
+            CachedArchiveEntry {
+                archive,
+                last_used: self.clock,
+                active: false,
+            },
+        );
         self.evict_over_budget();
     }
 
     fn remove(&mut self, task_id: &TaskId) {
         if let Some(entry) = self.entries.remove(task_id) {
-            self.used = self.used.saturating_sub(entry.archive.compressed.len());
+            self.used -= entry.archive.compressed.len();
         }
     }
 
     fn retain(&mut self, keep: impl Fn(&TaskId) -> bool) {
         self.entries.retain(|task_id, _| keep(task_id));
-        self.used = self.entries.values().fold(0usize, |total, entry| {
-            total.saturating_add(entry.archive.compressed.len())
-        });
+        self.used = self
+            .entries
+            .values()
+            .map(|entry| entry.archive.compressed.len())
+            .sum();
     }
 
     fn evict_over_budget(&mut self) {
@@ -195,7 +178,7 @@ impl RuntimeCore {
         let mut states = HashMap::new();
         let mut cache = ArchiveCache::new(ARCHIVE_CACHE_BUDGET_BYTES);
         let mut in_flight_ids = HashSet::new();
-        let mut in_flight = FuturesUnordered::<ArchiveFuture>::new();
+        let mut in_flight = FuturesUnordered::new();
         loop {
             let archive_ids = self.store.archive_ids();
             prune_removed_archives(&archive_ids, &mut states, &mut cache);
@@ -214,14 +197,14 @@ impl RuntimeCore {
                         break;
                     };
                     in_flight_ids.insert(record.task_id.clone());
-                    in_flight.push(Box::pin(sync_archive(
+                    in_flight.push(sync_archive(
                         Arc::clone(&self),
                         entry,
                         record,
                         connection,
                         state,
                         cached,
-                    )));
+                    ));
                 }
             }
             tokio::select! {
@@ -261,10 +244,7 @@ impl RuntimeCore {
         Option<CachedArchive>,
     )> {
         for task_id in archive_ids {
-            if in_flight.contains(task_id) {
-                continue;
-            }
-            if !archive_retry_due(states, task_id, now) {
+            if in_flight.contains(task_id) || !archive_retry_due(states, task_id, now) {
                 continue;
             }
             let entry = self.registry.entry(task_id);
@@ -273,16 +253,15 @@ impl RuntimeCore {
                 cache.remove(task_id);
                 continue;
             }
-            let Some(record) = self.store.get(task_id) else {
+            let Some(record) = self
+                .store
+                .get(task_id)
+                .filter(|record| record.finish_acked() && !record.archive_settled())
+            else {
                 states.remove(task_id);
                 cache.remove(task_id);
                 continue;
             };
-            if record.archive_settled() || !record.finish_acked() {
-                states.remove(task_id);
-                cache.remove(task_id);
-                continue;
-            }
             let state = states.remove(task_id).unwrap_or_default();
             let cached = cache.mark_active(task_id);
             return Some((entry, record, state, cached));
@@ -312,7 +291,10 @@ fn archive_retry_due(
     task_id: &TaskId,
     now: Instant,
 ) -> bool {
-    states.get(task_id).is_none_or(|state| state.due(now))
+    states
+        .get(task_id)
+        .and_then(|state| state.retry_after)
+        .is_none_or(|retry_after| now >= retry_after)
 }
 
 fn prune_removed_archives(
@@ -369,11 +351,7 @@ async fn sync_archive(
     cached: Option<CachedArchive>,
 ) -> ArchiveAttempt {
     let task_id = record.task_id.clone();
-    if core.shutting_down.load(Ordering::SeqCst)
-        || entry.archive_blocked.load(Ordering::Relaxed)
-        || record.archive_settled()
-        || !record.finish_acked()
-    {
+    if core.shutting_down.load(Ordering::SeqCst) || entry.archive_blocked.load(Ordering::Relaxed) {
         return ArchiveAttempt::finished(task_id);
     }
     let path = record.events_path();
