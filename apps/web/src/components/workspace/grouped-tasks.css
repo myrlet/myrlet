@@ -73,6 +73,21 @@
   outline-offset: var(--focus-ring-inset);
   transition: var(--transition-colors);
 }
+.grouped-task-row[data-salience="settled"] {
+  background: color-mix(in srgb, var(--bg-surface) 60%, var(--bg-canvas));
+  & .grouped-title { color: var(--text-secondary); font-weight: 400; }
+}
+.grouped-task-row:is([data-salience="live"], [data-salience="attention"]) {
+  & .grouped-title { font-weight: 600; }
+  & .task-card-status { position: relative; }
+  & .task-card-status::before {
+    content: "";
+    position: absolute;
+    inset-inline-end: calc(100% + var(--space-1));
+    height: var(--space-4);
+    border-inline-start: 2px solid var(--task-rail);
+  }
+}
 @media (hover: hover) and (pointer: fine) {
   .grouped-task-row:hover { background: var(--bg-hover); }
 }

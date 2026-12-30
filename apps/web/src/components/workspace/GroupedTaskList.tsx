@@ -7,6 +7,7 @@ import { liveActiveMs } from "../../model/dispatch";
 import { formatActiveTime } from "../../model/taskRounds";
 import { groupedTasks } from "../../model/groupedTasks";
 import { workerPresentation } from "../../model/taskRouting";
+import { taskSalience } from "../../model/taskSalience";
 import { holdsClaim } from "../../model/taskState";
 import { LIST_GROUPS, type ListGroup } from "../../model/workspaceMode";
 import { Button } from "../../shared/ui/Button";
@@ -119,6 +120,7 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group }: Props & { grou
     const status = TASK_STATUS_META[task.status].label;
     const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
     return <button key={task.id} className="grouped-task-row grouped-grid" type="button" ref={observeCard}
+      data-status={task.status} data-salience={taskSalience(task.status)}
       data-task-id={task.id} data-selected={(selectedTaskId ?? readingId) === task.id || undefined}
       aria-label={`${title} — ${status} · ${worker.label}${task.role ? ` · ${task.role}` : ""}`}
       aria-description={tags?.length ? `Tags: ${tags.join(", ")}` : undefined}

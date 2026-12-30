@@ -19,6 +19,7 @@ await flow('empty', 'tasks fleet inbox chat', async check => {
     () => document.querySelector('.atlas-empty .pane-empty-title')?.textContent === 'No Tasks in this Space' &&
       !!document.querySelector('.atlas-empty-mark svg[aria-hidden=true] rect'), 'missing selected Space guidance or empty canvas artwork');
   await key('2');
+  await openSlots();
   await ready('.worker-fleet-empty');
   await check('fleet', { panel: '.worker-fleet-empty', hit: '.worker-fleet-empty button', text: '.worker-fleet-empty p' },
     () => document.querySelector('.worker-fleet-empty').innerText.includes('No workers enrolled'), 'missing enrollment guidance');
