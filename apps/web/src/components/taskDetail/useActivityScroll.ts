@@ -63,8 +63,8 @@ export function useActivityScroll(
   const controlsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  // Round history owns the surrounding report's initial position and scroll restoration.
-  const initialScroll = useRef(embedded ? undefined : cache.read(viewKey)?.position);
+  // A selected Round starts at its log, below the context in the shared scrollport.
+  const initialScroll = useRef<ActivityPosition | undefined>(embedded ? "top" : cache.read(viewKey)?.position);
   const pinned = useRef(!embedded && focusSeq === null && (initialScroll.current == null || initialScroll.current === "end"));
   const [following, setFollowing] = useState(pinned.current);
   const [offscreenNewCount, setOffscreenNewCount] = useState(0);
@@ -196,7 +196,7 @@ export function useActivityScroll(
 
   useLayoutEffect(() => {
     const controls = controlsRef.current;
-    if (!hasItems || !controls) return;
+    if (!controls || (!hasItems && !embedded)) return;
     const reader = controls.closest<HTMLElement>(".detail-body");
     const split = controls.closest<HTMLElement>(".bench-split");
     const port = scrollport(controls);
@@ -208,8 +208,11 @@ export function useActivityScroll(
     fitControls(port);
     if (focusSeq === null && initialScroll.current != null) {
       restorePosition(port, controls, listRef.current, initialScroll.current);
-      initialScroll.current = undefined;
+      // Reveal the empty state and pagination even if the first page belongs
+      // to earlier Rounds. A short placeholder can clamp the initial scroll.
+      if (hasItems) initialScroll.current = undefined;
     }
+    if (!hasItems) return;
     // Crossing the single-column breakpoint swaps the scroll container. Browsers
     // can emit a scroll on the new container before the first resize callback.
     let current = port;
@@ -265,7 +268,7 @@ export function useActivityScroll(
       reader?.removeEventListener("scroll", onScroll);
       split?.removeEventListener("scroll", onScroll);
     };
-  }, [cache, focusSeq, follow, hasItems, viewKey]);
+  }, [cache, embedded, focusSeq, follow, hasItems, viewKey]);
 
   useEffect(() => {
     if (lastSeq == null) return;

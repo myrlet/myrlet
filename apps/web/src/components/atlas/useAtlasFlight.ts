@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import type { TaskGraphControls } from "../TaskGraphView";
 import type { AtlasView } from "../workAtlasLayout";
 import { cardWidthFor } from "./atlasProjection";
@@ -98,7 +98,8 @@ export function useAtlasFlight({
     if (!isolated) flyToTask(selectedTaskId);
   }, [flyToTask, selectedTaskId, isolated, setIsolated]);
 
-  useEffect(() => {
+  // Commit the camera before the next frame focuses the card and measures its bounds.
+  useLayoutEffect(() => {
     if (flyToTaskId === null) {
       handledFlightRef.current = null;
       return;
@@ -110,7 +111,7 @@ export function useAtlasFlight({
     }
   }, [flyToTask, flyToTaskId, onFlightHandled]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const pending = pendingFlyToRef.current;
     if (pending === null) return;
     if (!flyToTask(pending)) return;
