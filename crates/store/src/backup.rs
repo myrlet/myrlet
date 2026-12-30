@@ -7,7 +7,8 @@
 //! are never archived.
 
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,11 +17,14 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use protocol::{hex_lower, BackupSummary};
 use rusqlite::{Connection, OpenFlags};
+use serde::ser::{Error as _, SerializeSeq};
+use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use tar::{Builder, EntryType, Header};
 
 /// Reserved Hub upload staging prefix; in-flight uploads are not committed backup state.
 const UPLOAD_STAGING_PREFIX: &str = ".myrlet-upload-";
+const EXCLUDED_FILES: [&str; 3] = ["admin.sock", "hub.lock", "mcp-events.key"];
 
 /// Backup-specific failures with operator-safe messages.
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +58,50 @@ struct ArchiveEntry {
     /// Path inside the `.tar.gz` archive, `MyrletHome/hub`-relative with `/` separators.
     archive_path: String,
     source: PathBuf,
+}
+
+/// Disk-backed file index so traversing an arbitrarily large Hub tree stays memory-bounded.
+struct FileIndex {
+    connection: Connection,
+    len: usize,
+}
+
+impl FileIndex {
+    fn create(path: &Path) -> Result<Self, BackupError> {
+        let connection = Connection::open(path).map_err(|_| BackupError::Archive)?;
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode = OFF;\
+                 PRAGMA synchronous = OFF;\
+                 CREATE TABLE entries (\
+                     archive_path TEXT PRIMARY KEY,\
+                     source BLOB NOT NULL\
+                 ) WITHOUT ROWID;\
+                 BEGIN IMMEDIATE;",
+            )
+            .map_err(|_| BackupError::Archive)?;
+        Ok(Self { connection, len: 0 })
+    }
+
+    fn insert(&mut self, entry: &ArchiveEntry) -> Result<(), BackupError> {
+        self.connection
+            .execute(
+                "INSERT INTO entries (archive_path, source) VALUES (?1, ?2)",
+                rusqlite::params![
+                    entry.archive_path.as_str(),
+                    entry.source.as_os_str().as_bytes()
+                ],
+            )
+            .map_err(|_| BackupError::Archive)?;
+        self.len += 1;
+        Ok(())
+    }
+
+    fn finish(&self) -> Result<(), BackupError> {
+        self.connection
+            .execute_batch("COMMIT;")
+            .map_err(|_| BackupError::Archive)
+    }
 }
 
 impl ArchiveEntry {
@@ -97,51 +145,95 @@ pub fn create_backup(
     #[cfg(any(test, feature = "test-support"))]
     test_hooks::after_snapshot();
 
-    let mut entries = vec![ArchiveEntry::new("hub.sqlite".to_string(), snapshot_path)];
+    let mut file_index = FileIndex::create(&snapshot_dir.path().join("file-index.sqlite"))?;
+    file_index.insert(&ArchiveEntry::new("hub.sqlite".to_string(), snapshot_path))?;
     let config = hub_dir.join("hub.yaml");
     match fs::symlink_metadata(&config) {
-        Ok(_) => entries.push(ArchiveEntry::new("hub.yaml".to_string(), config)),
+        Ok(_) => file_index.insert(&ArchiveEntry::new("hub.yaml".to_string(), config))?,
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(BackupError::Archive),
     }
-    collect_tree(&hub_dir.join("archives"), "archives", &mut entries)?;
-    collect_tree(&hub_dir.join("artifacts"), "artifacts", &mut entries)?;
-    entries.sort_by(|left, right| left.archive_path.cmp(&right.archive_path));
+    collect_tree(&hub_dir.join("archives"), "archives", &mut file_index)?;
+    collect_tree(&hub_dir.join("artifacts"), "artifacts", &mut file_index)?;
+    file_index.finish()?;
+    let file_count = file_index.len;
 
     let mut archive = tempfile::Builder::new()
         .prefix(".myrlet-backup-")
         .tempfile_in(parent)
         .map_err(|_| BackupError::OutputDirectory)?;
-    let file_count = {
+    let encoded_file_count = {
         let encoder = GzEncoder::new(archive.as_file_mut(), Compression::default());
         let mut builder = Builder::new(encoder);
-        let mut files = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            let (size_bytes, sha256) = append_file(&mut builder, entry, now_ms)?;
-            files.push(ManifestFile {
-                path: entry.archive_path.clone(),
+        let spool = tempfile::Builder::new()
+            .prefix("myrlet-manifest-files-")
+            .tempfile_in(snapshot_dir.path())
+            .map_err(|_| BackupError::Archive)?;
+        let mut spool_writer = BufWriter::new(spool.reopen().map_err(|_| BackupError::Archive)?);
+        let mut statement = file_index
+            .connection
+            .prepare("SELECT archive_path, source FROM entries ORDER BY archive_path")
+            .map_err(|_| BackupError::Archive)?;
+        let mut rows = statement.query([]).map_err(|_| BackupError::Archive)?;
+        while let Some(row) = rows.next().map_err(|_| BackupError::Archive)? {
+            let archive_path: String = row.get(0).map_err(|_| BackupError::Archive)?;
+            let source: Vec<u8> = row.get(1).map_err(|_| BackupError::Archive)?;
+            let entry = ArchiveEntry::new(
+                archive_path,
+                PathBuf::from(std::ffi::OsString::from_vec(source)),
+            );
+            let (size_bytes, sha256) = append_file(&mut builder, &entry, now_ms)?;
+            let manifest_file = ManifestFile {
+                path: entry.archive_path,
                 size_bytes,
                 sha256,
-            });
+            };
+            serde_json::to_writer(&mut spool_writer, &manifest_file)
+                .map_err(|_| BackupError::Archive)?;
+            spool_writer
+                .write_all(b"\n")
+                .map_err(|_| BackupError::Archive)?;
         }
-        let manifest = Manifest {
+        spool_writer.flush().map_err(|_| BackupError::Archive)?;
+        drop(spool_writer);
+        drop(rows);
+        drop(statement);
+        drop(file_index);
+
+        let manifest = StreamedManifest {
             format_version: 1,
             created_at_ms: now_ms,
-            hub_version: env!("CARGO_PKG_VERSION").to_string(),
-            files,
-            excluded: vec![
-                "admin.sock".to_string(),
-                "hub.lock".to_string(),
-                "mcp-events.key".to_string(),
-            ],
+            hub_version: env!("CARGO_PKG_VERSION"),
+            files: ManifestFiles {
+                spool: spool.path(),
+                len: file_count,
+            },
+            excluded: EXCLUDED_FILES,
         };
-        let manifest_bytes =
-            serde_json::to_vec_pretty(&manifest).map_err(|_| BackupError::Archive)?;
-        let mut header = tar_header(manifest_bytes.len() as u64, now_ms);
-        builder
-            .append_data(&mut header, "manifest.json", manifest_bytes.as_slice())
+        let mut manifest_file = tempfile::Builder::new()
+            .prefix("myrlet-manifest-")
+            .tempfile_in(snapshot_dir.path())
             .map_err(|_| BackupError::Archive)?;
-        let count = u32::try_from(manifest.files.len()).unwrap_or(u32::MAX);
+        serde_json::to_writer_pretty(manifest_file.as_file_mut(), &manifest)
+            .map_err(|_| BackupError::Archive)?;
+        manifest_file
+            .as_file_mut()
+            .flush()
+            .map_err(|_| BackupError::Archive)?;
+        let manifest_size = manifest_file
+            .as_file()
+            .metadata()
+            .map_err(|_| BackupError::Archive)?
+            .len();
+        manifest_file
+            .as_file_mut()
+            .seek(SeekFrom::Start(0))
+            .map_err(|_| BackupError::Archive)?;
+        let mut header = tar_header(manifest_size, now_ms);
+        builder
+            .append_data(&mut header, "manifest.json", manifest_file.as_file_mut())
+            .map_err(|_| BackupError::Archive)?;
+        let count = u32::try_from(file_count).unwrap_or(u32::MAX);
         let encoder = builder.into_inner().map_err(|_| BackupError::Archive)?;
         encoder.finish().map_err(|_| BackupError::Archive)?;
         count
@@ -161,7 +253,7 @@ pub fn create_backup(
     })?;
     Ok(BackupSummary {
         output: output.to_string_lossy().into_owned(),
-        files: file_count,
+        files: encoded_file_count,
         bytes,
         sha256,
     })
@@ -184,11 +276,11 @@ fn snapshot_database(source_path: &Path, snapshot_path: &Path) -> Result<(), Bac
     Ok(())
 }
 
-/// Recursively collect regular files under `root`, skipping reserved upload staging names.
+/// Recursively index regular files under `root`, skipping reserved upload staging names.
 fn collect_tree(
     root: &Path,
     archive_prefix: &str,
-    entries: &mut Vec<ArchiveEntry>,
+    index: &mut FileIndex,
 ) -> Result<(), BackupError> {
     match fs::symlink_metadata(root) {
         Ok(_) => {}
@@ -198,12 +290,8 @@ fn collect_tree(
     let mut stack = vec![(root.to_path_buf(), archive_prefix.to_string())];
     while let Some((directory, prefix)) = stack.pop() {
         protocol::verify_private_dir(&directory).map_err(|_| BackupError::Archive)?;
-        let mut children: Vec<_> = fs::read_dir(&directory)
-            .map_err(|_| BackupError::Archive)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| BackupError::Archive)?;
-        children.sort_by_key(|entry| entry.file_name());
-        for child in children {
+        for child in fs::read_dir(&directory).map_err(|_| BackupError::Archive)? {
+            let child = child.map_err(|_| BackupError::Archive)?;
             let name = child.file_name().to_string_lossy().into_owned();
             let file_type = child.file_type()?;
             if file_type.is_symlink() {
@@ -217,7 +305,7 @@ fn collect_tree(
             if file_type.is_dir() {
                 stack.push((path, archive_path));
             } else if file_type.is_file() {
-                entries.push(ArchiveEntry::new(archive_path, path));
+                index.insert(&ArchiveEntry::new(archive_path, path))?;
             }
         }
     }
@@ -295,6 +383,43 @@ fn digest_file(path: &Path) -> Result<(u64, String), BackupError> {
         bytes += read as u64;
     }
     Ok((bytes, hex_lower(hasher.finalize())))
+}
+
+/// Manifest shape that streams per-file metadata from the private spool.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StreamedManifest<'a> {
+    format_version: u32,
+    created_at_ms: i64,
+    hub_version: &'a str,
+    files: ManifestFiles<'a>,
+    excluded: [&'a str; 3],
+}
+
+struct ManifestFiles<'a> {
+    spool: &'a Path,
+    len: usize,
+}
+
+impl Serialize for ManifestFiles<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.len))?;
+        let file = File::open(self.spool).map_err(S::Error::custom)?;
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        for _ in 0..self.len {
+            line.clear();
+            if reader.read_line(&mut line).map_err(S::Error::custom)? == 0 {
+                return Err(S::Error::custom("manifest file spool ended early"));
+            }
+            let file: ManifestFile = serde_json::from_str(&line).map_err(S::Error::custom)?;
+            sequence.serialize_element(&file)?;
+        }
+        sequence.end()
+    }
 }
 
 /// Manifest listing every archived file other than the manifest itself.
