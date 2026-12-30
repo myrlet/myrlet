@@ -76,17 +76,16 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = "1.16"
 webpki-roots = "1.0"
-# Consumers add `json` (SDK/Hub) or `stream` (Hub response streaming) only where used.
+# Consumers add `json` or `stream` only where used.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 # Async runtime
-# `io-std` is added only by the CLI and `signal` only by the Hub and Worker.
-tokio = { version = "1.40", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.40", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 async-stream = "0.3"
 async-trait = "0.1"
-# Default features would pull the unused futures-executor runtime.
-futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+# Keep the futures:: imports without the umbrella crate's I/O and channel adapters.
+futures = { package = "futures-util", version = "0.3", default-features = false, features = ["std", "async-await", "sink"] }
 
 # Diagnostics
-tracing = "0.1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
