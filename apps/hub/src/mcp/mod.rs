@@ -227,10 +227,10 @@ pub(crate) async fn handle_message(
             }
         };
         let response = if has_own_command_admission(&entry) {
-            handle_single(state, headers, caller, effective, entry).await
+            handle_single(state, headers, caller, effective, entry).await?
         } else {
             run_bounded(state.clone(), async {
-                Ok::<_, ApiError>(handle_single(state, headers, caller, effective, entry).await)
+                handle_single(state, headers, caller, effective, entry).await
             })
             .await?
         };
@@ -241,10 +241,12 @@ pub(crate) async fn handle_message(
     Ok(responses.finish())
 }
 
-/// Long-poll, live-control, and detached-relay tools own their short command-permit borrows.
+/// Long-poll, live-control, detached-relay, and event-verification paths own their short
+/// command-permit borrows.
 fn has_own_command_admission(entry: &Value) -> bool {
-    entry.get("method").and_then(Value::as_str) == Some("tools/call")
-        && entry
+    match entry.get("method").and_then(Value::as_str) {
+        Some("events/subscribe") => true,
+        Some("tools/call") => entry
             .pointer("/params/name")
             .and_then(Value::as_str)
             .and_then(McpTool::parse)
@@ -257,7 +259,9 @@ fn has_own_command_admission(entry: &Value) -> bool {
                         | McpTool::AnswerMessage
                         | McpTool::ChatPost
                 )
-            })
+            }),
+        _ => false,
+    }
 }
 
 async fn handle_single(
@@ -266,37 +270,37 @@ async fn handle_single(
     caller: &McpCaller,
     mode: McpMode,
     message: Value,
-) -> Option<Value> {
+) -> Result<Option<Value>, ApiError> {
     let object = match message.as_object() {
         Some(object) => object,
         None => {
-            return Some(error_response(Value::Null, -32600, "Invalid Request"));
+            return Ok(Some(error_response(Value::Null, -32600, "Invalid Request")));
         }
     };
     let id = match message_id(object) {
         Ok(id) => id,
-        Err(_) => return Some(error_response(Value::Null, -32600, "Invalid Request")),
+        Err(_) => return Ok(Some(error_response(Value::Null, -32600, "Invalid Request"))),
     };
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Some(error_response(
+        return Ok(Some(error_response(
             id.unwrap_or(Value::Null),
             -32600,
             "Invalid Request",
-        ));
+        )));
     }
     let Some(method) = object.get("method").and_then(Value::as_str) else {
-        return Some(error_response(
+        return Ok(Some(error_response(
             id.unwrap_or(Value::Null),
             -32600,
             "Invalid Request",
-        ));
+        )));
     };
     let params = object.get("params");
     let Some(id) = id else {
         // Notifications never receive a JSON-RPC response.
-        return None;
+        return Ok(None);
     };
-    match method {
+    let response = match method {
         "initialize" => match initialize(params, caller.is_worker()) {
             Ok(result) => Some(success_response(id, result)),
             Err((code, message)) => Some(error_response(id, code, message)),
@@ -315,10 +319,11 @@ async fn handle_single(
         )),
         "tools/call" => Some(tool_call(state, caller, mode, id, params).await),
         "events/list" | "events/subscribe" | "events/unsubscribe" => {
-            Some(events::handle(state, headers, caller, mode, id, method, params).await)
+            Some(events::handle(state, headers, caller, mode, id, method, params).await?)
         }
         _ => Some(error_response(id, -32601, "Method not found")),
-    }
+    };
+    Ok(response)
 }
 
 fn initialize(params: Option<&Value>, worker: bool) -> Result<Value, (i64, String)> {

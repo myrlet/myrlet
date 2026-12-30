@@ -32,6 +32,8 @@ pub(crate) const MAX_CONCURRENT_LIVE_STREAMS: usize = 128;
 pub(crate) const MAX_CONCURRENT_WSS_CONNECTIONS: usize = 128;
 /// Hub-wide long-poll `myrlet_watch_attention` calls.
 pub(crate) const MAX_CONCURRENT_MCP_WATCHES: usize = 32;
+/// Hub-wide Remote MCP Events callback DNS/HTTPS verifications.
+pub(crate) const MAX_CONCURRENT_EVENT_VERIFICATIONS: usize = 8;
 /// Concurrent costed Web-login verifications. Each attempt performs one fixed-cost PBKDF2
 /// derivation, so this bounds the CPU a burst of login attempts can occupy.
 pub(crate) const MAX_CONCURRENT_WEB_LOGINS: usize = 4;

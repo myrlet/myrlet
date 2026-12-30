@@ -63,7 +63,7 @@ pub(crate) struct CallbackResponse {
 #[derive(Clone)]
 pub(crate) enum CallbackSender {
     PinnedHttp,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     LocalHttp(reqwest::Client),
 }
 
@@ -72,7 +72,7 @@ impl CallbackSender {
         Self::PinnedHttp
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn local_http() -> Self {
         let client = http_transport::build_http_client(None, None)
             .expect("the shared HTTP transport client policy builds");
@@ -83,7 +83,7 @@ impl CallbackSender {
     pub(crate) fn validate_url(&self, raw: &str) -> Result<Url, CallbackError> {
         match self {
             Self::PinnedHttp => validate_callback_url_syntax(raw, false),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::LocalHttp(_) => validate_callback_url_syntax(raw, true),
         }
     }
@@ -101,7 +101,7 @@ impl CallbackSender {
             let parsed = self.validate_url(url)?;
             let client = match self {
                 Self::PinnedHttp => pinned_client(&parsed, timeout).await?,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 Self::LocalHttp(client) => client.clone(),
             };
             send_request(

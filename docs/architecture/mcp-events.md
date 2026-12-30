@@ -115,6 +115,12 @@ exposes webhook subscriptions through `events/list`, `events/subscribe`, and
   the fixed [storage bounds](storage.md#fixed-constants). A new or reactivated identity over
   either cap fails before callback verification with JSON-RPC `ResourceExhausted` (`-32013`),
   `data: { limit: "subscriptions", max }`; refreshing an already-active identity remains allowed.
+- **Callback verification capacity**: DNS/HTTPS callback verification uses the dedicated fixed
+  [verification pool](storage.md#fixed-constants), separate from shared command permits. A full
+  pool fails before callback work with JSON-RPC `ResourceExhausted` (`-32013`),
+  `data: { limit: "event_verifications", max }`. Pre-verification validation, visibility and
+  quota checks, plus post-verification authority revalidation and subscription commit, still
+  borrow command permits.
 - **Single persistence table**: Only active/recent dynamic subscription metadata lives in
   SQLite (`mcp_event_subscriptions`) so Hub restarts do not force cloud bots to re-subscribe.
   Delivery attempts are **not** persisted to SQLite; there is no `mcp_event_deliveries` table,

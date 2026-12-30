@@ -29,7 +29,7 @@ pub const MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL: usize = 32;
 pub const EVENT_ERROR_NOT_FOUND: i64 = -32011;
 /// JSON-RPC error: the authenticated principal may not use Events.
 pub const EVENT_ERROR_FORBIDDEN: i64 = -32012;
-/// JSON-RPC error: the active subscription quota is exhausted.
+/// JSON-RPC error: an MCP Events resource bound is exhausted.
 pub const EVENT_ERROR_RESOURCE_EXHAUSTED: i64 = -32013;
 /// JSON-RPC error: unsupported feature such as replay, cursor, or a deferred event.
 pub const EVENT_ERROR_UNSUPPORTED: i64 = -32014;
