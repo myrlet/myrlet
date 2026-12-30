@@ -52,8 +52,28 @@ const ROUND_USAGE_INDEXES: &str = "
             usage_reasoning_tokens
         );";
 
-// Partial indexes serve archive retention, the per-Task and per-Space Inbox summaries,
-// and attention failure watermarks.
+// Derived Task-wide Round statistics read only typed summary columns. This covering index
+// keeps the batched aggregate off the wide task_rounds rows.
+const ROUND_STATS_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_task_rounds_stats
+        ON task_rounds(
+            task_id,
+            number,
+            started_at_ms,
+            ended_at_ms,
+            settled_received_at_ms,
+            progress_known_steps,
+            progress_completed_steps,
+            has_usage,
+            usage_input_tokens,
+            usage_output_tokens,
+            usage_cache_read_tokens,
+            usage_cache_write_tokens,
+            usage_reasoning_tokens
+        );";
+
+// Partial indexes serve archive retention, archive-filtered Task pages, the per-Task and
+// per-Space Inbox summaries, and attention failure watermarks.
 const PARTIAL_QUERY_INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS idx_task_archives_unpruned_confirmed
         ON task_archives(confirmed_at_ms)
@@ -66,7 +86,13 @@ const PARTIAL_QUERY_INDEXES: &str = "
         WHERE in_inbox = 1;
     CREATE INDEX IF NOT EXISTS idx_tasks_failed_terminal
         ON tasks(terminal_at_ms, id)
-        WHERE status = 'failed' AND terminal_at_ms IS NOT NULL;";
+        WHERE status = 'failed' AND terminal_at_ms IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tasks_unarchived_created
+        ON tasks(created_at_ms, id)
+        WHERE archived_at_ms IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_tasks_archived_created
+        ON tasks(created_at_ms, id)
+        WHERE archived_at_ms IS NOT NULL;";
 
 // Worker bearer authentication looks up a unique credential verifier, and enrollment
 // redemption and retention pruning seek a pairing code's primary key, expiry, or consumption.
@@ -130,6 +156,7 @@ fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Resu
     tx.execute_batch(PAGE_INDEXES)?;
     tx.execute_batch(REFERENCE_INDEXES)?;
     tx.execute_batch(ROUND_USAGE_INDEXES)?;
+    tx.execute_batch(ROUND_STATS_INDEXES)?;
     tx.execute_batch(PARTIAL_QUERY_INDEXES)?;
     tx.execute_batch(AUTH_INDEXES)?;
     if seed_hub_prompt {

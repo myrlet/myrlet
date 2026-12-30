@@ -165,6 +165,24 @@ const ROUND_STATS_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, 
      usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
      usage_cache_write_tokens, usage_reasoning_tokens";
 
+fn round_stats_sql(placeholder_count: usize) -> String {
+    format!(
+        "SELECT {ROUND_STATS_COLUMNS} FROM task_rounds WHERE task_id IN ({}) \
+         ORDER BY task_id ASC, number ASC",
+        crate::reads::placeholders(placeholder_count)
+    )
+}
+
+/// `EXPLAIN QUERY PLAN` for the batched Round stats query.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_round_stats(
+    conn: &Connection,
+    task_count: usize,
+) -> Result<Vec<String>, StoreError> {
+    let sql = round_stats_sql(task_count.max(1));
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
+}
+
 /// The derived [`RoundStats`] for each requested Task.
 ///
 /// Reads only the persisted typed summary columns, never Progress JSON or Result text, so a
@@ -175,11 +193,7 @@ pub(crate) fn load_round_stats(
 ) -> Result<HashMap<TaskId, RoundStats>, StoreError> {
     let mut map: HashMap<TaskId, RoundStats> = HashMap::new();
     for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT {ROUND_STATS_COLUMNS} FROM task_rounds WHERE task_id IN ({}) \
-             ORDER BY task_id ASC, number ASC",
-            crate::reads::placeholders(chunk.len())
-        );
+        let sql = round_stats_sql(chunk.len());
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(
             params_from_iter(chunk.iter().map(TaskId::as_str)),

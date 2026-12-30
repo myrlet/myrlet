@@ -293,3 +293,107 @@ fn filtered_pages_seek_past_tied_timestamps_without_sorting_or_skipping_tasks() 
         );
     }
 }
+
+#[test]
+fn round_stats_query_uses_the_covering_stats_index_without_a_table_scan() {
+    let conn = in_memory_connection().unwrap();
+    let plan = plan_text(store::rounds::explain_round_stats(&conn, 3).unwrap());
+    assert_eq!(
+        plan,
+        "SEARCH task_rounds USING COVERING INDEX idx_task_rounds_stats (task_id=?)"
+    );
+}
+
+#[test]
+fn archive_filters_use_their_partial_task_indexes_without_sorts() {
+    use protocol::{TaskArchiveFilter, TaskCursor, TaskId, TaskListQuery};
+    let conn = in_memory_connection().unwrap();
+    let cursor = Some(
+        TaskCursor {
+            created_at_ms: T0,
+            id: TaskId::new("0000000000000001").unwrap(),
+        }
+        .encode(),
+    );
+    for (filter, index) in [
+        (TaskArchiveFilter::Exclude, "idx_tasks_unarchived_created"),
+        (TaskArchiveFilter::Only, "idx_tasks_archived_created"),
+    ] {
+        let query = TaskListQuery {
+            archived: filter,
+            limit: Some(25),
+            ..Default::default()
+        };
+        let plan = plan_text(store::reads::explain_task_list(&conn, &query).unwrap());
+        assert_eq!(
+            plan,
+            format!(
+                "SCAN t USING INDEX {index}\n\
+                 SEARCH c USING INDEX sqlite_autoindex_task_claims_1 (task_id=?) LEFT-JOIN"
+            )
+        );
+
+        let query = TaskListQuery {
+            cursor: cursor.clone(),
+            ..query
+        };
+        let plan = plan_text(store::reads::explain_task_list(&conn, &query).unwrap());
+        assert_eq!(
+            plan,
+            format!(
+                "SEARCH t USING INDEX {index} ((created_at_ms,id)<(?,?))\n\
+                 SEARCH c USING INDEX sqlite_autoindex_task_claims_1 (task_id=?) LEFT-JOIN"
+            )
+        );
+    }
+}
+
+#[test]
+fn archive_and_round_stats_indexes_survive_schema_migration() {
+    const EXPECTED: [(&str, &str); 3] = [
+        (
+            "idx_task_rounds_stats",
+            "CREATE INDEX idx_task_rounds_stats\n        ON task_rounds(\n            task_id,\n            number,\n            started_at_ms,\n            ended_at_ms,\n            settled_received_at_ms,\n            progress_known_steps,\n            progress_completed_steps,\n            has_usage,\n            usage_input_tokens,\n            usage_output_tokens,\n            usage_cache_read_tokens,\n            usage_cache_write_tokens,\n            usage_reasoning_tokens\n        )",
+        ),
+        (
+            "idx_tasks_unarchived_created",
+            "CREATE INDEX idx_tasks_unarchived_created\n        ON tasks(created_at_ms, id)\n        WHERE archived_at_ms IS NULL",
+        ),
+        (
+            "idx_tasks_archived_created",
+            "CREATE INDEX idx_tasks_archived_created\n        ON tasks(created_at_ms, id)\n        WHERE archived_at_ms IS NOT NULL",
+        ),
+    ];
+    let fresh = in_memory_connection().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let db_path = dir.path().join("hub.sqlite");
+    drop(store::HubStore::open(&db_path).unwrap());
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "DROP INDEX idx_task_rounds_stats;
+             DROP INDEX idx_tasks_unarchived_created;
+             DROP INDEX idx_tasks_archived_created;",
+        )
+        .unwrap();
+    }
+    drop(store::HubStore::open(&db_path).unwrap());
+
+    let migrated = Connection::open(&db_path).unwrap();
+    for (name, expected) in EXPECTED {
+        let sql = |conn: &Connection| {
+            conn.query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?1",
+                [name],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(sql(&fresh), expected);
+        assert_eq!(sql(&migrated), expected);
+    }
+}
