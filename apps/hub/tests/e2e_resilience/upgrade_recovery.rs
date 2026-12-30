@@ -568,10 +568,14 @@ async fn crash_and_upgrade_preserve_shim_claim_and_recover_queued_work() {
     assert_eq!(settled["claimedWorkerId"], worker_id.as_str());
     assert_eq!(settled["slotId"], "slot-1");
     assert!(settled["claimReleasedAtMs"].is_null());
-    assert_eq!(
-        round_detail(&admin, &active, 1)["result"],
-        "round one result"
-    );
+    // Settlement and Round Result travel in separate Worker reports.
+    let wait_for_result = |number| {
+        poll("recovered Round result", Duration::from_secs(20), || {
+            let detail = round_detail(&admin, &active, number);
+            detail["result"].as_str().map(str::to_owned)
+        })
+    };
+    assert_eq!(wait_for_result(1), "round one result");
     assert_eq!(show_status(&show(&admin, &queued)), "queued");
 
     let appended = admin.run(&[
@@ -598,7 +602,7 @@ async fn crash_and_upgrade_preserve_shim_claim_and_recover_queued_work() {
                 .then_some(())
         },
     );
-    assert_eq!(round_detail(&admin, &active, 2)["result"], "round 2 result");
+    assert_eq!(wait_for_result(2), "round 2 result");
     let closed = admin.run(&["--json", "close", &active]);
     assert_eq!(closed["outcome"], "accepted", "close: {closed}");
     poll("active Task finished", Duration::from_secs(25), || {
