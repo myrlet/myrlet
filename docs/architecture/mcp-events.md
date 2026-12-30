@@ -165,8 +165,9 @@ dispatcher**:
 - **Onboarding hint**: Every outbound webhook body carries the additive top-level
   `onboardingHint` string. It always points to `prompt:hub`; when the event data includes
   `space_id`, it also names that Space's `prompt:space:<id>`, `doc:space:<id>:memory`, and
-  `doc:space:<id>:board`. Events without a Space and `webhook.test` use the `prompt:hub`-only
-  form. Existing top-level and `data` fields are unchanged.
+  `doc:space:<id>:board`, and directs Owner Agents to run `myrlet brief --space <id>` and
+  `myrlet show prompt:owner` before acting. Events without a Space and `webhook.test` use the
+  `prompt:hub`-only form. Existing top-level and `data` fields are unchanged.
 - **Trust profiles**:
   - *Dynamic MCP subscriptions (`remote_mcp`)*: Require absolute `https://` URLs with no
     embedded credentials or fragments, DNS resolution rejecting non-public addresses with IP

@@ -44,7 +44,16 @@ async fn list_webhook_deliveries_renders_recent_receipts() {
     assert!(human.contains("ops-alerts"), "{human}");
     assert!(human.contains("task.failed"), "{human}");
     assert!(human.contains("200"), "{human}");
-    assert!(!human.contains("non-2xx"), "{human}");
+    assert!(human.contains("HTTP-STATUS"), "{human}");
+    assert!(
+        human.contains("503 | 1 | 12 | 1699999999000 | non-2xx response"),
+        "{human}"
+    );
+    assert!(
+        human.contains("none | 1 | 10000 | 1699999998000 | timed out"),
+        "{human}"
+    );
+    assert!(!human.contains("admin-token"));
 
     let request = hub.all().pop().unwrap();
     assert_eq!(request.method, "GET");
@@ -56,6 +65,11 @@ async fn list_webhook_deliveries_renders_recent_receipts() {
     assert_eq!(value["deliveries"][0]["webhookId"], "ops-alerts");
     assert_eq!(value["deliveries"][0]["attempts"], 2);
     assert!(value["deliveries"][0]["error"].is_null());
+    assert_eq!(value["deliveries"][1]["statusCode"], 503);
+    assert_eq!(value["deliveries"][1]["error"], "non-2xx response");
+    assert_eq!(value["deliveries"][2]["statusCode"], Value::Null);
+    assert_eq!(value["deliveries"][2]["error"], "timed out");
+    assert!(!json.contains("admin-token"));
 }
 
 #[tokio::test]

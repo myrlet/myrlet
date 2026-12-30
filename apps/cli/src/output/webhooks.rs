@@ -37,7 +37,7 @@ pub fn webhook_deliveries<W: Write>(
     }
     writeln!(
         out,
-        "EVENT-ID | WEBHOOK | EVENT-TYPE | STATUS | ATTEMPTS | LATENCY-MS | TIMESTAMP-MS | ERROR"
+        "EVENT-ID | WEBHOOK | EVENT-TYPE | HTTP-STATUS | ATTEMPTS | LATENCY-MS | TIMESTAMP-MS | ERROR"
     )?;
     for receipt in &response.deliveries {
         writeln!(

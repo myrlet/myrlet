@@ -41,7 +41,7 @@ async fn delivers_standard_webhooks_signed_and_filtered() {
     assert_eq!(body["cursor"], Value::Null);
     assert_eq!(
         body["onboardingHint"],
-        "Before acting, read prompt:hub, prompt:space:general, doc:space:general:memory, and doc:space:general:board."
+        "Before acting, read prompt:hub, prompt:space:general, doc:space:general:memory, and doc:space:general:board. For Owner Agents, run myrlet brief --space general and myrlet show prompt:owner."
     );
     assert_eq!(body["eventId"], delivered.header("webhook-id").unwrap());
     assert!(delivered.header("webhook-timestamp").is_some());
