@@ -7,6 +7,13 @@ use serde_json::{Map, Value};
 
 use super::{Handshake, Harness, Launch, ModelArg};
 
+fn supports_load(result: &Value) -> bool {
+    result
+        .pointer("/agentCapabilities/loadSession")
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
 fn session_update<'a>(
     params: Option<&'a Value>,
     session: Option<&str>,

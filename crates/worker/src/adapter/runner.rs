@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use protocol::{CancelState, ExecutionRef, TaskId};
+use tokio::process::{Child, Command};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::{oneshot, watch};
 
@@ -159,11 +160,11 @@ impl ProcessRunner {
         event: HandlingEnded,
     ) {
         self.active_handles().remove(&event.execution_ref);
-        if !event.group_gone {
-            phase.send_replace(ExecutionPhase::Unresolved);
+        phase.send_replace(if event.group_gone {
+            ExecutionPhase::Ended
         } else {
-            phase.send_replace(ExecutionPhase::Ended);
-        }
+            ExecutionPhase::Unresolved
+        });
         if on_exit.send(event).await.is_err() {
             tracing::warn!("watcher outcome channel closed; outcome was not delivered");
         }
@@ -208,6 +209,20 @@ async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
         }
         _ => CancelState::Uncertain,
     }
+}
+
+/// Direct children and shims inherit the same Worker credentials and Hub settings.
+fn spawn_child(mut command: Command, spec: &SpawnSpec<'_>) -> std::io::Result<Child> {
+    command.env_remove("MYRLET_ADMIN_TOKEN");
+    command.env("MYRLET_CREDENTIAL_MODE", "worker");
+    if let Some(hub_url) = spec.hub_url {
+        command.env("MYRLET_HUB_URL", hub_url);
+        command.env_remove("MYRLET_HUB_CA_FILE");
+        if let Some(path) = spec.hub_ca_file {
+            command.env("MYRLET_HUB_CA_FILE", std::path::absolute(path)?);
+        }
+    }
+    command.kill_on_drop(false).spawn()
 }
 
 /// Open an append-only capture file for the Harness's own stdout or stderr.

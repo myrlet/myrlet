@@ -59,7 +59,6 @@ impl AcpParser {
         let before = out.len();
         let timestamp = field_ms(obj, "timestampMs").or_else(|| field_ms(obj, "timestamp"));
         match (string_field(obj, "method"), obj.get("id")) {
-            (Some(_), Some(_)) => {}
             (Some(method), None) => self.notification(method, obj, facts, timestamp, out),
             (None, Some(id)) if !id.is_null() => self.response(obj, facts, out),
             _ => {}
@@ -144,78 +143,57 @@ impl AcpParser {
             let message = error
                 .get("message")
                 .and_then(Value::as_str)
-                .unwrap_or("ACP error")
-                .to_owned();
-            let mut event = error_event(message);
-            event.source_type = Some("error".to_owned());
-            out.push(event);
+                .unwrap_or("ACP error");
+            push_error(message, out);
             if self.turn_open {
-                self.finish_turn(RunEndOutcome::Failed, facts, out);
+                self.finish_turn("failed", Some(RunEndOutcome::Failed), facts, out);
             }
-            if self.load_session && facts.session_id.is_some() {
-                self.awaiting_load = true;
-            }
+            self.awaiting_load = self.load_session && facts.session_id.is_some();
             return;
         }
-        let Some(result) = obj.get("result").and_then(Value::as_object) else {
+        let Some(result) = obj.get("result").filter(|value| value.is_object()) else {
             return;
         };
         if let Some(model) = result
-            .get("models")
-            .and_then(Value::as_object)
-            .and_then(|models| string_field(models, "currentModelId"))
+            .pointer("/models/currentModelId")
+            .and_then(Value::as_str)
         {
             facts.model = Some(model.to_owned());
         }
-        if result.contains_key("protocolVersion") {
-            self.load_session = result
-                .get("agentCapabilities")
-                .and_then(Value::as_object)
-                .and_then(|capabilities| capabilities.get("loadSession"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+        if result.get("protocolVersion").is_some() {
+            self.load_session = super::supports_load(result);
             return;
         }
-        if self.awaiting_load {
-            // Any successful response while awaiting load is its response, even when it is
-            // an empty `{}`; replay ends and the next updates belong to the new prompt.
-            if let Some(session) = string_field(result, "sessionId") {
-                self.ensure_session(session, facts, out);
-            }
-            self.awaiting_load = false;
-            return;
-        }
-        if let Some(session) = string_field(result, "sessionId") {
+        // Even an empty successful load response ends history replay.
+        let loading = std::mem::take(&mut self.awaiting_load);
+        if let Some(session) = result.get("sessionId").and_then(Value::as_str) {
             self.ensure_session(session, facts, out);
             return;
         }
-        if let Some(stop) =
-            string_field(result, "stopReason").filter(|stop| !stop.trim().is_empty())
-        {
-            self.terminal(stop, facts, out);
+        if loading {
             return;
         }
-        if self.turn_open {
-            // A started turn received a terminal response without a valid stopReason.
-            let mut event = error_event("ACP session/prompt response is missing stopReason");
-            event.source_type = Some("error".to_owned());
-            out.push(event);
-            facts.end_outcome = None;
-            self.turn_open = false;
-            self.close_message(out);
-            self.close_thought(out);
-            if self.load_session {
-                self.awaiting_load = true;
-            }
+        if let Some(stop) = result
+            .get("stopReason")
+            .and_then(Value::as_str)
+            .filter(|stop| !stop.trim().is_empty())
+        {
+            self.finish_turn(stop, stop_outcome(stop), facts, out);
+            self.awaiting_load = self.load_session && facts.session_id.is_some();
+        } else if self.turn_open {
+            push_error("ACP session/prompt response is missing stopReason", out);
+            self.close_turn(None, facts, out);
+            self.awaiting_load = self.load_session;
         }
     }
 
-    fn terminal(&mut self, stop: &str, facts: &mut RunFacts, out: &mut Vec<ActivityEvent>) {
-        if let Some(outcome) = stop_outcome(stop) {
-            facts.end_outcome = Some(outcome);
-        } else {
-            facts.end_outcome = None;
-        }
+    fn finish_turn(
+        &mut self,
+        stop: &str,
+        outcome: Option<RunEndOutcome>,
+        facts: &mut RunFacts,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let mut event = lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::End);
         if let p::ActivityData::Lifecycle(data) = &mut event.data {
             data.stop_reason = Some(stop.to_owned());
@@ -225,12 +203,19 @@ impl AcpParser {
         }
         event.source_type = Some("session/prompt".to_owned());
         out.push(event);
+        self.close_turn(outcome, facts, out);
+    }
+
+    fn close_turn(
+        &mut self,
+        outcome: Option<RunEndOutcome>,
+        facts: &mut RunFacts,
+        out: &mut Vec<ActivityEvent>,
+    ) {
+        facts.end_outcome = outcome;
         self.turn_open = false;
         self.close_message(out);
         self.close_thought(out);
-        if self.load_session && facts.session_id.is_some() {
-            self.awaiting_load = true;
-        }
     }
 
     fn ensure_session(
@@ -253,27 +238,6 @@ impl AcpParser {
             self.turn_open = true;
             facts.end_outcome = None;
         }
-    }
-
-    fn finish_turn(
-        &mut self,
-        outcome: RunEndOutcome,
-        facts: &mut RunFacts,
-        out: &mut Vec<ActivityEvent>,
-    ) {
-        let mut event = lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::End);
-        if let p::ActivityData::Lifecycle(data) = &mut event.data {
-            data.stop_reason = Some(outcome_token(outcome).to_owned());
-            if outcome == RunEndOutcome::Interrupted {
-                data.aborted = Some(true);
-            }
-        }
-        event.source_type = Some("session/prompt".to_owned());
-        out.push(event);
-        facts.end_outcome = Some(outcome);
-        self.turn_open = false;
-        self.close_message(out);
-        self.close_thought(out);
     }
 
     fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<ActivityEvent>) {
@@ -305,12 +269,10 @@ fn stop_outcome(stop: &str) -> Option<RunEndOutcome> {
     }
 }
 
-fn outcome_token(outcome: RunEndOutcome) -> &'static str {
-    match outcome {
-        RunEndOutcome::Completed => "completed",
-        RunEndOutcome::Failed => "failed",
-        RunEndOutcome::Interrupted => "interrupted",
-    }
+fn push_error(message: &str, out: &mut Vec<ActivityEvent>) {
+    let mut event = error_event(message);
+    event.source_type = Some("error".to_owned());
+    out.push(event);
 }
 
 fn block_text(block: &Value) -> Option<&str> {
