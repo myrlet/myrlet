@@ -101,12 +101,20 @@ export function WorkspaceChrome({
   onSelectProjection, historyOpen = false,
 }: WorkspaceChromeProps) {
   const panel = useWorkspaceStore(s => s.surface?.kind);
+  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const metricsTrigger = useRef<HTMLButtonElement>(null);
+  const metricsButton = (
+    <IconButton ref={metricsTrigger} label="Metrics" title={currentSpace ? "Metrics" : "Choose a Space for Metrics"}
+      className="xl:w-auto xl:gap-1 xl:px-2" aria-haspopup={currentSpace ? "dialog" : "menu"}
+      aria-expanded={currentSpace ? panel === "metrics" : undefined}
+      onClick={currentSpace ? () => openOverlay("metrics") : undefined}>
+      <ChartColumn size={16} strokeWidth={1.8} aria-hidden /><span className="hidden xl:inline text-xs font-medium">Metrics</span>
+    </IconButton>
+  );
   const listOpen = panel === "list";
   const documentsOpen = panel === "documents";
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const projection = useWorkspaceStore((s) => s.layoutMode);
-  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const isolated = useWorkspaceStore((s) => s.isolated);
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
@@ -280,15 +288,18 @@ export function WorkspaceChrome({
               {!!pendingCount && <><span className="dock-inbox-label">Inbox</span><strong className="dock-badge">{formatCount(pendingCount)}</strong></>}
             </IconButton>
           )}
-          <IconButton ref={metricsTrigger} label="Metrics" title="Metrics" className="xl:w-auto xl:gap-1 xl:px-2" aria-haspopup="dialog"
-            aria-expanded={panel === "metrics"} onClick={() => openOverlay("metrics")}>
-            <ChartColumn size={16} strokeWidth={1.8} aria-hidden /><span className="hidden xl:inline text-xs font-medium">Metrics</span>
-          </IconButton>
-          {panel === "metrics" && (
+          {currentSpace ? metricsButton : (
+            <SpacePicker spaces={spaces} currentSpace={currentSpace} totalTaskCount={totalTaskCount}
+              metricsTrigger={metricsButton} onSelectSpace={space => {
+                onSelectSpace(space);
+                openOverlay("metrics");
+              }} />
+          )}
+          {panel === "metrics" && currentSpace && (
             <Dialog workbench label="Metrics" className="bench metrics-bench" onClose={closeSurface}
               resolveFinalFocus={() => metricsTrigger.current}>
               <Suspense fallback={<div role="status" className="surface-loading">Loading metrics…</div>}>
-                <MetricsWorkbench key={currentSpace} spaceId={currentSpace ?? ""} client={client}
+                <MetricsWorkbench key={currentSpace} spaceId={currentSpace} client={client}
                   workers={workers} tasks={tasks} truncated={tasksTruncated} stale={nonHealthy} />
               </Suspense>
             </Dialog>

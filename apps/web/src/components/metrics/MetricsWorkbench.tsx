@@ -18,13 +18,11 @@ export default function MetricsWorkbench({ client, stale, ...source }: Sample & 
   const { model, usage, capacity, messages, partial, analyzed, loaded, missing, loading, truncated, refresh } = useMetrics(client, source);
   const measured = model.measuredRounds;
   const pending = loading && (missing == null || usage === undefined || messages === undefined);
-  const header = <PanelHeader actions={source.spaceId && <IconButton label="Refresh metrics" title="Refresh metrics"
-    disabled={loading || !client} onClick={refresh}><RefreshCw size={15} aria-hidden /></IconButton>}>
-    <div className="bench-nav"><ChartColumn size={17} aria-hidden /><h1>Metrics</h1><span>{source.spaceId}</span></div>
-  </PanelHeader>;
-  if (!source.spaceId) return <>{header}<p className="metrics-body">Select a Space in the workspace to view its metrics.</p></>;
   return <>
-    {header}
+    <PanelHeader actions={<IconButton label="Refresh metrics" title="Refresh metrics"
+      disabled={loading || !client} onClick={refresh}><RefreshCw size={15} aria-hidden /></IconButton>}>
+      <div className="bench-nav"><ChartColumn size={17} aria-hidden /><h1>Metrics</h1><span>{source.spaceId}</span></div>
+    </PanelHeader>
     <div role="tablist" aria-label="Metrics views" className="metrics-tabs bench-modes" onKeyDown={e => navigate(e, "button")}>
       {tabs.map(([name, Icon], i) => <button type="button" role="tab" id={`metrics-view-${i}`} key={name}
         aria-selected={tab === name} aria-controls="metrics-panel" tabIndex={tab === name ? 0 : -1}

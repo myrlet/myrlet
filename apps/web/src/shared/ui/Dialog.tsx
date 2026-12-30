@@ -59,7 +59,7 @@ export function Dialog({
         <Base.Backdrop
           forceRender={nestedBackdrop}
           data-dialog-shade={animate.current || undefined}
-          className={`fixed inset-0 z-workbench ${nestedBackdrop ? "" : "backdrop-blur-[2px]"} ${workbench || nestedBackdrop ? "bg-black/30 dark:bg-black/55" : "bg-black/50"}`}
+          className={`fixed inset-0 z-workbench ${workbench || nestedBackdrop ? "bg-black/30 dark:bg-black/55" : "bg-black/50"}`}
         />
         <Base.Popup
           ref={panel}

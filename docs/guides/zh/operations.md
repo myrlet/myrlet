@@ -94,7 +94,7 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 ### Metrics 工作台
 
-选择一个 Space，打开右上角的 **Metrics**。如果当前是全局视图，页面会提示先选择 Space。按 `Escape` 返回工作区。
+选择一个 Space，打开右上角的 **Metrics**。在 **All Tasks** 下点击 **Metrics** 会打开 Space 选择器，选定后直接进入该 Space 的指标页。按 `Escape` 返回工作区。
 
 每次打开或点击 **Refresh metrics** 都会捕获一份冻结样本，不会后台轮询。样本以所选 Space 中最新 200 个已加载任务为上限，并读取 Space 用量汇总与最新 50 条 Space Chat 消息；工作台会标明部分采样或读取，并在 Hub 断开时将快照标为过期：
 

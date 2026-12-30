@@ -2,7 +2,7 @@ import "./documents.css";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { Button, IconButton } from "../../shared/ui/Button";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ArrowLeft, History, PanelLeft, RefreshCw } from "lucide-react";
+import { History, PanelLeft, RefreshCw } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { DocumentRecord, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
@@ -77,15 +77,12 @@ export function DocumentsModal(props: Props) {
         button.click();
       }
     }} label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={requestClose}
-    header={<>
-      <Button className="docs-back" variant="ghost" size="sm" aria-label="Back" onClick={requestClose}>
-        <ArrowLeft size={16} aria-hidden /><span>Back</span>
-      </Button>
+    header={
       <div className="drawer-tools" role="group" aria-label="Document slots">
         {[...(spaceId ? ["Board", "Memory"] : []), "Hub memory"].map(name =>
           <Button size="sm" variant="ghost" key={name} disabled={editing} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</Button>)}
       </div>
-    </>}
+    }
     actions={<>
       {tab !== "Hub memory" && <span className="docs-space truncate" title={spaceId}>{spaceId}</span>}
       <IconButton label="Refresh document" disabled={editing} onClick={() => refresh(v => v + 1)}><RefreshCw size={14} /></IconButton>

@@ -8,7 +8,6 @@
   overflow: hidden;
   font-variant-numeric: tabular-nums;
 }
-.metrics-bench.bench-dialog:has(> p.metrics-body) { width: min(94vw, 480px); height: fit-content; }
 .metrics-bench .bench-bar { grid-template-columns: minmax(0, 1fr) auto; min-height: calc(2 * var(--space-6)); }
 .metrics-bench .bench-bar button:disabled { opacity: .7; }
 .metrics-bench .bench-nav > span { color: var(--text-secondary); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -28,7 +27,7 @@
 .metrics-tabs button > span, .metrics-outcome { display: flex; gap: var(--space-2); align-items: center; }
 .metrics-bench :is(button, .metrics-body):focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-inset); }
 .metrics-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4) var(--space-6); overflow-wrap: anywhere; }
-.metrics-body p, p.metrics-body { margin: var(--space-2) 0; color: var(--text-secondary); line-height: 1.55; }
+.metrics-body p { margin: var(--space-2) 0; color: var(--text-secondary); line-height: 1.55; }
 .metrics-body .metrics-scope { margin: 0; font-size: var(--type-fact); }
 .metrics-body p[role=status] { color: var(--text-primary); font-weight: 500; }
 .metrics-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 25%); margin-top: var(--space-4); gap: var(--space-5); align-items: start; }
@@ -57,9 +56,10 @@
 .metrics-row[aria-pressed=true] { background: var(--bg-selected); box-shadow: inset 2px 0 var(--accent); }
 .metrics-name { display: flex; align-items: baseline; gap: var(--space-1) var(--space-2); flex-wrap: wrap; min-width: 0; }
 .metrics-name strong { color: var(--text-primary); font-weight: 550; font-size: var(--type-body); }
-.metrics-value { position: relative; width: 100%; }
+.metrics-value { position: relative; width: 100%; font-variant-numeric: tabular-nums; }
 .metrics-value > span { position: absolute; clip-path: inset(50%); inset: 0; overflow: hidden; }
-.metrics-value svg { display: block; margin-top: var(--space-1); }
+.metrics-value svg { display: block; margin-top: var(--space-1); background: var(--border-subtle); border-radius: var(--radius-xs); }
+.metrics-row:has(.metrics-value svg) .metrics-value { align-self: start; }
 .metrics-stack { border-radius: var(--radius-xs); }
 .metrics-plot { margin-top: var(--space-5); }
 .metrics-plot > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); margin-top: var(--space-2); }

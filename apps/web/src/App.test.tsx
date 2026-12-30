@@ -114,7 +114,7 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   expect(screen.getByDisplayValue("Operator draft")).toBe(editor);
   await click("Discard & reload");
   await screen.findByText("Concurrent update");
-  await click("Back");
+  await click("Close workbench");
 
   await click("Settings");
   fireEvent.click(await screen.findByRole("button", { name: "Prompts" }));

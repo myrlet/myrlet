@@ -92,7 +92,7 @@ function renderBoard(markdown: string) {
   return { onClose, onCopyText, listDocumentRevisions };
 }
 
-it("opens a page, remembers each document and returns via Back", async () => {
+it("opens a page, remembers each document and has a single close action", async () => {
   const { onClose } = renderBoard("Board text");
   const page = screen.getByRole("region", { name: "Board & Memory" });
   expect(page.classList.contains("workspace-page")).toBe(true);
@@ -107,7 +107,23 @@ it("opens a page, remembers each document and returns via Back", async () => {
   fireEvent.click(screen.getByText("Board"));
   await screen.findByText("Board text");
   expect(screen.getByLabelText("space:team:board content").scrollTop).toBe(240);
-  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("protects an unsaved draft on both close and Escape", async () => {
+  const { onClose } = renderBoard("Board text");
+  fireEvent.click(await screen.findByText("Edit"));
+  const editor = screen.getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(editor, { target: { value: "Draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+  expect(editor.value).toBe("Draft");
+  fireEvent.keyDown(editor, { key: "Escape" });
+  const discard = await screen.findByRole("button", { name: "Discard & close" });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(discard);
   expect(onClose).toHaveBeenCalledOnce();
 });
 

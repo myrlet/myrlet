@@ -151,7 +151,7 @@ await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll
   });
   await openBoardMemory();
   await ready('.docs-reader table');
-  await check('boardScroll', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), button('Back')] }, () => {
+  await check('boardScroll', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), close] }, () => {
     const pane = document.querySelector('.docs-pane');
     if (pane.scrollHeight > pane.clientHeight + 1) return false;
     const scroll = document.querySelector('.docs-reader .result-table-scroll');
@@ -181,7 +181,7 @@ await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll
   }, 'last Board column not reachable by local scrolling');
   await btn('Revisions');
   await ready('.docs-diff');
-  await check('diffLine', { panel: ['.docs-pane', '.docs-diff', '.docs-diff [data-change]'], hit: button('Back') }, () =>
+  await check('diffLine', { panel: ['.docs-pane', '.docs-diff', '.docs-diff [data-change]'], hit: close }, () =>
     [...document.querySelectorAll('.docs-diff [data-change=added]')].some(line => /\S{4096}/.test(line.textContent)),
     'unbroken code line missing from revision diff');
 });

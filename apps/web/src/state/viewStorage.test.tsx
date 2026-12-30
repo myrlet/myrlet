@@ -60,6 +60,32 @@ it("applies Dark during the click, persists it and follows System only on reques
   expect(root.dataset.theme).toBe("dark");
 });
 
+it("keeps paint transitions paused through the latest theme repaint only", () => {
+  const callbacks = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { callbacks.set(++id, fn); return id; });
+  vi.stubGlobal("cancelAnimationFrame", (frame: number) => callbacks.delete(frame));
+  function tick() {
+    const pending = Array.from(callbacks.values());
+    callbacks.clear();
+    pending.forEach(fn => fn(0));
+  }
+  const root = document.documentElement;
+  root.dataset.theme = "light";
+  const view = renderHook(useAppearance);
+  act(() => view.result.current.setTheme("dark"));
+  tick();
+  act(() => view.result.current.setTheme("light"));
+  tick();
+  expect(root.hasAttribute("data-theme-switching")).toBe(true);
+  tick();
+  expect(root.hasAttribute("data-theme-switching")).toBe(false);
+  act(() => view.result.current.setTheme("dark"));
+  view.unmount();
+  expect(callbacks.size).toBe(0);
+  expect(root.hasAttribute("data-theme-switching")).toBe(false);
+});
+
 it("switches appearance when local storage denies writes", () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage denied"); });
   const { result } = renderHook(useAppearance);

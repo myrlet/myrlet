@@ -94,7 +94,7 @@ In a Task’s **Overview → Artifacts**, choose **Preview** for images (up to 1
 
 ### Metrics workbench
 
-Select a Space and open **Metrics** in the top right. The global view asks you to choose a Space first. Press `Escape` to return to the workspace.
+Select a Space and open **Metrics** in the top right. From **All Tasks**, **Metrics** opens the Space picker. Choose a Space to open its metrics directly. Press `Escape` to return to the workspace.
 
 Opening the workbench or choosing **Refresh metrics** captures one frozen sample; it does not poll. The sample is bounded to the newest 200 loaded Tasks in the selected Space, plus the Space usage aggregate and the latest 50 Space Chat messages for handoff receipts. The workbench labels partial sampling or reads and marks a detached Hub snapshot as stale:
 

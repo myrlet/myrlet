@@ -54,17 +54,17 @@
   /* Motion: explicit curves and transitions only ---------------------- */
   --duration-fast: 120ms;
   --duration-base: 180ms;
+  --duration-paint: var(--duration-fast);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-drawer: cubic-bezier(0.22, 1, 0.36, 1);
   /* Short direct interactions decelerate cleanly without overshoot. */
   --ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
-  --transition-colors: background-color 120ms var(--ease-out),
-    border-color 120ms var(--ease-out), color 120ms var(--ease-out);
-  --transition-control: background-color 120ms var(--ease-out),
-    border-color 120ms var(--ease-out), color 120ms var(--ease-out),
-    box-shadow 120ms var(--ease-out), transform 120ms var(--ease-out);
-  --transition-surface: background-color 120ms var(--ease-out),
-    border-color 120ms var(--ease-out), box-shadow 120ms var(--ease-out);
+  --transition-colors: background-color var(--duration-paint) var(--ease-out),
+    border-color var(--duration-paint) var(--ease-out), color var(--duration-paint) var(--ease-out);
+  --transition-control: var(--transition-colors), box-shadow var(--duration-paint) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+  --transition-surface: background-color var(--duration-paint) var(--ease-out),
+    border-color var(--duration-paint) var(--ease-out), box-shadow var(--duration-paint) var(--ease-out);
 
   /* Layout ------------------------------------------------------------ */
   --view-header-height: 52px;
@@ -107,6 +107,9 @@
   --atlas-running-blue: var(--status-running-fg);
   --status-failed-fg: var(--status-cancelled-fg);
 }
+
+/* Only paint feedback pauses when a theme changes, including in portals. */
+:root[data-theme-switching] { --duration-paint: 0s; }
 
 /* Keep full touch targets on phones and hybrid devices. */
 @media (min-width: 640px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {

@@ -3,7 +3,7 @@
 .docs-pane { --doc-inset: max(var(--surface-inline-inset), (100% - 1000px) / 2); }
 .docs-pane .bench-bar {
   border-bottom: 0;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-4);
   padding-inline: var(--surface-inline-inset);
 }
@@ -66,13 +66,13 @@
 .docs-pane .hub-empty-hint > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .docs-pane :is(.docs-reader, .docs-diff, .docs-rail button):focus-visible { outline-offset: var(--focus-ring-inset); }
 @container reader (max-width: 600px) {
-  .docs-space, .docs-back .control-content > span { display: none; }
+  .docs-space { display: none; }
   .docs-pane .bench-bar { gap: var(--space-2); padding-inline: var(--space-2); }
-  .docs-pane .bench-bar .docs-back { min-width: var(--workbench-control-min); padding-inline: var(--space-1); }
   .docs-pane .bench-bar .drawer-tools[role="group"] { column-gap: var(--space-2); }
 }
 @container reader (max-width: 380px) {
-  .docs-pane .bench-actions .bench-close { display: none; }
+  .docs-pane .bench-bar .drawer-tools[role="group"] { column-gap: 0; }
+  .docs-pane .bench-bar .drawer-tools[role="group"] button { padding-inline: var(--space-1); }
 }
 .docs-pane .drawer-tools { padding-block: var(--space-1); border-bottom: 1px solid var(--border-subtle); }
 .docs-pane .drawer-tools button { height: auto; min-height: var(--workbench-row-min); min-width: var(--workbench-control-min); }

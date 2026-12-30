@@ -6,8 +6,8 @@ import { WallPlot } from "./WallPlot";
 import { Comparison, count, duration, milliseconds, percent } from "./Comparison";
 
 type Metrics = { model: ReturnType<typeof metricsModel> };
-const active = { label: "Active", format: duration, ink: "input" };
-const uncached = { label: "Uncached", ink: "output" };
+const active = { label: "Active", format: duration };
+const uncached = { label: "Uncached" };
 const id = (task: SnapshotTaskSummary) => <code>{task.id}</code>;
 
 function Stack({ queue, active, wait, total }: { queue: number; active: number; wait: number; total: number }) {
@@ -25,7 +25,6 @@ function Stack({ queue, active, wait, total }: { queue: number; active: number; 
 
 export function WallTime({ model }: Metrics) {
   const all = model.wall[0];
-  const longest = Math.max(...all.rows.map(r => r.wall));
   if (!all.rows.length) return <p role="status">{model.finished ? "No valid claim and finish timings available." : "No finished tasks in this sample."}</p>;
   return <>
     <h2>Time to finish</h2>
@@ -35,14 +34,14 @@ export function WallTime({ model }: Metrics) {
       <span>Active {percent(all.total ? all.active / all.total : null)}</span>
       <span>Post-claim wait {percent(all.total ? all.wait / all.total : null)}</span>
     </div>
-    <Comparison label="Role · wall share" columns={[{ label: "Queue", format: duration }, { ...active, ink: undefined },
+    <Comparison label="Role · wall share" columns={[{ label: "Queue", format: duration }, active,
       { label: "Wait", format: duration }, { label: "Wall", format: duration }]}
       rows={model.wall.map(row => ({ name: row.label, note: `n=${row.rows.length}`, values: row.p50,
         strip: <Stack {...row} />,
         facts: [["Queue", milliseconds(row.queue)], ["Active", milliseconds(row.active)], ["Wait", milliseconds(row.wait)],
           ["Total wall", milliseconds(row.total)], ["Wait share", percent(row.total ? row.wait / row.total : null)]],
         records: () => <><p>Longest post-claim wait first · Queue / Active / Wait</p>
-          {row.rows.map(t => <div key={t.task.id}>{id(t.task)}<Stack {...t} total={longest} />
+          {row.rows.map(t => <div key={t.task.id}>{id(t.task)}<Stack {...t} total={t.wall} />
             <span>{milliseconds(t.queue)} / {milliseconds(t.active)} / {milliseconds(t.wait)}</span></div>)}</>,
       }))}>
       <p>Bars divide cumulative wall time. Columns show independent P50 values, not additive stages.</p>
@@ -57,7 +56,7 @@ export function Rounds({ model }: Metrics) {
   return <>
     <h2>Round escalation</h2>
     <p>{measured} of {model.expectedRounds} settled rounds. Medians by declared role, including ongoing sessions. R4+ pools all later rounds, not task averages.</p>
-    <Comparison label="Role · round" columns={[uncached, { label: "Cache read", ink: "cache" }, active]}
+    <Comparison label="Role · round" columns={[uncached, { label: "Cache read" }, active]}
       rows={model.rounds.map(r => ({ name: `${r.label} · ${r.bucket}`, note: `n=${r.pool.length}`,
         values: [r.uncached, r.cache, r.active],
         facts: [["Input + output", count(r.uncached)], ["Reported", `${r.usageN}/${r.pool.length}`],
@@ -66,7 +65,7 @@ export function Rounds({ model }: Metrics) {
           {id(t.task)}<span>R{t.number}</span>
           <span>{count(t.uncached)} uncached · {count(t.cache ?? null)} cache · {milliseconds(t.active)}</span></div>)),
       }))}>
-      <p>Uncached = input + output. Cache reads measure repeated token reads, not context length. Columns scale independently.</p>
+      <p>Uncached = input + output. Cache reads measure repeated token reads, not context length.</p>
     </Comparison>
   </>;
 }
@@ -82,8 +81,8 @@ export function Rework({ model, messages, more }: Metrics & { messages?: number;
   return <>
     <h2>Rework & handoffs</h2>
     <p>Finished dev and dev-codex tasks only. Round count is a proxy, not a defect verdict. Other roles, including standing reviews, are excluded.</p>
-    {model.whole.total ? <Comparison label="Share of development" columns={[{ label: "Active", format: percent, ink: "input" },
-      { ...uncached, format: percent }]}
+    {model.whole.total ? <Comparison label="Share of development" columns={[{ label: "Active", ratioInk: "input" },
+      { ...uncached, ratioInk: "output" }]}
       rows={groups.map((g, i) => ({ name: ["1–2 rounds · clean", "3+ rounds · whole tasks", "R3+ only · incremental"][i],
         note: `${g.count}/${g.total} ${i === 2 ? "rounds" : "tasks"}`, values: [g.active, g.uncached],
         facts: [["Active share", percent(g.active)], ["Uncached share", percent(g.uncached)],
@@ -95,7 +94,7 @@ export function Rework({ model, messages, more }: Metrics & { messages?: number;
     <h3>Handoff receipts</h3>
     {messages == null ? <p>Space messages unavailable.</p> : <>
       <p>{receipts} targets in the latest {messages} Space messages{more && " · older messages not loaded"}. Inbox is a handoff, not a failure.</p>
-      {!!receipts && <Comparison label="Outcome" columns={[{ label: "Targets", ink: "output" }]}
+      {!!receipts && <Comparison label="Outcome" columns={[{ label: "Targets" }]}
         rows={model.deliveries!.map(([name, list]) => ({ name: name.replaceAll("_", " "), note: `n=${list.length}`,
           values: [list.length], facts: [["Targets", list.length], ["Share", percent(list.length / receipts)]],
           records: () => list.map((d, i) => <div key={i}><code>{d.target}</code><span>{d.outcome}</span></div>),
@@ -110,7 +109,7 @@ export function Efficiency({ model }: Metrics) {
     <h2>Role efficiency</h2>
     <p>Finished tasks · P50 active time and rounds. Uncached = mean input + output per task with complete pairs.</p>
     <Comparison label="Declared role" columns={[active, { label: "Rounds" }, uncached,
-      { label: "Cache hit", format: percent, ink: "cache" }]}
+      { label: "Cache hit", ratioInk: "cache" }]}
       rows={model.units.map(r => ({ name: r.label, note: `n=${r.tasks.length}`, values: [r.active, r.rounds, r.uncached, r.hit],
         facts: [["Active P50", milliseconds(r.active)], ["Rounds P50", count(r.rounds)], ["Uncached/task", count(r.uncached)],
           ["Complete usage", `n=${r.usageN}`], ["Cache hit", percent(r.hit)], ["Paired cache", `n=${r.cacheN}`]],

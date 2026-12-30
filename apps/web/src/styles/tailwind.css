@@ -72,7 +72,12 @@
   }
   .ui-popup [data-highlighted] {
     background: var(--bg-hover);
-    outline: none;
+  }
+  .ui-popup [data-highlighted]:focus-visible,
+  .settings-workbench-nav :is(button, select):focus-visible,
+  .theme-segment-btn:focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring);
+    outline-offset: var(--focus-ring-inset);
   }
   .ui-popup [data-disabled] {
     color: var(--text-muted);

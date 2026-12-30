@@ -44,8 +44,7 @@
   height: var(--dock-clear);
   min-width: 0;
   padding: env(safe-area-inset-top) var(--space-4) 0 var(--space-4);
-  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap;
   pointer-events: auto;
@@ -222,6 +221,8 @@
 .running-now-word { color: var(--text-muted); font-weight: 400; }
 .running-now-chevron { color: var(--text-muted); flex: none; }
 .running-now-popover { width: min(360px, calc(100vw - var(--space-6))); padding: var(--space-2); }
+/* A workbench can open on this very click; never leave an exiting list over it. */
+.running-now-popover[data-ending-style] { visibility: hidden; transition: none; }
 .running-now-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: var(--space-1) var(--space-2) var(--space-2);
@@ -265,7 +266,7 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-out);
+  transition: color var(--duration-paint) var(--ease-out);
 }
 
 :is(.workspace-bar, .grouped-tasks) .projection-switch-btn[data-active="true"] {

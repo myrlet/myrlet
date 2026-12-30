@@ -1,8 +1,9 @@
+import { useRef } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { formatCount, slotLabel, taskStateMeta } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
-import { Popover } from "../../shared/ui/Popover";
+import { Popover, type PopoverActions } from "../../shared/ui/Popover";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
@@ -23,6 +24,8 @@ export function RunningNowPill({
   readonly tasks: readonly SnapshotTaskSummary[];
   readonly scope: string;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const popover = useRef<PopoverActions>(null);
   const { inspect } = useDispatchFacts();
   const { workers, roundsById } = useTaskCardFacts();
   const workerMap = new Map(workers.map((w) => [w.workerId, w]));
@@ -41,13 +44,21 @@ export function RunningNowPill({
   }));
   const summaryParts = summary.map(({ count, label }) => `${count} ${label}`);
 
+  function dismiss() {
+    popover.current?.close();
+    // The next surface must capture the stable opener, not this disappearing row.
+    trigger.current?.focus({ preventScroll: true });
+  }
+
   return (
     <Popover
+      actionsRef={popover}
       label={`Active tasks in ${scope}`}
       className="running-now-popover"
       align="end"
       trigger={
         <button
+          ref={trigger}
           type="button"
           className="running-now-trigger tabular"
           aria-label={`Active tasks · ${summaryParts.join(", ")}`}
@@ -87,7 +98,10 @@ export function RunningNowPill({
               <button
                 type="button"
                 className="running-now-item"
-                onClick={() => inspect?.(task.id)}
+                onClick={() => {
+                  dismiss();
+                  inspect?.(task.id);
+                }}
               >
                 <TaskStatusBadge state={task.status} variant="icon" />
                 <span className="running-now-item-body">
@@ -110,7 +124,10 @@ export function RunningNowPill({
           <button
             type="button"
             className="workspace-filter-clear"
-            onClick={() => useWorkspaceStore.getState().openOverlay("list")}
+            onClick={() => {
+              dismiss();
+              useWorkspaceStore.getState().openOverlay("list");
+            }}
           >
             +{formatCount(active.length - 12)} more · Open task list
           </button>
