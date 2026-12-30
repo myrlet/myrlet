@@ -21,8 +21,6 @@
   border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap;
 }
-.grouped-toolbar .projection-switch { height: var(--workbench-control-min); }
-.grouped-toolbar .projection-switch-btn { height: 100%; }
 .grouped-toolbar .button { margin-inline-start: auto; }
 .grouped-toolbar .button[aria-pressed=true] { color: var(--accent); background: var(--bg-selected); }
 .grouped-tasks .worker-slots-view { padding-block: 0; }

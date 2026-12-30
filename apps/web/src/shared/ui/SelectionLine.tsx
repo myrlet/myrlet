@@ -18,6 +18,11 @@ export function SelectionLine({ value }: { value: string | null }) {
     // Offsets stay local even when the enclosing dialog scales in. Resize and
     // wrap corrections snap; only a pointer activation opts into a slide.
     const measure = (resize: boolean) => {
+      // A narrow scrolling rail must also reveal selections made without a
+      // pointer, including when a count grows or the viewport shrinks.
+      if (group.scrollWidth > group.clientWidth && getComputedStyle(group).overflowX === "auto") {
+        selected.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
       const y = selected.offsetTop + selected.offsetHeight - group.clientHeight;
       const transform = `translate(${selected.offsetLeft}px, ${y}px) scaleX(${selected.offsetWidth})`;
       if (line.style.transform === transform) return;

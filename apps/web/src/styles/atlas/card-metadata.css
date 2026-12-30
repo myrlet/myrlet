@@ -31,15 +31,6 @@
 .card-outputs .card-files[data-compact] { flex: none; }
 .card-outputs .output-link { min-width: 4.5em; }
 .card-outputs .triage-chip { gap: .3em; padding-inline: .42em; }
-.atlas-compact-row:has(.compact-references) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-.atlas-compact-row > .compact-references {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0;
-  color: var(--text-secondary);
-  grid-column: 1 / -1;
-  padding: 0 var(--row-inset) var(--space-2);
-  font-size: var(--text-sm);
-}
-.atlas-compact-row .card-prs :is(a, button) { min-height: 26px; }
 
 /* On touch the entire card opens the reader. Reserve its action slot for
    zoom, and enlarge the hit area without pushing the progress row upward. */
@@ -131,7 +122,7 @@
 }
 /* Touch has no hover, so leave both marks visible. */
 @media (hover: hover) and (pointer: fine) {
-  :is(.atlas-node, .slot-task-card, .atlas-compact-row):not(:hover, :has(:focus-visible)) .card-runtime {
+  :is(.atlas-node, .slot-task-card):not(:hover, :has(:focus-visible)) .card-runtime {
     & .card-runtime-reveal { opacity: 0; transform: translateX(65%) scale(.7); }
     & .card-runtime-dock { opacity: 1; transform: scaleX(1); }
   }
@@ -161,7 +152,6 @@
 }
 
 .card-round-number { font-weight: 600; color: var(--text-secondary); }
-.atlas-compact-row:not([data-status="finished"]) .atlas-compact-title { -webkit-line-clamp: 3; }
 .triage-metrics > .activity-pulse, .activity-pulse {
   display: inline-flex; flex: none; align-items: end; gap: var(--space-half); height: 16px; margin-inline-start: auto;
   color: color-mix(in srgb, var(--accent) 58%, var(--border-default));

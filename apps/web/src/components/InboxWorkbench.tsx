@@ -233,6 +233,8 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     paging.current = null;
     setTargetTask(null);
     const active = filter === next ? "All" : next;
+    // Toggling off the last filter can scroll its button out of the rail.
+    if (active !== next) filtersRef.current?.querySelector("button")?.focus({ preventScroll: true });
     setFilter(active);
     const keep = current && (active === "All" || (active === "Unread" ? current.message.readAtMs == null : current.group === active));
     if (!keep) {

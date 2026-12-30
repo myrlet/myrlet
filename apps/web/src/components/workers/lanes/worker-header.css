@@ -57,7 +57,7 @@
 .lane-resource strong { color: var(--text-primary); text-align: end; font-weight: 600; font-size: var(--type-fact); }
 .lane-amount { grid-column: 1 / -1; color: var(--text-secondary); }
 .lane-meter { grid-column: 1 / -1; height: var(--space-1); overflow: hidden; border-radius: var(--radius-pill); background: var(--border-subtle); }
-.lane-meter i { display: block; height: 100%; background: var(--level-color, var(--accent)); }
+.lane-meter i { display: block; height: 100%; background: var(--level-color, var(--text-muted)); }
 .lane-telemetry-group[data-stale] .lane-meter i { background: var(--text-muted); }
 .worker-staging-title .lane-count, .worker-lane-header :is(.lane-count, .lane-scope) { padding: 0; background: transparent; border: 0; }
 .lane-identity:has(.worker-draining-tag) .lane-worker-id { display: none; }

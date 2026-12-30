@@ -86,8 +86,9 @@ export function checkCards({ check, required }, { width, cards }) {
   if (typeof cards === 'number') check(nodes.length === cards, 'cards', `${nodes.length} cards != expected ${cards}`);
   for (const node of nodes) {
     const box = rect(node);
-    const parts = compact ? ['.atlas-compact-title', '.compact-references']
+    const parts = compact ? ['.atlas-compact-title', '.task-card-status', '.atlas-compact-signal, .atlas-compact-decision']
       : node.querySelector('.atlas-summary') ? ['.triage-title', '.status-icon'] : ['.triage-title', '.triage-footer'];
+    if (compact) check(getComputedStyle(node).boxShadow === 'none', '.atlas-compact-row', 'compact row has a card shadow');
     for (const selector of parts) {
       const child = node.querySelector(selector);
       const b = child && rect(child);
