@@ -221,6 +221,17 @@ async fn invalid_role_updates_are_atomic_and_reject_scoped_prompt_keys() {
             r#"{"promptKey":"worker:ABCDEFGHJKMNPQRT"}"#,
             "InvalidInput",
         ),
+        ("uppercase key", r#"{"promptKey":"Review"}"#, "InvalidInput"),
+        (
+            "colon in named key",
+            r#"{"promptKey":"review:extra"}"#,
+            "InvalidInput",
+        ),
+        (
+            "leading punctuation",
+            r#"{"promptKey":".review"}"#,
+            "InvalidInput",
+        ),
         (
             "invalid capability",
             r#"{"routing":{"requiredCapabilities":["Not-A-Capability"]}}"#,
@@ -391,6 +402,17 @@ async fn submit_resolves_role_prompt_and_handle_without_mutating_snapshot() {
             "/v1/prompts/review",
             common::ADMIN,
             r#"{"text":"NAMED REVIEW"}"#
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        put(
+            &hub,
+            "/v1/prompts/space:reviews",
+            common::ADMIN,
+            r#"{"text":"SCOPED REVIEW"}"#
         )
         .await
         .0,
