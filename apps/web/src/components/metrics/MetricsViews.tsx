@@ -3,11 +3,11 @@ import { taskStateMeta } from "../../format";
 import type { capacitySnapshot, metricsModel } from "../../model/metricsModel";
 import { TaskStatusIcon } from "../StatusBadge";
 import { WallPlot } from "./WallPlot";
-import { Comparison, count, duration, milliseconds, percent } from "./Comparison";
+import { Comparison, count, duration, milliseconds, percent, tokenCompact } from "./Comparison";
 
 type Metrics = { model: ReturnType<typeof metricsModel> };
 const active = { label: "Active", format: duration };
-const uncached = { label: "Uncached" };
+const uncached = { label: "Uncached", format: tokenCompact };
 const id = (task: SnapshotTaskSummary) => <code>{task.id}</code>;
 
 function Stack({ queue, active, wait, total }: { queue: number; active: number; wait: number; total: number }) {
@@ -80,9 +80,9 @@ export function Rework({ model, messages, more }: Metrics & { messages?: number;
   const groups = [model.clean, model.whole, model.incremental];
   return <>
     <h2>Rework & handoffs</h2>
-    <p>Finished dev and dev-codex tasks only. Round count is a proxy, not a defect verdict. Other roles, including standing reviews, are excluded.</p>
+    <p>Finished development tasks (backend, ui, dev, dev-codex) only. Round count is a proxy, not a defect verdict. Standing review and audit roles are excluded.</p>
     {model.whole.total ? <Comparison label="Share of development" columns={[{ label: "Active", ratioInk: "input" },
-      { ...uncached, ratioInk: "output" }]}
+      { label: "Uncached", ratioInk: "output" }]}
       rows={groups.map((g, i) => ({ name: ["1–2 rounds · clean", "3+ rounds · whole tasks", "R3+ only · incremental"][i],
         note: `${g.count}/${g.total} ${i === 2 ? "rounds" : "tasks"}`, values: [g.active, g.uncached],
         facts: [["Active share", percent(g.active)], ["Uncached share", percent(g.uncached)],
@@ -111,7 +111,7 @@ export function Efficiency({ model }: Metrics) {
     <Comparison label="Declared role" columns={[active, { label: "Rounds" }, uncached,
       { label: "Cache hit", ratioInk: "cache" }]}
       rows={model.units.map(r => ({ name: r.label, note: `n=${r.tasks.length}`, values: [r.active, r.rounds, r.uncached, r.hit],
-        facts: [["Active P50", milliseconds(r.active)], ["Rounds P50", count(r.rounds)], ["Uncached/task", count(r.uncached)],
+        facts: [["Active P50", milliseconds(r.active)], ["Rounds P50", count(r.rounds)], ["Uncached/task", tokenCompact(r.uncached)],
           ["Complete usage", `n=${r.usageN}`], ["Cache hit", percent(r.hit)], ["Paired cache", `n=${r.cacheN}`]],
         records: () => r.tasks.map(t => <div key={t.id}>{id(t)}<span>{duration(t.rounds.activeMs)} · {t.rounds.observed} {t.rounds.observed === 1 ? "round" : "rounds"}</span></div>),
       }))}>

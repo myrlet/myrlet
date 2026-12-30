@@ -49,24 +49,39 @@ export function BrowserPreferences({ theme, onChangeTheme, client, onClose, retu
   const shortcuts = useRef<HTMLButtonElement>(null);
   const [showKeys, setShowKeys] = useState(false);
   return (
-    <SettingsDialog label="Preferences" onClose={onClose} returnFocus={returnFocus}>
+    <SettingsDialog label="Preferences" onClose={onClose} returnFocus={returnFocus}
+      description="Local browser settings and current Hub session details.">
       <div className="settings-detail browser-preferences">
         <div className="preference-row">
-          <strong>Appearance</strong>
+          <div className="preference-copy">
+            <strong>Appearance</strong>
+            <span className="preference-desc">Choose light, dark, or match your system theme.</span>
+          </div>
           <AppearanceSwitch theme={theme} onChangeTheme={onChangeTheme} />
         </div>
         <div className="preference-row">
-          <Button ref={shortcuts} size="sm" onClick={() => setShowKeys(true)}>
-            <Keyboard size={15} aria-hidden />Keyboard shortcuts
-          </Button>
-          <kbd className="kbd">?</kbd>
+          <div className="preference-copy">
+            <strong>Keyboard shortcuts</strong>
+            <span className="preference-desc">Navigate tasks, switch views, and open drawers from the keyboard.</span>
+          </div>
+          <div className="preference-control">
+            <Button ref={shortcuts} size="sm" onClick={() => setShowKeys(true)}>
+              <Keyboard size={15} aria-hidden />Keyboard shortcuts
+            </Button>
+            <kbd className="kbd">?</kbd>
+          </div>
         </div>
         <div className="preference-row mobile-drawer-item">
           <Button size="sm" onClick={() => open("documents")}><BookOpen size={14} aria-hidden />Board &amp; Memory</Button>
           <Button size="sm" onClick={() => open("chat")}><MessageSquare size={14} aria-hidden />Space Chat</Button>
         </div>
         <div className="preference-row">
-          {client?.remoteMcpStatus && <HubEnvironment client={client} />}
+          <div className="preference-copy">
+            <strong>Hub connection</strong>
+            {client?.remoteMcpStatus ? <HubEnvironment client={client} /> : (
+              <span className="preference-desc">Sign out of this Hub session on this browser.</span>
+            )}
+          </div>
           <Button size="sm" disabled={disconnectPending} onClick={onDisconnect}>
             <Power size={14} aria-hidden />Disconnect
           </Button>

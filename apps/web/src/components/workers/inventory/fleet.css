@@ -88,9 +88,9 @@
   .fleet-row:hover, .fleet-filters button:hover { background: var(--bg-hover); }
 }
 .fleet-row[aria-selected="true"] {
-  background: var(--bg-surface);
-  border-color: var(--border-default);
-  box-shadow: var(--shadow-card);
+  background: var(--bg-selected);
+  border-color: transparent;
+  box-shadow: none;
 }
 .fleet-row small { color: var(--status-queued-fg); }
 .fleet-main { container: fleet / inline-size; padding: var(--space-6); }

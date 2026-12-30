@@ -1,7 +1,7 @@
 import { useMemo, type ReactElement } from "react";
 import { DropdownMenu, MenuRadioGroup, MenuRadio } from "../shared/ui/DropdownMenu";
-import { useDispatchFacts } from "../state/DispatchContext";
-import { useTaskCardFacts } from "../state/TaskCardFacts";
+import { useDispatchSelector } from "../state/DispatchContext";
+import { useCardFactsSelector } from "../state/TaskCardFacts";
 import { holdsClaim } from "../model/taskState";
 import { Check, ChevronDown, CircleHelp, Play, TriangleAlert } from "lucide-react";
 
@@ -58,8 +58,9 @@ export function SpacePicker({
   onSelectSpace,
   metricsTrigger,
 }: SpacePickerProps) {
-  const { tasks, connected } = useDispatchFacts();
-  const { inboxSummaryByTask } = useTaskCardFacts();
+  const tasks = useDispatchSelector((s) => s.tasks);
+  const connected = useDispatchSelector((s) => s.connected);
+  const inboxSummaryByTask = useCardFactsSelector((s) => s.inboxSummaryByTask);
   const signals = useMemo(() => {
     const map = new Map<string, Signals>();
     for (const task of tasks) {

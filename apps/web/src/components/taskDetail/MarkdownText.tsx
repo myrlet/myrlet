@@ -8,8 +8,9 @@ export const MarkdownText = memo(function MarkdownText(props: ResultMarkdownProp
   return (
     <Suspense
       fallback={
-        <span className="text-muted" role="status">
-          Loading text…
+        <span className="flex flex-col gap-2 py-1" role="status" aria-label="Loading text">
+          <span className="skeleton-line" data-width="68%" />
+          <span className="skeleton-line" data-width="45%" />
         </span>
       }
     >

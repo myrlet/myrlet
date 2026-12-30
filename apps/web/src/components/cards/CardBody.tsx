@@ -4,7 +4,12 @@ import { DEPENDENCY_LABELS, formatCount, formatDuration, formatRoundStepCounts, 
 import { liveActiveMs, minutes } from "../../model/dispatch";
 import type { TaskPresentation } from "../../model/taskPresentation";
 import { tokenCount } from "../../model/triage";
-import { useDispatchFacts } from "../../state/DispatchContext";
+import {
+  useDispatchInspect,
+  useTaskDispatchById,
+  useTaskEstimate,
+  useTaskObservation,
+} from "../../state/DispatchContext";
 import type { AtlasDensity } from "../atlas/atlasViewport";
 import { hiddenPendingBlockerAria, hiddenPendingBlockerCount } from "../atlas/blockerSample";
 import { CardOutputs } from "../CardOutputs";
@@ -20,9 +25,8 @@ export function TriageBody({ model: m, density, suppressResult, summaryOnly, inb
   inboxSummaryByTask?: ReadonlyMap<string, InboxTaskSummary>;
 }) {
   const expanded = density === "expanded";
-  const dispatch = useDispatchFacts();
-  const forecast = dispatch.estimates.get(m.id);
-  const inspect = dispatch.inspect;
+  const forecast = useTaskEstimate(m.id);
+  const inspect = useDispatchInspect();
   const result = expanded || density === "detail" ? m.resultPreview : m.resultExcerpt;
   const excerpt = m.status === "cancelled" && m.cancelReason ? m.cancelReason : m.promptExcerpt;
   const { signal } = m;
@@ -120,11 +124,11 @@ export function TriageBody({ model: m, density, suppressResult, summaryOnly, inb
 }
 
 export function CardMetrics({ model: m, detailed, planShown }: { model: TaskPresentation; detailed: boolean; planShown: boolean }) {
-  const dispatch = useDispatchFacts();
-  const task = dispatch.byId.get(m.id);
-  const sample = m.status === "running" && !!dispatch.observations.get(m.id)?.activity?.length;
+  const task = useTaskDispatchById(m.id);
+  const observation = useTaskObservation(m.id);
+  const sample = m.status === "running" && !!observation?.activity?.length;
   const usage = tokenCount(m.usage) !== null;
-  const activeMs = task && liveActiveMs(task, dispatch.observations.get(m.id), m.nowMs);
+  const activeMs = task && liveActiveMs(task, observation, m.nowMs);
   const activeTime = activeMs ? formatDuration(0, activeMs) : m.activeTime;
   const active = activeTime !== "—";
   const timeLabel = m.status === "finished" && m.activeTime === m.duration

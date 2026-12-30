@@ -32,6 +32,7 @@
 .inbox-item {
   position: relative;
   margin: var(--space-1) var(--space-2);
+  padding-bottom: var(--space-1);
   border-bottom: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   transition: background-color var(--duration-paint) var(--ease-out);
@@ -85,9 +86,16 @@
 .inbox-marker-error { flex-wrap: wrap; }
 .inbox-quick-read, .inbox-expand {
   align-self: flex-start;
-  min-height: var(--workbench-control-min);
+  min-height: var(--control-compact);
   color: var(--text-secondary);
   font-size: var(--type-fact);
+}
+.inbox-quick-read {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  transition: var(--transition-control);
 }
 .inbox-expand { color: var(--accent); }
 .inbox-quick-read[aria-disabled] { cursor: default; color: var(--text-muted); }
@@ -141,6 +149,11 @@
   column-gap: var(--space-3);
   padding-inline: var(--surface-inline-inset);
   border-bottom: 1px solid var(--border-subtle);
+}
+.inbox-triage .inbox-shared {
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-3);
+  font-size: var(--type-meta);
 }
 .inbox-triage button {
   min-width: var(--workbench-control-min);
@@ -222,7 +235,7 @@
   .inbox-task-scope button:hover { background: var(--bg-hover); color: var(--text-primary); }
   .inbox-row:hover { background: var(--bg-hover); }
   .inbox-row:hover .inbox-byline { color: var(--text-secondary); }
-  .inbox-quick-read:hover { color: var(--accent); }
+  .inbox-quick-read:hover { background: var(--bg-hover); border-color: var(--border-default); color: var(--text-primary); }
   .inbox-expand:hover { text-decoration: underline; }
   .inbox-task:hover { color: var(--accent); }
   .inbox-more:hover { text-decoration: underline; }

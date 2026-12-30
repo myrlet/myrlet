@@ -91,7 +91,7 @@ export function PromptPreview({
         <div className="prompts-preview-identity">
           <span className="prompts-preview-kicker">
             {selection.kind === "hub"
-              ? "Hub Prompt"
+              ? "Hub Prompt · Global"
               : selection.kind === "space"
                 ? "Space Prompt"
                 : selection.kind === "named"

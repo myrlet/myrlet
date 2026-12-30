@@ -25,8 +25,14 @@ interface WorkspaceState {
   layoutMode: WorkspaceProjection;
   listGroup: ListGroup;
   slotsOpen: boolean;
+  previewTask: string | null;
+  editingDocument: boolean;
+  documentsFullscreen: boolean;
   setListGroup: (group: ListGroup) => void;
   setSlotsOpen: (open: boolean) => void;
+  setPreviewTask: (taskId: string | null) => void;
+  setEditingDocument: (editing: boolean) => void;
+  setDocumentsFullscreen: (fullscreen: boolean) => void;
   surface: Surface | null;
   /** Locate highlights a card without opening a workbench or requesting its tree. */
   locatedTaskId: string | null;
@@ -48,13 +54,26 @@ interface WorkspaceState {
 export const canvasSelection = (state: WorkspaceState) =>
   state.surface?.kind === "task" ? state.surface.reading.id : state.locatedTaskId;
 
-const initial = { surface: null, locatedTaskId: null, layoutMode: "topology", listGroup: DEFAULT_GROUP, slotsOpen: false, isolated: false } as const;
+const initial = {
+  surface: null,
+  locatedTaskId: null,
+  layoutMode: "topology",
+  listGroup: DEFAULT_GROUP,
+  slotsOpen: false,
+  isolated: false,
+  previewTask: null,
+  editingDocument: false,
+  documentsFullscreen: false,
+} as const;
 
 /** Exactly one top-level surface. Nested dialogs belong to their owning view. */
 export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
   ...initial,
   setListGroup: listGroup => set({ listGroup, slotsOpen: false }),
   setSlotsOpen: slotsOpen => set({ slotsOpen }),
+  setPreviewTask: previewTask => set({ previewTask }),
+  setEditingDocument: editingDocument => set({ editingDocument }),
+  setDocumentsFullscreen: documentsFullscreen => set({ documentsFullscreen }),
   setIsolated: (isolated) => set({ isolated }),
   setLayoutMode: (layoutMode) =>
     set((state) => ({
@@ -76,6 +95,6 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
   openInbox: (taskId, messageId) => set({ surface: { kind: "inbox", taskId, messageId } }),
   openSource: (kind, id, spaceId, term) => set({ surface: { kind, source: { id, spaceId, term } } }),
   openOverlay: (kind, target) => set({ surface: { kind, ...target } }),
-  closeSurface: () => set({ surface: null }),
+  closeSurface: () => set({ surface: null, previewTask: null, editingDocument: false, documentsFullscreen: false }),
   resetWorkspaceUi: () => set(initial),
 }));

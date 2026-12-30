@@ -8,9 +8,12 @@ import { ChevronDown, ChevronUp, MessageSquare, RefreshCw, Search, Send, X } fro
 import type { HubClient } from "../../api/client";
 import type { SpaceMessage, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
-import { chatTarget, mentions } from "../../model/chatTargets";
+import { chatTarget, indexChatTasks, mentions } from "../../model/chatTargets";
+
+const MENTIONS_SPLIT_RE = new RegExp(`(${mentions.source})`, "g");
+const COMMIT_SHA_SPLIT_RE = /(?<=\b(?:head|merge|commit) )([a-f0-9]{40})\b/i;
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { useDispatchFacts } from "../../state/DispatchContext";
+import { useDispatchSelector, type DispatchState } from "../../state/DispatchContext";
 import type { useSpaceFeed } from "../../state/useSpaceFeed";
 import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
@@ -67,8 +70,9 @@ const positions = new WeakMap<Props["clientRef"], ReadingPosition>();
 const FILTERS: readonly ChatFilter[] = ["All", "Handoffs", "Selected task"];
 
 export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask: locate, onOpenInbox, onClose }: Props) {
-  const { tasks } = useDispatchFacts();
+  const tasks = useDispatchSelector((s) => s.tasks);
   const taskById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
+  const chatTaskIndex = useMemo(() => indexChatTasks(tasks, taskById), [tasks, taskById]);
   const workerById = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
   const selected = useWorkspaceStore(state => state.locatedTaskId);
   const [initial] = useState(() => {
@@ -93,15 +97,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     searchButton, searchInput, openSearch, closeSearch, moveHit, changeQuery,
   } = useChatSearch(visible, initial);
   const hitIds = useMemo(() => new Set(hits.map(row => row.msg.id)), [hits]);
-  const [draft, setDraft] = useChatDraft(spaceId, draftBySpace);
-  const suggestionsId = useId();
-  const [mentionIndex, setMentionIndex] = useState(0);
-  const [mentionDismissed, setMentionDismissed] = useState(false);
-  const [sending, setSending] = useState(false);
-  const composerLocked = sending || !feed.connected;
-  const [error, setError] = useState("");
   const [routesExpanded, setRoutesExpanded] = useState(false);
-  const composer = useRef<HTMLTextAreaElement>(null);
   const switchMotion = useRef<FilterSwitch>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(!focusMessageId && !initial);
@@ -166,52 +162,17 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       void feed.load(feed.cursor);
     }
   }, [searching, located, feed.ready, feed.connected, feed.busy, feed.messages, feed.cursor, feed.error, feed.load]);
-  const sendingKey = useRef<{ text: string; key: string } | null>(null);
-  const targets = useMemo(() => mentionableTargets(tasks, spaceId), [spaceId, tasks]);
-  const { query: mentionQuery, guard, hint } = useMemo(() => mentionPreview(draft), [draft]);
-  const mentionCandidates = useMemo(
-    () => mentionCandidatesOf(targets, mentionQuery, mentionDismissed || composerLocked),
-    [targets, mentionQuery, mentionDismissed, composerLocked],
-  );
-  const activeIndex = mentionIndex < mentionCandidates.length ? mentionIndex : 0;
-  const suggestion = mentionCandidates[activeIndex];
-  const activeOption = suggestion ? `${suggestionsId}-${activeIndex}` : undefined;
-  useLayoutEffect(() => {
-    if (activeOption) document.getElementById(activeOption)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [activeOption]);
-  function applyMention(handle: string) {
-    setDraft(current => applyMentionToDraft(current, handle));
-    setMentionDismissed(false);
-    composer.current?.focus();
-  }
-  async function send() {
-    const client = clientRef.current;
-    const text = draft.trim();
-    if (!client || !spaceId || !canPost || !feed.ready || !text || guard || composerLocked) return;
-    if (sendingKey.current?.text !== text) sendingKey.current = { text, key: `web-chat-${crypto.randomUUID()}` };
-    setSending(true);
-    setError("");
-    try {
-      const message = await client.postSpaceMessage(spaceId, { markdown: text }, sendingKey.current.key);
-      if (!searchInput.current) follow.current = true;
-      resetPending();
-      feed.merge([message]);
-      sendingKey.current = null;
-      setDraft("");
-    } catch (err) { setError(describeHubError(err, "Could not send message.")); }
-    finally { setSending(false); }
-  }
   function commitChip(sha: string) {
     return <button className="chat-sha" title={`Copy ${sha}`} aria-label={`Copy commit ${sha}`}
       onClick={() => onCopyText("commit SHA", sha)}>{term && sha.includes(term) ? sha : sha.slice(0, 7)}</button>;
   }
   function renderText(text: string, message: SpaceMessage) {
-    return text.split(new RegExp(`(${mentions.source})`, "g")).map((part, i) => {
-      if (i % 2 === 0) return part.split(/(?<=\b(?:head|merge|commit) )([a-f0-9]{40})\b/i).map((token, j) =>
+    return text.split(MENTIONS_SPLIT_RE).map((part, i) => {
+      if (i % 2 === 0) return part.split(COMMIT_SHA_SPLIT_RE).map((token, j) =>
         j % 2 ? <span key={j}>{commitChip(token)}</span> : token);
       const target = part.slice(1);
       if (!message.mentions.includes(target) && !target.startsWith("task:")) return part;
-      const { task, label } = chatTarget(message, target, tasks);
+      const { task, label } = chatTarget(message, target, tasks, chatTaskIndex);
       return task ? <button key={i} className="chat-link" title={task.title} onClick={() => onOpenTask(task.id)}>{label}</button>
         : <span key={i} className="chat-mention">{label}</span>;
     });
@@ -353,7 +314,89 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         if (node) node.scrollTop = node.scrollHeight;
       }}>{pending} new {pending === 1 ? "message" : "messages"} · Jump to latest</button>}
     </div>
-    {canPost && feed.ready && !feed.unavailable ? <form className="chat-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
+    {canPost && feed.ready && !feed.unavailable ? (
+      <ChatComposer
+        clientRef={clientRef}
+        spaceId={spaceId}
+        tasks={tasks}
+        feed={feed}
+        searchInputRef={searchInput}
+        followRef={follow}
+        resetPending={resetPending}
+      />
+    ) : !feed.connected ? (
+      <div className="drawer-tools" role="status">Waiting for the Hub to reconnect. Chat updates are paused.</div>
+    ) : !canPost && <div className="drawer-tools">Read only</div>}
+  </WorkspaceDrawer>;
+}
+
+function ChatComposer({
+  clientRef,
+  spaceId,
+  tasks,
+  feed,
+  searchInputRef,
+  followRef,
+  resetPending,
+}: {
+  clientRef: RefObject<HubClient | null>;
+  spaceId?: string;
+  tasks: DispatchState["tasks"];
+  feed: ReturnType<typeof useSpaceFeed>;
+  searchInputRef: RefObject<HTMLInputElement | null>;
+  followRef: RefObject<boolean>;
+  resetPending: () => void;
+}) {
+  const [draft, setDraft] = useChatDraft(spaceId, draftBySpace);
+  const suggestionsId = useId();
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+  const [sending, setSending] = useState(false);
+  const composerLocked = sending || !feed.connected;
+  const [error, setError] = useState("");
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const sendingKey = useRef<{ text: string; key: string } | null>(null);
+
+  const targets = useMemo(() => mentionableTargets(tasks, spaceId), [spaceId, tasks]);
+  const { query: mentionQuery, guard, hint } = useMemo(() => mentionPreview(draft), [draft]);
+  const mentionCandidates = useMemo(
+    () => mentionCandidatesOf(targets, mentionQuery, mentionDismissed || composerLocked),
+    [targets, mentionQuery, mentionDismissed, composerLocked],
+  );
+  const activeIndex = mentionIndex < mentionCandidates.length ? mentionIndex : 0;
+  const suggestion = mentionCandidates[activeIndex];
+  const activeOption = suggestion ? `${suggestionsId}-${activeIndex}` : undefined;
+
+  useLayoutEffect(() => {
+    if (activeOption) document.getElementById(activeOption)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeOption]);
+
+  function applyMention(handle: string) {
+    setDraft(current => applyMentionToDraft(current, handle));
+    setMentionDismissed(false);
+    composer.current?.focus();
+  }
+
+  async function send() {
+    const client = clientRef.current;
+    const text = draft.trim();
+    if (!client || !spaceId || !feed.ready || !text || guard || composerLocked) return;
+    if (sendingKey.current?.text !== text) sendingKey.current = { text, key: `web-chat-${crypto.randomUUID()}` };
+    setSending(true);
+    setError("");
+    try {
+      const message = await client.postSpaceMessage(spaceId, { markdown: text }, sendingKey.current.key);
+      if (!searchInputRef.current) followRef.current = true;
+      resetPending();
+      feed.merge([message]);
+      sendingKey.current = null;
+      setDraft("");
+    } catch (err) { setError(describeHubError(err, "Could not send message.")); }
+    finally { setSending(false); }
+  }
+
+  return (
+    <form className="chat-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
       {mentionCandidates.length > 0 && (
         <div className="chat-targets" id={suggestionsId} role="listbox" aria-label="Mention suggestions">
           {mentionCandidates.map((t, index) => (
@@ -404,8 +447,6 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         <Button size="sm" type="submit" disabled={!!guard || composerLocked || !draft.trim()} aria-busy={sending}>
           <Send size={13} />{sending ? "Sending…" : "Send"}
         </Button></div>
-    </form> : !feed.connected ? (
-      <div className="drawer-tools" role="status">Waiting for the Hub to reconnect. Chat updates are paused.</div>
-    ) : !canPost && <div className="drawer-tools">Read only</div>}
-  </WorkspaceDrawer>;
+    </form>
+  );
 }

@@ -12,7 +12,7 @@ import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatCount, slotLabel } from "../../format";
 import { taskSalience } from "../../model/taskSalience";
 import { isLiveState } from "../../model/taskState";
-import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
+import { useCardFactsSelector, useObserveCard, useTaskCardFact, useTaskPresentation } from "../../state/TaskCardFacts";
 
 import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { TileSize } from "./tiledLayout";
@@ -69,7 +69,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const resolvedWidth = cardWidth ?? NODE_WIDTH;
   const cardHeight = cardHeightProp ?? nodeHeightFor(task.status);
   const base = useTaskPresentation(task, worker);
-  const { observeCard, factsById, inboxSummaryByTask } = useTaskCardFacts();
+  const observeCard = useObserveCard();
+  const facts = useTaskCardFact(task.id);
+  const inboxSummaryByTask = useCardFactsSelector((s) => s.inboxSummaryByTask);
   const presentation = mixedPreview(base, density === "expanded" ? 4 : 2, inboxSummaryByTask);
   // Crossing the reading threshold changes demand even without an intersection change.
   const expanded = density === "expanded" && !filteredOut;
@@ -93,7 +95,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   });
 
   const finished = task.status === "finished";
-  const facts = factsById.get(task.id);
   const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
   const Zoom = props.onFit ? ZoomOut : ZoomIn;
   const zoom = props.onFit ?? (props.onZoom ? () => props.onZoom?.(task.id, x + resolvedWidth / 2, y + cardHeight / 2) : undefined);

@@ -188,7 +188,7 @@ export function WorkerDetailCanvas({
           )}
           {onFocusWorker && (
             <Button
-              size="sm" variant="primary" className="worker-view-tasks"
+              size="sm" className="worker-view-tasks"
               title="Show this Worker's Tasks in the workspace"
               onClick={() => onFocusWorker(worker.workerId)}
             >
