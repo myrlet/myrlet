@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HubApiError } from "../../api/http";
+import { deferred } from "../../test/fixtures";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { WorkspaceHub } from "../../state/workspaceHub";
 import { WorkspaceAdminModals } from "./WorkspaceAdminModals";
@@ -72,8 +73,17 @@ it("keeps unknown approval distinct from automatic approval and writes the selec
   fireEvent.click(await screen.findByRole("button", { name: "Worker Approval Policy" }));
   expect(screen.getByText(/policy unavailable/)).toBeTruthy();
   expect(screen.queryByText("Automatic approval")).toBeNull();
+  const save = deferred<never>();
+  vi.mocked(hub.updateSecurityTrust).mockReturnValueOnce(save.promise);
   view.rerender(<Settings hub={{ ...hub, settings: { requireWorkerApproval: false } }} />);
   fireEvent.click(screen.getByRole("button", { name: "Automatic approval" }));
-  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Require Worker approval" }));
-  await waitFor(() => expect(hub.updateSecurityTrust).toHaveBeenCalledWith({ requireWorkerApproval: true }));
+  const item = await screen.findByRole("menuitemcheckbox", { name: "Require Worker approval" });
+  fireEvent.click(item);
+  expect(screen.getByText("Saving policy…")).toBeTruthy();
+  expect(item.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(item);
+  expect(hub.updateSecurityTrust).toHaveBeenCalledExactlyOnceWith({ requireWorkerApproval: true });
+  save.reject(new Error("Policy update refused"));
+  await screen.findByText("Policy update refused");
+  expect(item.getAttribute("aria-disabled")).not.toBe("true");
 });

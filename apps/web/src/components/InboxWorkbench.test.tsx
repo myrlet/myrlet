@@ -256,8 +256,12 @@ it("scopes choice shortcuts to an actionable decision and keeps the custom draft
   expect(document.activeElement).toBe(screen.getByRole("textbox"));
   fireEvent.click(screen.getByRole("radio", { name: "Alpha" }));
   fireEvent.click(screen.getByText("Resume custom reply"));
-  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Draft");
+  const resumed = screen.getByRole<HTMLTextAreaElement>("textbox");
+  expect(resumed.value).toBe("Draft");
+  act(() => resumed.focus());
   rerender(view(false));
+  expect(resumed.readOnly).toBe(true);
+  expect(document.activeElement).toBe(resumed);
   fireEvent.keyDown(panel, { key: "1" });
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", metaKey: true });
   expect(a.checked).toBe(false);
@@ -456,6 +460,7 @@ it("keeps a shared marker focused while busy and exposes a local retry on failur
   rerender(view(attempt));
   expect(document.activeElement).toBe(quick);
   expect(quick.getAttribute("aria-busy")).toBe("true");
+  expect(quick.textContent).toBe("Updating shared status…");
   fireEvent.click(quick);
   expect(toggleRead).not.toHaveBeenCalled();
   rerender(view({ ...attempt, error: "Could not update" }));

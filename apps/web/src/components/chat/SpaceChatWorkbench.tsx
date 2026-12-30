@@ -98,6 +98,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
   const [sending, setSending] = useState(false);
+  const composerLocked = sending || !feed.connected;
   const [error, setError] = useState("");
   const [routesExpanded, setRoutesExpanded] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -168,8 +169,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const targets = useMemo(() => mentionableTargets(tasks, spaceId), [spaceId, tasks]);
   const { query: mentionQuery, guard, hint } = useMemo(() => mentionPreview(draft), [draft]);
   const mentionCandidates = useMemo(
-    () => mentionCandidatesOf(targets, mentionQuery, mentionDismissed),
-    [targets, mentionQuery, mentionDismissed],
+    () => mentionCandidatesOf(targets, mentionQuery, mentionDismissed || composerLocked),
+    [targets, mentionQuery, mentionDismissed, composerLocked],
   );
   const activeIndex = mentionIndex < mentionCandidates.length ? mentionIndex : 0;
   const suggestion = mentionCandidates[activeIndex];
@@ -185,7 +186,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   async function send() {
     const client = clientRef.current;
     const text = draft.trim();
-    if (!client || !spaceId || !canPost || !feed.ready || !text || guard || sending) return;
+    if (!client || !spaceId || !canPost || !feed.ready || !text || guard || composerLocked) return;
     if (sendingKey.current?.text !== text) sendingKey.current = { text, key: `web-chat-${crypto.randomUUID()}` };
     setSending(true);
     setError("");
@@ -372,13 +373,13 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           ))}
         </div>
       )}
-      <textarea ref={composer} aria-label={`Message ${spaceId}`} rows={2} placeholder="Message this Space…" disabled={sending} value={draft}
+      <textarea ref={composer} aria-label={`Message ${spaceId}`} rows={2} placeholder="Message this Space…" readOnly={composerLocked} value={draft}
         aria-autocomplete="list" aria-controls={suggestion ? suggestionsId : undefined} aria-activedescendant={activeOption}
         aria-keyshortcuts="Meta+Enter Control+Enter"
         onChange={e => { setMentionIndex(0); setMentionDismissed(false); setDraft(e.target.value); }}
         onKeyDown={e => {
           if (e.defaultPrevented || e.nativeEvent.isComposing || e.altKey || e.shiftKey) return;
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); return; }
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); if (!e.repeat) void send(); return; }
           if (!suggestion || !isPlainKey(e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
@@ -398,8 +399,10 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           }
         }} />
       {(guard || error) && <p role="alert">{guard || error}</p>}
-      <div className="drawer-tools"><span>{hint}</span>
-        <Button size="sm" type="submit" disabled={!!guard || sending || !draft.trim()}><Send size={13} />Send</Button></div>
+      <div className="drawer-tools"><span>{feed.connected ? hint : "Reconnecting…"}</span>
+        <Button size="sm" type="submit" disabled={!!guard || composerLocked || !draft.trim()} aria-busy={sending}>
+          <Send size={13} />{sending ? "Sending…" : "Send"}
+        </Button></div>
     </form> : !feed.connected ? (
       <div className="drawer-tools" role="status">Waiting for the Hub to reconnect. Chat updates are paused.</div>
     ) : !canPost && <div className="drawer-tools">Read only</div>}

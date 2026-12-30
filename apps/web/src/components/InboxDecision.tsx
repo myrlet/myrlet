@@ -98,7 +98,7 @@ export function InboxDecision({ message, title, drafts, disabled, submitting, er
       </button>
     </>}
     {writing && <textarea autoFocus={returnTo.current === "textarea"} aria-label="Free-text response" className="input inbox-decision-textarea" rows={3}
-      placeholder="Write a reply to this task…" value={draft.text} disabled={disabled}
+      placeholder="Write a reply to this task…" value={draft.text} readOnly={disabled}
       onChange={event => update({ text: event.target.value })} />}
     {error && <p className="alert alert-error" role="alert">{error}</p>}
     <div className="inbox-decision-actions">

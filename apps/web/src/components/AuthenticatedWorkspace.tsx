@@ -339,7 +339,7 @@ export function AuthenticatedWorkspace({
             <Suspense fallback={loading}>
               {chatOpen && (
                 <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
-                  focusMessageId={source?.id} workers={workers} canPost={canWrite} feed={feed}
+                  focusMessageId={source?.id} workers={workers} canPost={!readOnly && hub.adminAuthorization === "confirmed"} feed={feed}
                   fallbackRef={chatTriggerRef} onOpenTask={locate} onCopyText={copyText}
                   onOpenInbox={inboxEnabled ? id => openInbox(undefined, id) : undefined} onClose={closeSurface} />
               )}

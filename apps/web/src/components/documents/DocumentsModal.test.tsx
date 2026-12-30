@@ -55,7 +55,8 @@ it("returns focus to the draft after a failed save and to the reader after reloa
   const doc = { id: "hub:memory", markdown: "Old", revision: 1, updatedBy: null, updatedAtMs: null };
   const save = deferred<never>();
   const getDocument = vi.fn().mockResolvedValueOnce(doc).mockResolvedValue({ ...doc, markdown: "Latest", revision: 2 });
-  const client = { getDocument, putDocument: () => save.promise } as unknown as HubClient;
+  const putDocument = vi.fn(() => save.promise);
+  const client = { getDocument, putDocument } as unknown as HubClient;
   render(<DocumentsModal clientRef={{ current: client }} workers={[]} canManage onCopyText={vi.fn()} onClose={vi.fn()} />);
   fireEvent.click(await screen.findByText("Edit"));
   const editor = screen.getByRole<HTMLTextAreaElement>("textbox");
@@ -64,9 +65,13 @@ it("returns focus to the draft after a failed save and to the reader after reloa
   // Simulate losing focus to the disabled Save button during the request.
   editor.blur();
   fireEvent.click(screen.getByText("Save rev 2"));
+  expect(editor.readOnly).toBe(true);
+  fireEvent.keyDown(editor, { key: "s", metaKey: true });
+  expect(putDocument).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(document.body);
   await act(async () => save.reject(new HubApiError(409, "Conflict", "Changed", { revision: 2 })));
   expect(screen.getByLabelText("Conflict diff against Hub rev 2")).toBeTruthy();
+  expect(editor.readOnly).toBe(false);
   expect(document.activeElement).toBe(editor);
   expect([editor.value, editor.selectionStart, editor.selectionEnd]).toEqual(["Draft", 2, 4]);
   fireEvent.click(screen.getByText("Discard & reload"));

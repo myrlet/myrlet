@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useEffect, useRef } from "react";
-import type { MutableRefObject, RefObject } from "react";
+import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
@@ -62,7 +62,7 @@ export function useSnapshotRefresh({
   setConnection,
 }: {
   readonly clientRef: RefObject<HubClient | null>;
-  readonly streamOpenRef: MutableRefObject<boolean>;
+  readonly streamOpenRef: RefObject<AbortController | null>;
   readonly failSession: (client: HubClient) => void;
   readonly refreshSelected: (includeTree?: boolean) => Promise<void>;
   readonly applySnapshot: (snapshot: GlobalSnapshot) => void;
@@ -93,10 +93,10 @@ export function useSnapshotRefresh({
   }, []);
 
   const reloadSnapshot = useCallback(
-    async (client: HubClient): Promise<boolean> => {
+    async (client: HubClient, opening: AbortController | null): Promise<boolean> => {
       try {
-        const next = await client.getSnapshot();
-        if (clientRef.current !== client) {
+        const next = await client.getSnapshot(opening?.signal);
+        if (clientRef.current !== client || opening !== streamOpenRef.current) {
           return false;
         }
         applySnapshot(next);
@@ -107,7 +107,7 @@ export function useSnapshotRefresh({
         }
         // A successful read restores "connected" only when the SSE stream is
         // provably open; the initial connect waits for `onOpen`.
-        if (streamOpenRef.current) {
+        if (opening) {
           setConnection("connected");
         }
         return true;
@@ -170,14 +170,20 @@ export function useSnapshotRefresh({
         while (current !== null) {
           if (clientRef.current !== client) return;
           if (current.snapshot) {
-            if (!(await reloadSnapshot(client))) {
+            const opening = streamOpenRef.current;
+            if (!(await reloadSnapshot(client, opening))) {
               if (clientRef.current === client) {
                 // Include anything that queued while this read was failing.
-                retryOptionsRef.current = normalizeOptions(
-                  mergeOptions(current, pendingOptionsRef.current ?? NO_REFRESH),
-                );
-                pendingOptionsRef.current = null;
-                scheduleRefreshRetry(client);
+                const retry = mergeIntent(current, nextPending() ?? NO_REFRESH);
+                // A new stream already requested reconciliation. Don't delay it
+                // behind the previous opening's failed or superseded read.
+                if (streamOpenRef.current && opening !== streamOpenRef.current) {
+                  current = retry;
+                  continue;
+                }
+                retryOptionsRef.current = retry;
+                // After a close, the SSE loop already owns the next attempt.
+                if (!opening?.signal.aborted) scheduleRefreshRetry(client);
               }
               return;
             }
@@ -204,7 +210,7 @@ export function useSnapshotRefresh({
         return pending === null ? null : normalizeOptions(pending);
       }
     },
-    [clientRef, loadSettings, refreshSelected, reloadSnapshot, scheduleRefreshRetry],
+    [clientRef, loadSettings, refreshSelected, reloadSnapshot, scheduleRefreshRetry, streamOpenRef],
   );
 
   useEffect(() => {
