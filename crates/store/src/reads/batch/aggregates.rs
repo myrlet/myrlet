@@ -9,7 +9,7 @@ use protocol::{SubtreeCounts, TaskId};
 use crate::error::{stored_id, StoreError};
 use crate::reads::PARAM_CHUNK;
 
-fn activity_count_sql(count: usize) -> String {
+pub(in crate::reads) fn activity_count_sql(count: usize) -> String {
     format!(
         "SELECT task_id, COUNT(*) FROM task_activity WHERE task_id IN ({}) \
          GROUP BY task_id",
@@ -39,7 +39,7 @@ pub(super) fn load_activity_counts(
     Ok(map)
 }
 
-fn subtree_sql(count: usize) -> String {
+pub(in crate::reads) fn subtree_sql(count: usize) -> String {
     format!(
         "WITH RECURSIVE subtree(id) AS ( \
              SELECT id FROM tasks WHERE id IN ({marks}) \
@@ -166,19 +166,4 @@ pub(super) fn load_subtree_counts(
         }
     }
     Ok(map)
-}
-
-/// `EXPLAIN QUERY PLAN` for the batched Activity-count statement.
-#[cfg(test)]
-pub(super) fn explain_activity_counts(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    crate::query_plan::explain(
-        conn,
-        &format!("EXPLAIN QUERY PLAN {}", activity_count_sql(1)),
-    )
-}
-
-/// `EXPLAIN QUERY PLAN` for the batched subtree-count statement.
-#[cfg(test)]
-pub(super) fn explain_subtree_counts(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {}", subtree_sql(1)))
 }

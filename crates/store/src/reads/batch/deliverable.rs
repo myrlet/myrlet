@@ -33,7 +33,7 @@ pub(super) fn result_projection(row: &TaskRow) -> Result<Option<DeliverableResul
     }))
 }
 
-fn artifact_sql(count: usize) -> String {
+pub(in crate::reads) fn artifact_sql(count: usize) -> String {
     format!(
         "SELECT task_id, artifact_id, name, media_type, size_bytes, sha256, \
                 source_round_number FROM task_artifacts \
@@ -87,7 +87,7 @@ pub(super) fn load_artifacts(
     Ok(map)
 }
 
-fn link_sql(count: usize) -> String {
+pub(in crate::reads) fn link_sql(count: usize) -> String {
     format!(
         "SELECT task_id, link_id, title, url, source_round_number FROM task_links \
          WHERE task_id IN ({}) ORDER BY task_id ASC, link_id ASC",
@@ -131,16 +131,4 @@ pub(super) fn load_links(
         }
     }
     Ok(map)
-}
-
-/// `EXPLAIN QUERY PLAN` for the batched Artifact metadata statement.
-#[cfg(test)]
-pub(super) fn explain_artifacts(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {}", artifact_sql(1)))
-}
-
-/// `EXPLAIN QUERY PLAN` for the batched Link metadata statement.
-#[cfg(test)]
-pub(super) fn explain_links(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {}", link_sql(1)))
 }
