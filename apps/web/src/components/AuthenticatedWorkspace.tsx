@@ -54,13 +54,14 @@ export function AuthenticatedWorkspace({
   const { tasks, workers, connection } = hub;
 
   const projection = useWorkspaceStore((s) => s.layoutMode);
+  const viewingSlots = useWorkspaceStore(s => s.layoutMode === "list" && s.slotsOpen);
   const setProjection = useWorkspaceStore((s) => s.setLayoutMode);
   const surface = useWorkspaceStore((s) => s.surface?.kind);
   const {
     navigation, readOnly, canWrite, chatOpen, closeSurface,
     fromWorkers, fromInbox, inspectingTask, setInspection, workersOpen, inspectSpace, closeWorkers,
     inbox, inboxEnabled, inboxOpen, inboxTarget, inboxMessageId, pendingCount,
-  } = useWorkspaceReaders(hub, projection, surface);
+  } = useWorkspaceReaders(hub, viewingSlots, surface);
   const openInbox = useWorkspaceStore((s) => s.openInbox);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const { reading, clearSelection, open: openTask } = navigation;
@@ -76,7 +77,7 @@ export function AuthenticatedWorkspace({
   });
 
   useEffect(() => {
-    if (!inboxEnabled && (inboxOpen || surface === "webhooks")) {
+    if (!inboxEnabled && (inboxOpen || surface === "webhooks" || surface === "adminAccess" || surface === "workerApproval")) {
       closeSurface();
       if (fromInbox) void hub.selectTask(null);
     }
@@ -112,7 +113,7 @@ export function AuthenticatedWorkspace({
     focusWorkerName,
   } = model;
 
-  const { workspaceRef, history, historyOpen, setHistoryOpen, returnFromInbox, selectProjection } =
+  const { workspaceRef, history, historyOnly, historyOpen, setHistoryOpen, returnFromInbox, selectProjection } =
     useWorkspaceHistory(model, projection, setProjection, closeSurface);
   const activeSpace = tasks.find(t => t.status === "running")?.spaceId
     ?? tasks.find(t => !["finished", "cancelled", "draft"].includes(t.status))?.spaceId;
@@ -125,7 +126,7 @@ export function AuthenticatedWorkspace({
     setScope(scopeOpen && !currentSpace ? drawerSpace : undefined);
   }, [scopeOpen, drawerSpace, currentSpace]);
   const feed = useSpaceFeed(hub.clientRef.current, drawerSpace, connection === "connected", hub.inboxRevision, chatOpen);
-  const inspect = useCallback((id: string) => navigation.open(id, projection === "workers" ? "By Worker" : "Topology"), [navigation.open, projection]);
+  const inspect = useCallback((id: string) => navigation.open(id, projection === "list" ? "List" : "Topology"), [navigation.open, projection]);
   const selectSpace = (space: string) => {
     try {
       if (space !== ALL_TASKS) window.localStorage.setItem(LAST_SPACE_KEY, space);
@@ -157,7 +158,7 @@ export function AuthenticatedWorkspace({
     setFocusWorkerId(id);
   };
 
-  const { rotateWorker, revokeWorker, approveWorker, updateWorker, changeSecurityTrust, settingsBusy, settingsError } =
+  const { rotateWorker, revokeWorker, approveWorker, updateWorker } =
     useWorkerCommandNotices(hub, notify);
 
   useWorkspaceUrl({
@@ -165,7 +166,7 @@ export function AuthenticatedWorkspace({
     activeMsgId: surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined,
     actions: { changeSpace, openOverlay, setLayoutMode: setProjection, openInbox, closeSurface, clearSelection },
   });
-  useWorkspaceShortcuts({ atlasRef, historyOpen, filterApplied: statuses.size > 0, clearFilter, clearWorkspace: clearSelection });
+  useWorkspaceShortcuts({ atlasRef, selectProjection, historyOpen, filterApplied: statuses.size > 0, clearFilter, clearWorkspace: clearSelection });
 
   // Keep the originating reader mounted underneath the inspector so its tab,
   // relation trail, scroll position and focus target survive a round trip.
@@ -237,7 +238,7 @@ export function AuthenticatedWorkspace({
       inboxSummaryByTask={inbox.summaryByTask}
       onOpenInboxForTask={inboxEnabled ? openInboxForTask : undefined}
     >
-      <DispatchProvider client={hub.clientRef.current} tasks={tasks} feed={feed} connected={connection === "connected"} inspect={inspect} byWorker={projection === "workers"}>
+      <DispatchProvider client={hub.clientRef.current} tasks={tasks} feed={feed} connected={connection === "connected"} inspect={inspect} byWorker={viewingSlots}>
       <ActivityUiCacheProvider>
         <div
           className="workspace-root"
@@ -255,19 +256,9 @@ export function AuthenticatedWorkspace({
             <WorkspaceChrome
               historyOpen={historyOpen}
               client={hub.clientRef.current}
-              canInspectWebhooks={hub.adminAuthorization === "confirmed" && !!hub.clientRef.current}
-              canManageSecurity={canWrite}
               readOnly={readOnly}
               connection={hub.connection}
               workers={workers}
-              theme={theme}
-              onChangeTheme={onChangeTheme}
-              onDisconnect={() => void hub.logout()}
-              disconnectPending={hub.logoutPending}
-              settings={hub.settings}
-              settingsBusy={settingsBusy}
-              settingsError={settingsError ?? hub.settingsError}
-              onChangeSecurityTrust={changeSecurityTrust}
               settingsTriggerRef={settingsTriggerRef}
               listTriggerRef={listTriggerRef}
               inboxTriggerRef={inboxEnabled ? inboxTriggerRef : undefined}
@@ -290,7 +281,7 @@ export function AuthenticatedWorkspace({
               currentSpace={currentSpace}
               scopedTasks={model.scopedTasks}
               totalTaskCount={allTasksCount}
-              matchingCount={projection === "workers" ? undefined : model.visibleTasks.length}
+              matchingCount={projection === "list" ? undefined : model.visibleTasks.length}
               tasksTruncated={hub.snapshot?.tasksTruncated}
               onSelectSpace={selectSpace}
               onSelectProjection={selectProjection}
@@ -321,6 +312,7 @@ export function AuthenticatedWorkspace({
                   <WorkspaceViewStack
                     key={currentSpace}
                     history={history}
+                    historyOnly={historyOnly}
                     historyOpen={historyOpen}
                     onHistoryOpenChange={setHistoryOpen}
                     previewTask={surface === "inbox" ? previewTask : null}
@@ -376,6 +368,8 @@ export function AuthenticatedWorkspace({
           {workersPanel}
           {fromWorkers && taskPanel(listTriggerRef)}
           <WorkspaceAdminModals
+            theme={theme}
+            onChangeTheme={onChangeTheme}
             surface={surface}
             hub={hub}
             spaces={spaces}

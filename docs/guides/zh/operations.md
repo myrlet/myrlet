@@ -74,7 +74,7 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 ### Topology 画布
 
-用 **Topology** 追踪依赖，切换到 **By Worker** 查看槽位占用。两种布局在手机上也能自由平移和缩放。打开 **Search**（`⌘K` 或 `Ctrl+K`），用方向键选中任务。按 `Enter` 打开详情；如果任务在画布上，按 `Shift+Enter` 即可定位。已结束且不再显示在画布上的任务可以在 **History** 中找到。
+用 **Topology** 追踪依赖，拖动画布或缩放查看细节。切换到 **List** 后，使用 **Group by** 按 **Worker**、**Role** 或 **Status**（默认）分组。选择 **Worker → Slots and timeline** 查看槽位占用和时间线。单击任务行或按 `Enter` 打开详情。打开 **Search**（`⌘K` 或 `Ctrl+K`），用方向键选中任务，按 `Shift+Enter` 可定位当前视图中的任务。**History** 中可查看已结束和已归档的任务。
 
 拖动空白处或滚动可平移画布，拖动任务卡可调整位置。用双指捏合，或按住 `Ctrl`/`⌘` 滚动即可缩放。按 `0` 恢复到 100%，按 `F` 查看已加载的整张图。移动卡片不会改变任务或依赖关系。
 
@@ -106,13 +106,13 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 ### Board 看板
 
-选择一个 Space，打开 **Board & Memory**（手机上在 **Settings → Spaces & Work** 下）。用 **Board** 记录当前工作、阻塞项和下一步，用 **Memory** 保存长期决策。未选择 Space 时只有 **Hub memory** 可用。
+选择一个 Space，打开 **Board & Memory**（手机上在 **Settings → Preferences** 下）。用 **Board** 记录当前工作、阻塞项和下一步，用 **Memory** 保存长期决策。未选择 Space 时只有 **Hub memory** 可用。
 
 编辑前可在 **Revisions** 查看历史版本。如果有人先保存了修改，请对照差异，复制自己的草稿后再重新加载。交接示例见 [Space 看板模板](agent-integration.md#维护-space-看板)。
 
 ### Space Chat 空间聊天
 
-选择一个 Space，打开 **Space Chat**（手机上在 **Settings → Spaces & Work** 下）。展开 **Recent handoffs** 查看近期交接，也可以搜索已加载的消息。逐一核对每位接收方的 Hub 回执，消息正文中的标签不能证明投递成功。
+选择一个 Space，打开 **Space Chat**（手机上在 **Settings → Preferences** 下）。展开 **Recent handoffs** 查看近期交接，也可以搜索已加载的消息。逐一核对每位接收方的 Hub 回执，消息正文中的标签不能证明投递成功。
 
 普通消息不会唤醒任务。显式提及 `@task:<id>`、`@role:<name>` 或 `@<handle>` 时，Hub 可通过 `append` 将消息转发给活动任务。如果任务处于 `idle`，消息可能开启新一轮执行，但不会创建任务。
 
@@ -124,9 +124,9 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 ### Settings 设置
 
-在 **This Browser** 中切换外观或查看键盘快捷键。在 **Spaces & Work** 中管理 Space、Role、Prompt 和 Worker，或查看 Schedule。提交任务和编写 Schedule 请使用 CLI。
+点击齿轮直接打开设置。在 **This Browser → Preferences** 中切换外观或查看键盘快捷键。在 **Spaces & Work** 中管理 Space、Role、Prompt 和 Worker，或查看 Schedule。提交任务和编写 Schedule 请使用 CLI。
 
-在 **Hub Configuration** 中管理能力、Admin 访问权限、Worker 审批策略和 Webhook。菜单底部显示 Remote MCP 状态，以及运行中 Hub 的版本和短提交号（如有），可与 `/v1/health` 返回的版本信息核对。
+在 **Hub Configuration** 中管理能力、Admin 访问权限、Worker 审批策略和 Webhook。**Preferences** 页显示 Remote MCP 状态，以及运行中 Hub 的版本和短提交号（如有），可与 `/v1/health` 返回的版本信息核对。
 
 ## 出站 Webhook
 

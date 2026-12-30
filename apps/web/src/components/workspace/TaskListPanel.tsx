@@ -26,6 +26,7 @@ export interface TaskListPanelProps {
   readonly positionRef?: RefObject<FinderPosition | null>;
   readonly rows: readonly TreeRow[];
   readonly getSearchRows?: () => readonly TreeRow[];
+  readonly locateLabel?: string;
   readonly canvasTaskIds?: ReadonlySet<string>;
   readonly archiveToggle?: ComponentProps<typeof ArchiveToggle>;
   readonly workers: readonly WorkerRecord[];
@@ -50,6 +51,7 @@ export function TaskListPanel({
   rows,
   getSearchRows,
   canvasTaskIds,
+  locateLabel = "Locate on canvas",
   archiveToggle,
   workers,
   selectedTaskId,
@@ -292,7 +294,7 @@ export function TaskListPanel({
         {canLocate && (
           <span className="list-panel-key">
             <Kbd>Shift+Enter</Kbd>
-            <span>Locate on canvas</span>
+            <span>{locateLabel}</span>
           </span>
         )}
         <span className="list-panel-key">

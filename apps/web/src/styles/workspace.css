@@ -158,7 +158,7 @@
   border-color: transparent;
 }
 
-/* ---- Segmented Projection Switch (Topology | By Worker) ------------- */
+/* ---- Segmented Projection Switch (Topology | List) ------------- */
 .projection-switch,
 .workspace-bar .projection-switch {
   position: relative;
@@ -245,7 +245,7 @@
   .running-now-word { display: none; }
 }
 
-.workspace-bar .projection-switch-btn {
+:is(.workspace-bar, .grouped-tasks) .projection-switch-btn {
   position: relative;
   z-index: var(--z-canvas);
   display: inline-flex;
@@ -268,14 +268,14 @@
   transition: color var(--duration-fast) var(--ease-out);
 }
 
-.workspace-bar .projection-switch-btn[data-active="true"] {
+:is(.workspace-bar, .grouped-tasks) .projection-switch-btn[data-active="true"] {
   background: var(--bg-surface);
   color: var(--text-primary);
   box-shadow: var(--dock-pill-shadow);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .workspace-bar .projection-switch-btn:hover:not([data-active="true"]) { color: var(--text-primary); }
+  :is(.workspace-bar, .grouped-tasks) .projection-switch-btn:hover:not([data-active="true"]) { color: var(--text-primary); }
   .running-now-trigger:hover {
     border-color: var(--border-default);
     background: var(--bg-hover);

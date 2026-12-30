@@ -208,12 +208,11 @@
   flex-wrap: inherit;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .control-content, .icon-button > svg, .settings-menu-item-label {
+  .control-content, .icon-button > svg {
     transition: transform var(--duration-fast) var(--ease-out);
   }
   :active:not(:disabled, [aria-disabled="true"], [data-disabled]) > .control-content,
-  .icon-button:enabled:active > svg,
-  .settings-menu-item:not([data-disabled]):active > .settings-menu-item-label { transform: scale(0.97); }
+  .icon-button:enabled:active > svg { transform: scale(0.97); }
 }
 
 /* Intrinsic-width tabs share a single retargetable line. */

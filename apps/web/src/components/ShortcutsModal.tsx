@@ -9,7 +9,7 @@ import { Dialog } from "../shared/ui/Dialog";
 const SHORTCUTS = [
   ["Workspace", [
     ["⌘K / Ctrl+K", "Toggle task search"],
-    ["1 / 2", "Switch Topology / By Worker"],
+    ["1 / 2", "Switch Topology / List"],
     ["Esc", "Close overlay or clear selection"],
     ["?", "Show shortcuts"],
   ]],

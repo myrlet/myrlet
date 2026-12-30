@@ -1,15 +1,17 @@
 import { useEffect } from "react";
+import type { WorkspaceProjection } from "../model/workspaceMode";
 import { useWorkspaceStore } from "./useWorkspaceStore";
 
 /** Base UI owns keys in overlays. The finder shortcut also toggles the open finder. */
 export function useWorkspaceShortcuts({
-  atlasRef,
+  atlasRef, selectProjection,
   historyOpen,
   filterApplied,
   clearFilter,
   clearWorkspace,
 }: {
   atlasRef: React.RefObject<{ resetZoom(): void; fit(): void; focusSelected(): void } | null>;
+  selectProjection: (projection: WorkspaceProjection) => void;
   historyOpen: boolean;
   filterApplied: boolean;
   clearFilter: () => void;
@@ -55,10 +57,10 @@ export function useWorkspaceShortcuts({
           state.openOverlay("shortcuts");
           break;
         case "1":
-          state.setLayoutMode("topology");
+          selectProjection("topology");
           break;
         case "2":
-          state.setLayoutMode("workers");
+          selectProjection("list");
           break;
         case "0":
           atlasRef.current?.resetZoom();
@@ -76,5 +78,5 @@ export function useWorkspaceShortcuts({
     };
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
-  }, [atlasRef, clearFilter, clearWorkspace, filterApplied, historyOpen]);
+  }, [atlasRef, selectProjection, clearFilter, clearWorkspace, filterApplied, historyOpen]);
 }

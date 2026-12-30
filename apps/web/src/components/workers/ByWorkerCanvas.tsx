@@ -126,7 +126,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
   return (
     <section
       className="worker-slots-view"
-      aria-label="By Worker"
+      aria-label="Worker slots"
       data-staging-empty={!staging.length || undefined}
     >
       <div ref={sections} className="worker-sections">

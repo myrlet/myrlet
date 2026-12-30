@@ -9,7 +9,7 @@ export function rememberLoginRoute() {
   try {
     const params = new URLSearchParams(window.location.search);
     const route = new URLSearchParams();
-    for (const key of ["space", "view", "panel", "section", "msg", "task", "tab", "round"]) {
+    for (const key of ["space", "view", "group", "panel", "section", "msg", "task", "tab", "round"]) {
       const value = params.get(key);
       if (value) route.set(key, value);
     }

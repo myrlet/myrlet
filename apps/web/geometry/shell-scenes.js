@@ -35,6 +35,7 @@ await flow('home', 'topology active indicators history', async check => {
 await flow('lanes', 'worker staging timeline cursor hover backTab fleet', async check => {
   await load();
   await key('2');
+  await openSlots();
   await ready('.worker-section');
   const inspect = button('Inspect Worker compute-01');
   await check('worker', { panel: '.slot-timeline', hit: [inspect, '.worker-staging-toggle'],
@@ -99,24 +100,23 @@ await flow('metrics', 'open wall rounds rework efficiency capacity return', asyn
 
 await flow('settings', 'disconnect roles tags prompt draft', async check => {
   await load();
-  await btn('Settings and theme');
-  await ready('.settings-popover');
-  await key('End');
-  await check('disconnect', { panel: '.settings-popover', hit: '.settings-menu-item-danger', focus: '.settings-menu-item-danger' }, () => {
-    const action = document.querySelector('.settings-menu-item-danger');
-    const divider = action.previousElementSibling;
-    return action.innerText === 'Disconnect' && divider.matches('[role=separator]') &&
-      divider.offsetHeight > 0 && divider.getBoundingClientRect().bottom < action.getBoundingClientRect().top;
-  }, 'Disconnect lost its separate menu row');
-  await text('Roles');
+  await btn('Settings');
+  await ready('.browser-preferences');
+  const disconnect = '.browser-preferences .preference-row:last-child button';
+  await act('focus', disconnect);
+  await check('disconnect', { panel: '.browser-preferences', hit: disconnect, focus: disconnect }, () =>
+    document.querySelector('.preference-row:last-child button').innerText === 'Disconnect' &&
+      !document.querySelector('.preference-row:last-child kbd'), 'Disconnect lost its separate row');
+  await chooseSetting('Roles');
   await ready('.property-list');
-  await check('roles', { panel: '.settings-detail', hit: button('Close Roles') },
-    () => document.querySelectorAll('.settings-workbench-nav-item').length === 8 &&
-      document.querySelector('.settings-workbench-nav').innerText.includes('Worker Approval Policy'),
-    'expected eight settings entries including a separate Worker Approval Policy');
+  await check('roles', { panel: '.settings-detail', hit: button('Close Roles') }, () => {
+    const nav = document.querySelector('.settings-workbench-nav');
+    return nav.querySelectorAll('.settings-workbench-group, optgroup').length === 3 &&
+      nav.querySelectorAll('button, option').length === 10 && nav.textContent.includes('Worker Approval Policy');
+  }, 'expected three groups with a separate Worker Approval Policy');
   await check('tags', { panel: '.property-list', hit: button('Refresh Roles'), text: '.property-list .hub-pill' },
     () => document.querySelectorAll('.property-list .hub-pill').length >= 16, 'missing role tags');
-  await click('loc=role:button[name="Prompts"]');
+  await chooseSetting('Prompts');
   await ready('.prompts-preview-content h2');
   await check('prompt', { panel: ['.prompts-tree', '.prompts-preview'], hit: [button('Refresh Prompts'), editPrompt] });
   await click(editPrompt);
@@ -157,7 +157,7 @@ await flow('chat', 'handoffs chat phone return reducedMotion reducedTask', async
     () => document.querySelector('.chat-search').innerText.includes('No matches'), '.chat-search missing empty state');
   await dismiss('.chat-search');
   await dismiss(drawer);
-  const trigger = button(phone ? 'Settings and theme' : 'Space Chat');
+  const trigger = button(phone ? 'Settings' : 'Space Chat');
   await check('return', { panel: stage, hit: trigger, focus: trigger });
   await media(true);
   try {
@@ -249,9 +249,9 @@ await flow('motion', 'view filter', async check => {
         .map(a => a.animationName ?? a.transitionProperty ?? 'Web Animation'));
       if (active.length) throw new Error(`${selector} animated under reduced motion: ${active.join(', ')}`);
     };
-    await switchTo('#projection-workers');
-    await ready('.worker-section');
-    await check('view', { panel: '.worker-section', hit: '#projection-workers', focus: '#projection-workers[aria-selected=true]' },
+    await switchTo('#projection-list');
+    await ready('.grouped-task-row');
+    await check('view', { panel: '.grouped-body', hit: '#projection-list', focus: '#projection-list[aria-selected=true]' },
       () => matchMedia('(prefers-reduced-motion: reduce)').matches, 'reduced motion not enabled');
     await btn('Inbox');
     await ready('.inbox-row');

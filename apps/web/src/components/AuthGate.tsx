@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Eye, EyeOff } from "lucide-react";
 
 import { rememberLoginRoute, restoreLoginRoute } from "../state/sessionHelpers";
-import { THEMES } from "../state/useAppearance";
+import { AppearanceSwitch } from "./AppearanceSwitch";
 import type { Theme } from "../state/useAppearance";
 import { BrandMark } from "./BrandMark";
 
@@ -56,20 +56,7 @@ export function AuthGate(props: AuthGateProps) {
           <span className="brand-name">Myrlet</span>
         </span>
         <span className="header-spacer" />
-        <div className="theme-segment" role="group" aria-label="Appearance">
-          {THEMES.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className="theme-segment-btn"
-              data-active={theme === option.id}
-              aria-pressed={theme === option.id}
-              onClick={() => onChangeTheme(option.id)}
-            >
-              <span className="control-content">{option.label}</span>
-            </button>
-          ))}
-        </div>
+        <AppearanceSwitch theme={theme} onChangeTheme={onChangeTheme} />
       </header>
 
       <main className="auth-canvas">

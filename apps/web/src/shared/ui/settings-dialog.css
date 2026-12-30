@@ -1,7 +1,7 @@
 @layer components {
 .settings-dialog { max-width: min(980px, calc(100vw - var(--space-6))); height: min(680px, 88dvh); }
 .settings-dialog.settings-workbench { max-width: min(1120px, calc(100vw - var(--space-6))); }
-.settings-workbench-layout { display: grid; grid-template-columns: 188px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
+.settings-workbench-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
 .settings-workbench-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; font-variant-numeric: tabular-nums; }
 .settings-workbench-nav {
   display: flex;
@@ -45,17 +45,20 @@
 @media (max-width: 768px) {
   .settings-workbench-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-workbench-nav {
-    flex-direction: row;
-    gap: var(--space-2);
-    padding: var(--space-2);
+    padding: var(--space-2) var(--space-3);
     border-inline-end: 0;
     border-block-end: 1px solid var(--border-subtle);
-    overflow-x: auto;
-    scroll-padding-inline: var(--space-2);
   }
-  .settings-workbench-group { flex-direction: row; align-items: center; gap: var(--space-1); }
-  .settings-workbench-group-label { display: none; }
-  .settings-workbench-nav-item { width: auto; white-space: nowrap; }
+  .settings-workbench-nav label {
+    display: flex; align-items: center; gap: var(--space-3);
+    font-size: var(--type-fact); color: var(--text-secondary);
+  }
+  .settings-workbench-nav select {
+    flex: 1; min-width: 0; min-height: var(--workbench-control-min);
+    background: var(--bg-surface); color: var(--text-primary);
+    border: 1px solid var(--border-default); border-radius: var(--radius-md);
+    font: 500 var(--type-body) var(--font-sans); padding-inline: var(--space-2);
+  }
 }
 .settings-workbench-pane .dialog-header {
   display: grid;
@@ -64,6 +67,7 @@
   gap: var(--space-1) var(--space-2);
   padding-block: var(--space-3);
 }
+.settings-workbench-pane .dialog-header > button:last-of-type { grid-column: 3; }
 .settings-workbench-pane .dialog-description { grid-column: 1 / -1; }
 .settings-workbench-pane .alert { overflow-wrap: anywhere; }
 .settings-rail {

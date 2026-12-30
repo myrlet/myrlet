@@ -1,9 +1,9 @@
 import { create } from "zustand";
-import type { WorkspaceProjection } from "../model/workspaceMode";
+import { DEFAULT_GROUP, type ListGroup, type WorkspaceProjection } from "../model/workspaceMode";
 
 export interface ReadingSession {
   readonly id: string;
-  readonly origin: "Topology" | "History" | "By Worker" | "List" | "Workers" | "Inbox";
+  readonly origin: "Topology" | "History" | "List" | "Finder" | "Workers" | "Inbox";
   readonly order: readonly string[];
   readonly stack: readonly string[];
   readonly inbox?: { taskId?: string; messageId?: string };
@@ -11,7 +11,7 @@ export interface ReadingSession {
 
 type SettingsTarget = { targetKey?: string; returnRole?: string };
 
-type Overlay = "metrics" | "inbox" | "chat" | "documents" | "roles" | "schedules" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "webhooks" | "shortcuts";
+type Overlay = "preferences" | "workerApproval" | "metrics" | "inbox" | "chat" | "documents" | "roles" | "schedules" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "webhooks" | "shortcuts";
 type Surface =
   | { kind: "inbox"; taskId?: string; messageId?: string }
   | { kind: "chat" | "documents"; source?: { id: string; spaceId: string | null; term: string } }
@@ -23,6 +23,10 @@ export type SurfaceKind = Surface["kind"];
 
 interface WorkspaceState {
   layoutMode: WorkspaceProjection;
+  listGroup: ListGroup;
+  slotsOpen: boolean;
+  setListGroup: (group: ListGroup) => void;
+  setSlotsOpen: (open: boolean) => void;
   surface: Surface | null;
   /** Locate highlights a card without opening a workbench or requesting its tree. */
   locatedTaskId: string | null;
@@ -44,11 +48,13 @@ interface WorkspaceState {
 export const canvasSelection = (state: WorkspaceState) =>
   state.surface?.kind === "task" ? state.surface.reading.id : state.locatedTaskId;
 
-const initial = { surface: null, locatedTaskId: null, layoutMode: "topology", isolated: false } as const;
+const initial = { surface: null, locatedTaskId: null, layoutMode: "topology", listGroup: DEFAULT_GROUP, slotsOpen: false, isolated: false } as const;
 
 /** Exactly one top-level surface. Nested dialogs belong to their owning view. */
 export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
   ...initial,
+  setListGroup: listGroup => set({ listGroup, slotsOpen: false }),
+  setSlotsOpen: slotsOpen => set({ slotsOpen }),
   setIsolated: (isolated) => set({ isolated }),
   setLayoutMode: (layoutMode) =>
     set((state) => ({
@@ -58,7 +64,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
     })),
   locateTask: (locatedTaskId) => set(state => ({
     surface: state.surface?.kind === "chat" ? state.surface : null,
-    layoutMode: state.layoutMode,
+    slotsOpen: false,
     locatedTaskId,
     isolated: false,
   })),

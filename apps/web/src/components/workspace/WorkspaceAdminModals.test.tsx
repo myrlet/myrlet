@@ -13,7 +13,7 @@ afterEach(() => {
 
 function Settings({ hub }: { hub: WorkspaceHub }) {
   const surface = useWorkspaceStore(state => state.surface?.kind);
-  return <WorkspaceAdminModals surface={surface} hub={hub} spaces={[]} canWrite
+  return <WorkspaceAdminModals surface={surface} theme="system" onChangeTheme={vi.fn()} hub={hub} spaces={[]} canWrite
     settingsTriggerRef={{ current: null }} onClose={vi.fn()} onCopyText={vi.fn()} />;
 }
 

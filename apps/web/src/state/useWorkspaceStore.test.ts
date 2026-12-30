@@ -7,10 +7,10 @@ const state = useWorkspaceStore.getState;
 afterEach(() => state().resetWorkspaceUi());
 
 it("owns only one workbench and clears per-session navigation", () => {
-  state().setLayoutMode("workers");
+  state().setLayoutMode("list");
   state().openWorkersWorkbench("worker-a");
   expect(state().surface).toEqual({ kind: "workers", workerId: "worker-a" });
-  state().openTaskWorkbench({ id: "task-1", origin: "By Worker", order: ["task-1"], stack: [] });
+  state().openTaskWorkbench({ id: "task-1", origin: "List", order: ["task-1"], stack: [] });
   expect(state().surface?.kind).toBe("task");
   expect(canvasSelection(state())).toBe("task-1");
   state().clearSelection();
@@ -26,7 +26,7 @@ it("locating a task keeps the canvas interactive", () => {
 });
 
 it("locating a task preserves the selected canvas projection", () => {
-  state().setLayoutMode("workers");
+  state().setLayoutMode("list");
   state().locateTask("target");
-  expect(state()).toMatchObject({ layoutMode: "workers", surface: null, locatedTaskId: "target" });
+  expect(state()).toMatchObject({ layoutMode: "list", surface: null, locatedTaskId: "target" });
 });

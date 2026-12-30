@@ -116,8 +116,8 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   await screen.findByText("Concurrent update");
   await click("Back");
 
-  await click("Settings and theme");
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Prompts" }));
+  await click("Settings");
+  fireEvent.click(await screen.findByRole("button", { name: "Prompts" }));
   await click(/General · general Configured/);
   await screen.findByText("Check the release.");
   await click("Effective preview");

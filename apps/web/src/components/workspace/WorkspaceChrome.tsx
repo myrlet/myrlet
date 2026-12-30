@@ -3,19 +3,19 @@
 import { Dialog } from "../../shared/ui/Dialog";
 import { IconButton } from "../../shared/ui/Button";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, ChartColumn, Cpu, Inbox, MessageSquare, Search, X } from "lucide-react";
+import { BookOpen, ChartColumn, Cpu, Inbox, MessageSquare, Search, Settings, X } from "lucide-react";
 import { lazy, Suspense, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
-import type { WorkerRecord, SecurityTrustSettings, SnapshotTaskSummary, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
+import type { WorkerRecord, SnapshotTaskSummary, TaskStatus } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { WorkspaceProjection } from "../../model/workspaceMode";
-import type { Theme } from "../../state/useAppearance";
+import { isSettingsSection } from "./useWorkspaceUrl";
 import type { ConnectionStatus } from "../../state/useHub";
-import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
+import { FilterPopover, LeftIsland } from "../CanvasIslands";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { slotMix } from "../../model/dispatch";
 import { formatCount } from "../../format";
@@ -36,20 +36,9 @@ const MetricsWorkbench = lazy(() => import("../metrics/MetricsWorkbench"));
 
 export interface WorkspaceChromeProps {
   readonly client?: HubClient | null;
-  readonly canInspectWebhooks?: boolean;
-  readonly canManageSecurity?: boolean;
   readonly readOnly?: boolean;
   readonly connection: ConnectionStatus;
   readonly workers: readonly WorkerRecord[];
-  readonly theme: Theme;
-  readonly onChangeTheme: (theme: Theme) => void;
-  readonly onDisconnect: () => void;
-  /** A logout request is outstanding; the sign-out action stays disabled. */
-  readonly disconnectPending?: boolean;
-  readonly settings: SecurityTrustSettings | null;
-  readonly settingsBusy: boolean;
-  readonly settingsError: string | null;
-  readonly onChangeSecurityTrust: (request: UpdateSecurityTrustRequest) => Promise<void>;
   readonly settingsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly inboxTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly chatTriggerRef?: RefObject<HTMLButtonElement | null>;
@@ -81,19 +70,9 @@ export interface WorkspaceChromeProps {
 
 export function WorkspaceChrome({
   client,
-  canInspectWebhooks,
-  canManageSecurity = true,
   readOnly = false,
   connection,
   workers,
-  theme,
-  onChangeTheme,
-  onDisconnect,
-  disconnectPending,
-  settings,
-  settingsBusy,
-  settingsError,
-  onChangeSecurityTrust,
   settingsTriggerRef,
   listTriggerRef,
   inboxTriggerRef,
@@ -131,7 +110,6 @@ export function WorkspaceChrome({
   const isolated = useWorkspaceStore((s) => s.isolated);
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
-  const workerSlotsActive = projection === "workers";
   const { tasks } = useDispatchFacts();
   const mix = slotMix(workers, tasks);
   const fleet = fleetSummary(workers, mix, connection);
@@ -185,7 +163,7 @@ export function WorkspaceChrome({
             </span>
           )}
         </div>
-        {!workerSlotsActive && !documentsOpen && (
+        {projection === "topology" && !documentsOpen && (
           <div className="workspace-quick" role="group" aria-label="Canvas filters">
             <FilterPopover
               perspective={perspective}
@@ -234,7 +212,6 @@ export function WorkspaceChrome({
         <ProjectionSwitch
           projection={projection}
           suppressed={documentsOpen || historyOpen}
-          workerTooltip={fleet.workerTooltip}
           projectionRefs={projectionRefs}
           onSelectProjection={onSelectProjection}
           onKeyDown={onProjectionKeyDown}
@@ -316,30 +293,10 @@ export function WorkspaceChrome({
               </Suspense>
             </Dialog>
           )}
-          <RightIsland
-            client={client}
-            onOpenWebhooks={canInspectWebhooks ? () => openOverlay("webhooks") : undefined}
-            canManageSecurity={canManageSecurity}
-            theme={theme}
-            onChangeTheme={onChangeTheme}
-            onDisconnect={onDisconnect}
-            disconnectPending={disconnectPending}
-            onOpenShortcuts={() => openOverlay("shortcuts")}
-            onOpenWorkers={onToggleWorkers}
-            onOpenSpaces={() => openOverlay("spaces")}
-            onOpenPrompts={() => openOverlay("prompts")}
-            onOpenRoles={() => openOverlay("roles")}
-            onOpenSchedules={() => openOverlay("schedules")}
-            onOpenDocuments={() => openOverlay("documents")}
-            onOpenChat={() => openOverlay("chat")}
-            onOpenCapabilities={() => openOverlay("capabilities")}
-            onOpenAdminAccess={canInspectWebhooks ? () => openOverlay("adminAccess") : undefined}
-            settings={settings}
-            settingsBusy={settingsBusy}
-            settingsError={settingsError}
-            onChangeSecurityTrust={onChangeSecurityTrust}
-            settingsTriggerRef={settingsTriggerRef}
-          />
+          <IconButton ref={settingsTriggerRef} className="workspace-settings-trigger" label="Settings" title="Settings"
+            aria-haspopup="dialog" aria-expanded={isSettingsSection(panel ?? null)} onClick={() => openOverlay("preferences")}>
+            <Settings size={15} strokeWidth={1.75} aria-hidden />
+          </IconButton>
         </div>
       </div>
     </header>

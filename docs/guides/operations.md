@@ -74,7 +74,7 @@ For a held Task, check **Overview** for the condition each upstream Task must me
 
 ### Topology canvas
 
-Use **Topology** to trace dependencies or **By Worker** to see which Slots are occupied. Both layouts let you pan and zoom, even on a phone. Open **Search** (`⌘K` or `Ctrl+K`) and use the arrow keys to highlight a Task. Press `Enter` to open it or `Shift+Enter` to locate it if it’s on the canvas. Check **History** for completed Tasks that no longer appear there.
+Pan and zoom **Topology** to trace dependencies. Switch to **List** and use **Group by** to group Tasks by **Worker**, **Role** or **Status** (default). Choose **Worker → Slots and timeline** to inspect occupancy and timing. Click a row or press `Enter` to open its Task. In **Search** (`⌘K` or `Ctrl+K`), use the arrow keys to highlight a Task and `Shift+Enter` to locate it in the current view when available. Open **History** for terminal and archived Tasks.
 
 Drag empty space or scroll to pan. Drag a card to reposition it. Pinch or hold `Ctrl`/`⌘` while scrolling to zoom. Press `0` to reset to 100% or `F` to fit the loaded graph. Moving cards never changes Tasks or dependencies.
 
@@ -106,13 +106,13 @@ Metrics use only the stored `role`; a missing Role appears as **Unspecified** an
 
 ### Board and Memory
 
-Select a Space and open **Board & Memory** (on phones, under **Settings → Spaces & Work**). Use **Board** for current work, blockers and next steps, and **Memory** for lasting decisions. Without a Space selected, only **Hub memory** is available.
+Select a Space and open **Board & Memory** (on phones, under **Settings → Preferences**). Use **Board** for current work, blockers and next steps, and **Memory** for lasting decisions. Without a Space selected, only **Hub memory** is available.
 
 Check **Revisions** before editing. If someone saves first, compare the changes and copy your draft before reloading. See the [Space Board template](agent-integration.md#maintain-the-space-board) for a handoff example.
 
 ### Space Chat
 
-Choose a Space and open **Space Chat** (on phones, under **Settings → Spaces & Work**). Expand **Recent handoffs** or search the loaded messages. Check the Hub receipt for each recipient: a tag in the message does not confirm delivery.
+Choose a Space and open **Space Chat** (on phones, under **Settings → Preferences**). Expand **Recent handoffs** or search the loaded messages. Check the Hub receipt for each recipient: a tag in the message does not confirm delivery.
 
 A plain message wakes no Task. Mentioning `@task:<id>`, `@role:<name>` or `@<handle>` can send the message to a live Task through `append` and start a new Round if it’s idle. This never creates a Task.
 
@@ -124,9 +124,9 @@ Opening a message does not mark it read. **Mark read for all** and **Mark unread
 
 ### Settings
 
-Use **This Browser** for appearance and keyboard shortcuts. Under **Spaces & Work**, manage Spaces, Roles, Prompts and Workers, or inspect Schedules. Use the CLI to submit Tasks and author Schedules.
+The gear opens Settings directly. Use **This Browser → Preferences** for appearance and keyboard shortcuts. Under **Spaces & Work**, manage Spaces, Roles, Prompts and Workers, or inspect Schedules. Use the CLI to submit Tasks and author Schedules.
 
-Under **Hub Configuration**, manage capabilities, Admin access, Worker approval policy and webhooks. The menu footer shows Remote MCP status and, when available, the Hub version and short revision. Compare the version and revision with `/v1/health`.
+Under **Hub Configuration**, manage capabilities, Admin access, Worker approval policy and webhooks. **Preferences** shows Remote MCP status and, when available, the Hub version and short revision. Compare the version and revision with `/v1/health`.
 
 ## Outbound webhooks
 

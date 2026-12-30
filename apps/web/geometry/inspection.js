@@ -114,6 +114,7 @@ await flow('scope', 'location edgeCursor workerReset chatReset', async check => 
   await check('location', { panel: stage, hit: '.space-picker-trigger' },
     () => !document.querySelector('[data-task-id][data-selected=true]'), 'old task highlighted after Space round trip');
   await key('2');
+  await openSlots();
   await ready('.worker-section');
   await text('Timeline');
   await ready('.timeline-scrub input');

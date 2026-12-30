@@ -22,6 +22,7 @@ interface AtlasEmptyBoardProps {
   readonly showAll: boolean;
   /** Number of isolated terminal Tasks tucked into the bottom History Ledger. */
   readonly standaloneHistoryCount?: number;
+  readonly historyTitle?: string;
   /** Expands the bottom History Ledger directly from the quiet canvas. */
   readonly onOpenHistory?: () => void;
 }
@@ -32,6 +33,7 @@ export function AtlasEmptyBoard({
   onClearFilter,
   showAll,
   standaloneHistoryCount = 0,
+  historyTitle = "No Tasks on the canvas",
   onOpenHistory,
 }: AtlasEmptyBoardProps) {
   const scope = useContext(AtlasEmptyScope);
@@ -64,7 +66,7 @@ export function AtlasEmptyBoard({
     return (
       <div className="pane-empty atlas-empty atlas-quiet" role="status">
         <History size={20} aria-hidden />
-        <span className="pane-empty-title">No Tasks on the canvas</span>
+        <span className="pane-empty-title">{historyTitle}</span>
         {partial}
         {onOpenHistory ? (
           <Button size="sm" onClick={onOpenHistory}>Open History ({standaloneHistoryCount})</Button>

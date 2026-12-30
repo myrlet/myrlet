@@ -174,7 +174,7 @@ export function AtlasToolbar({
         <button type="button" className="atlas-pill-btn atlas-list-toggle"
           aria-label={compact ? "Return to canvas" : "Compact list"} title={compact ? "Return to canvas" : "Compact list"}
           onClick={() => { setMore(false); onToggleList(); }}>
-          {compact ? <><GitFork size={16} aria-hidden />Canvas</> : <><List size={16} aria-hidden />{showListLabel && "List"}</>}
+          {compact ? <><GitFork size={16} aria-hidden />Canvas</> : <><List size={16} aria-hidden />{showListLabel && "Compact"}</>}
         </button>
         {!compact && <>
           <button ref={moreTrigger} type="button" className="atlas-pill-btn" title="More canvas tools" aria-label="More canvas tools"
@@ -183,7 +183,7 @@ export function AtlasToolbar({
             <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
               hint={tiles ? "Return to dependency graph" : "Tile tasks"} onClick={onToggleTiles} />
             <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
-              hint={!selectedTaskId ? "Toggle related nodes · Locate a task in List first (Shift+Enter)" : isolated ? "Toggle related nodes · Show all tasks" : "Toggle related nodes · Focus related tasks"}
+              hint={!selectedTaskId ? "Toggle related nodes · Locate a task in Search first (Shift+Enter)" : isolated ? "Toggle related nodes · Show all tasks" : "Toggle related nodes · Focus related tasks"}
               onClick={onIsolateSelected} />
             <Tool label="Arrange tasks" glyph={ListRestart}
               hint={hasManualPositions ? "Arrange tasks and reset manual positions" : "Arrange tasks"} onClick={onArrange} />

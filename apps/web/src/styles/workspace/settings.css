@@ -1,13 +1,17 @@
-/* Settings popover --------------------------------------------------- */
-
-.settings-menu-wrap { position: relative; display: inline-flex; flex: none; }
-.settings-menu-wrap .icon-button[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-primary); }
-
-.settings-popover { gap: var(--space-half); width: min(248px, calc(100vw - var(--space-6))); transform-origin: top right; }
-
-.settings-section-label { padding: var(--space-1) var(--space-2); color: var(--text-muted); font-size: var(--type-meta); font-weight: 600; }
-
-.settings-divider { flex: none; height: 1px; margin: var(--space-1) 0; background: var(--border-subtle); }
+/* Settings workbench and sign-in appearance controls. */
+.settings-detail.browser-preferences { gap: 0; }
+.browser-preferences .preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--type-body);
+}
+.browser-preferences .preference-row:last-child { border-bottom: 0; }
+.browser-preferences .theme-segment-btn { min-height: var(--control-compact); padding-inline: var(--space-3); }
 
 .settings-menu-item {
   display: flex;
@@ -27,16 +31,10 @@
 
 .settings-menu-item svg { flex: none; opacity: 0.85; }
 
-.settings-menu-item-label { flex: 1 1 auto; min-width: 0; }
-
-.settings-menu-item-danger:not([data-disabled]) { color: var(--status-cancelled-fg); }
-
 .settings-hint { margin: var(--space-1) var(--space-2) var(--space-half); color: var(--text-muted); font-size: var(--text-2xs); line-height: 1.45; }
 
 .settings-hint-error { color: var(--status-cancelled-fg); }
 
-/* Appearance segment (System | Light | Dark) — shared by the Settings
-   popover and the Auth gate top bar. */
 .theme-segment {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -70,9 +68,9 @@
 
 .theme-segment-btn[data-active="true"] { background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-card); }
 
-[data-theme="light"] .settings-popover .theme-segment { background: var(--bg-canvas); border-color: var(--border-subtle); }
-[data-theme="light"] .settings-popover .theme-segment-btn[data-active="true"] { background: var(--bg-surface); border-color: var(--border-subtle); box-shadow: none; }
-.settings-environment { border-top: 1px solid var(--border-subtle); padding: var(--space-2) var(--space-2) var(--space-1); color: var(--text-muted); font-size: var(--type-meta); }
+[data-theme="light"] .browser-preferences .theme-segment { background: var(--bg-canvas); border-color: var(--border-subtle); }
+[data-theme="light"] .browser-preferences .theme-segment-btn[data-active="true"] { background: var(--bg-surface); border-color: var(--border-subtle); box-shadow: none; }
+.settings-environment { color: var(--text-muted); font-size: var(--type-meta); }
 .settings-environment-version { font-variant-numeric: tabular-nums; }
 
 .island-tokens { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
@@ -130,7 +128,6 @@
 
 @media (hover: hover) and (pointer: fine) {
   .settings-menu-item:not([data-disabled]):hover { background: var(--bg-hover); color: var(--text-primary); }
-  .settings-menu-item-danger:not([data-disabled]):hover { background: var(--status-cancelled-bg); color: var(--status-cancelled-fg); }
   .theme-segment-btn:hover { color: var(--text-secondary); }
   .island-token-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
 }
