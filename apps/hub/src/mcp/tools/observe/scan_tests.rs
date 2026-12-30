@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use protocol::{
-    CreateSpaceMessageRequest, CreateSpaceRequest, InboxCursor, SpaceId, SpaceMessage, TaskStatus,
-    UpdateMessageRequest, WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal,
-    MAX_INBOX_LIMIT, MAX_SPACE_MESSAGE_LIMIT,
+    ClaimTaskRequest, CreateSpaceMessageRequest, CreateSpaceRequest, InboxCursor, LifecycleEvent,
+    LifecycleReport, SpaceId, SpaceMessage, TaskId, TaskStatus, UpdateMessageRequest,
+    WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEventKind,
+    WorkerId, MAX_INBOX_LIMIT, MAX_SPACE_MESSAGE_LIMIT,
 };
 use store::access::Coordinator;
 use store::chat::SpaceMessagePreparation;
@@ -11,7 +12,7 @@ use store::chat::SpaceMessagePreparation;
 use super::budget::serialized_match_bytes;
 use super::source::Scan;
 use super::{deadline_stops_scan, AttentionStep, AttentionWatcher, ScanBudget};
-use crate::state::{now_ms, HubState};
+use crate::state::{now_ms, HubState, LiveWorker, Outbound};
 
 #[tokio::test]
 async fn a_new_space_reports_its_first_mention_once_without_replaying_history() {
@@ -49,6 +50,206 @@ async fn a_new_space_reports_its_first_mention_once_without_replaying_history() 
     assert!(chat_mentions_until_idle(&mut watcher, &state)
         .await
         .is_empty());
+}
+
+#[tokio::test]
+async fn resumed_global_scan_reconciles_new_spaces_without_rescanning_existing_spaces() {
+    let (state, _home) = watch_state();
+    state
+        .store
+        .create_space(
+            CreateSpaceRequest {
+                id: SpaceId::new("zeta"),
+                name: "Zeta".into(),
+            },
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    create_chat_message(&state, "general", "baseline general", 30_000).await;
+    create_chat_message(&state, "zeta", "baseline zeta", 30_000).await;
+    let scan_budget = budget(2, 64, 64 * 1024);
+    let mut watcher = AttentionWatcher::baseline_with_budget(&state, None, scan_budget)
+        .await
+        .unwrap();
+    let general = create_chat_message(&state, "general", "new @owner general", 30_001).await;
+    let zeta = create_chat_message(&state, "zeta", "new @owner zeta", 30_001).await;
+
+    let first = next_ready(&mut watcher, &state).await;
+    assert_eq!(mention_ids(&first.chat_mentions), vec![general.id.clone()]);
+    let continuation = first
+        .continuation
+        .expect("the first page budget must stop after general");
+
+    state
+        .store
+        .create_space(
+            CreateSpaceRequest {
+                id: SpaceId::new("aaa"),
+                name: "AAA".into(),
+            },
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    let aaa = create_chat_message(&state, "aaa", "new @owner aaa", 30_001).await;
+
+    let (_resumed, second) = resume_ready(&state, None, &continuation, scan_budget).await;
+    assert_eq!(
+        mention_ids(&second.chat_mentions),
+        vec![zeta.id, aaa.id],
+        "resume must scan the existing tail and the newly created Space once"
+    );
+    assert!(second.continuation.is_none(), "{second:?}");
+}
+
+#[tokio::test]
+async fn continuation_keeps_failed_and_worker_deltas_within_the_match_budget() {
+    let (state, _home) = watch_state();
+    let seed = attention_seed(&state).await;
+    let _connection = connect_worker(&state, &seed.worker_id, "watch-conn");
+    let page_budget = budget(1, 64, 64 * 1024);
+    let mut watcher = AttentionWatcher::baseline_with_budget(&state, None, page_budget)
+        .await
+        .unwrap();
+    let first = next_ready(&mut watcher, &state).await;
+    let continuation = first
+        .continuation
+        .expect("page exhaustion must produce a continuation");
+
+    let base = now_ms();
+    let failed_a = fail_task(&state, &seed, "failed-a", 2, base).await;
+    let failed_b = fail_task(&state, &seed, "failed-b", 3, base + 10).await;
+    state.unregister_connection(&seed.worker_id, "watch-conn");
+    let match_budget = budget(8, 1, 64 * 1024);
+
+    let (_second_watcher, second) = resume_ready(&state, None, &continuation, match_budget).await;
+    assert_eq!(terminal_ids(&second), vec![failed_a.to_string()]);
+    assert!(second.workers.is_empty(), "{second:?}");
+    let continuation = second
+        .continuation
+        .expect("one terminal must exhaust the match budget");
+
+    let third_task = fail_task(&state, &seed, "failed-c", 4, base + 20).await;
+    let (_third_watcher, third) = resume_ready(&state, None, &continuation, match_budget).await;
+    assert_eq!(terminal_ids(&third), vec![failed_b.to_string()]);
+    assert!(third.workers.is_empty(), "{third:?}");
+    let continuation = third
+        .continuation
+        .expect("pending terminal and Worker signals remain");
+
+    let (_fourth_watcher, fourth) = resume_ready(&state, None, &continuation, match_budget).await;
+    assert_eq!(terminal_ids(&fourth), vec![third_task.to_string()]);
+    assert!(fourth.workers.is_empty(), "{fourth:?}");
+    let continuation = fourth
+        .continuation
+        .expect("the pending Worker signal remains");
+
+    let (_fifth_watcher, fifth) = resume_ready(&state, None, &continuation, match_budget).await;
+    assert!(fifth.terminal.is_empty(), "{fifth:?}");
+    assert_eq!(fifth.workers.len(), 1, "{fifth:?}");
+    assert_eq!(fifth.workers[0].worker_id, seed.worker_id);
+    assert_eq!(fifth.workers[0].event, WatchWorkerEventKind::Offline);
+    let continuation = fifth
+        .continuation
+        .expect("the scan still has unvisited pages");
+
+    let mut finished =
+        AttentionWatcher::resume_with_budget(&state, None, &continuation, match_budget)
+            .await
+            .unwrap();
+    assert!(matches!(
+        finished.step(&state).await.unwrap(),
+        AttentionStep::Idle
+    ));
+}
+
+#[tokio::test]
+async fn failed_watermark_keeps_continuation_bounded_and_resumes_without_replaying_history() {
+    let (state, _home) = watch_state();
+    let seed = attention_seed(&state).await;
+    // 3000 failed Task IDs alone overflow the old full-set cursor (>64 KiB once base64
+    // encoded), and retained Worker history used to grow the Worker baseline linearly.
+    state
+        .store
+        .execute_test_sql(
+            "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 3000)
+             INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, status,
+                                created_at_ms, updated_at_ms, terminal_at_ms, archived_at_ms)
+             SELECT printf('%016d', n), printf('%016d', n), 1, 'general',
+                    'historical failure', '{}', 'failed', 1, 1, 1000 + n,
+                    CASE WHEN n <= 1000 THEN 1 END
+             FROM seq;
+             INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, status,
+                                created_at_ms, updated_at_ms, terminal_at_ms)
+             VALUES ('9999999999999999', '9999999999999999', 1, 'general',
+                     'legacy failure', '{}', 'failed', 1, 1, NULL);
+             WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 1000)
+             INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier,
+                                  draining, created_at_ms)
+             SELECT printf('%016d', 100000 + n), printf('historical-%d', n), n <= 500, 'approved', 'worker',
+                    0, 1
+             FROM seq;
+             INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier,
+                                  draining, created_at_ms)
+             VALUES ('000000000000000B', 'pending-worker', 0, 'pending', 'worker', 0, 1);"
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+
+    let page_budget = budget(1, 64, 64 * 1024);
+    let mut watcher = AttentionWatcher::baseline_with_budget(&state, None, page_budget)
+        .await
+        .unwrap();
+    let first = next_ready(&mut watcher, &state).await;
+    assert!(terminal_ids(&first).is_empty(), "{first:?}");
+    assert!(first.workers.is_empty(), "{first:?}");
+    let continuation = first
+        .continuation
+        .expect("page exhaustion must return a continuation with historical failures");
+    assert!(
+        continuation.len() < 8 * 1024,
+        "continuation grew with retained history: {} bytes",
+        continuation.len()
+    );
+
+    let base = now_ms().max(10_000);
+    let failed_a = fail_task(&state, &seed, "watermark-a", 2, base).await;
+    let failed_b = fail_task(&state, &seed, "watermark-b", 3, base + 10).await;
+    let match_budget = budget(8, 1, 64 * 1024);
+
+    let (_second_watcher, second) = resume_ready(&state, None, &continuation, match_budget).await;
+    assert_eq!(
+        terminal_ids(&second),
+        vec![failed_a.to_string()],
+        "{second:?}"
+    );
+    assert!(second.workers.is_empty(), "{second:?}");
+    let continuation = second
+        .continuation
+        .expect("a budget-stopped scan must return its match plus a continuation");
+    assert!(continuation.len() < 8 * 1024);
+
+    let (_third_watcher, third) = resume_ready(&state, None, &continuation, match_budget).await;
+    assert_eq!(
+        terminal_ids(&third),
+        vec![failed_b.to_string()],
+        "{third:?}"
+    );
+    assert!(third.workers.is_empty(), "{third:?}");
+    let continuation = third
+        .continuation
+        .expect("the unvisited Space still needs a page");
+
+    let mut drained =
+        AttentionWatcher::resume_with_budget(&state, None, &continuation, ScanBudget::default())
+            .await
+            .unwrap();
+    assert!(matches!(
+        drained.step(&state).await.unwrap(),
+        AttentionStep::Idle
+    ));
 }
 
 async fn chat_mentions_until_idle(
@@ -117,6 +318,14 @@ fn message_ids(messages: &[WatchInboxMessage]) -> Vec<String> {
 
 fn mention_ids(mentions: &[WatchChatMention]) -> Vec<String> {
     mentions.iter().map(|mention| mention.id.clone()).collect()
+}
+
+fn terminal_ids(decision: &WatchDecision) -> Vec<String> {
+    decision
+        .terminal
+        .iter()
+        .map(|terminal| terminal.id.clone())
+        .collect()
 }
 
 async fn create_chat_message(
@@ -193,6 +402,7 @@ async fn drive_attention_past_deadline(
 
 struct AttentionSeed {
     caller: Coordinator,
+    worker_id: WorkerId,
     task_id: protocol::TaskId,
 }
 
@@ -211,7 +421,7 @@ async fn attention_seed(state: &HubState) -> AttentionSeed {
     .unwrap();
     let (paired, _) = store.redeem_pairing_code(request, 1).await.unwrap();
     let inventory: WorkerInventory = serde_json::from_value(serde_json::json!({
-        "slots": 1,
+        "slots": 4,
         "capabilities": [],
         "executors": [{"kind": "claude", "models": []}],
     }))
@@ -253,10 +463,84 @@ async fn attention_seed(state: &HubState) -> AttentionSeed {
         )
         .await
         .unwrap();
+    let caller = Coordinator::worker(paired.worker_id.clone(), &paired.credential);
     AttentionSeed {
-        caller: Coordinator::worker(paired.worker_id, &paired.credential),
+        caller,
+        worker_id: paired.worker_id,
         task_id,
     }
+}
+
+fn connect_worker(
+    state: &HubState,
+    worker_id: &WorkerId,
+    connection_id: &str,
+) -> tokio::sync::mpsc::Receiver<Outbound> {
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    assert!(state.install_connection(
+        worker_id.clone(),
+        LiveWorker {
+            connection_id: connection_id.into(),
+            tx,
+        },
+    ));
+    rx
+}
+
+async fn fail_task(
+    state: &HubState,
+    seed: &AttentionSeed,
+    key: &str,
+    slot: u32,
+    now_ms: i64,
+) -> TaskId {
+    let definition = serde_json::from_value(serde_json::json!({
+        "title": key,
+        "prompt": "trigger failure",
+    }))
+    .unwrap();
+    let task = state
+        .store
+        .create_task(
+            format!("failed-{key}"),
+            definition,
+            Coordinator::admin(),
+            now_ms,
+        )
+        .await
+        .unwrap()
+        .0;
+    state
+        .store
+        .claim_task(
+            seed.worker_id.clone(),
+            ClaimTaskRequest {
+                task_id: task.id.clone(),
+                slot_id: format!("slot-{slot}").into(),
+                executor_kind: None,
+                capabilities: Vec::new(),
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+    state
+        .store
+        .report_lifecycle(
+            seed.worker_id.clone(),
+            task.id.clone(),
+            LifecycleReport {
+                seq: 1,
+                observed_at_ms: now_ms + 1,
+                event: LifecycleEvent::Terminated {
+                    diagnostic: "test failure".into(),
+                },
+            },
+            now_ms + 1,
+        )
+        .await
+        .unwrap();
+    task.id
 }
 
 async fn append_attention_inbox(
@@ -313,8 +597,12 @@ async fn scan_with_prior_matches(
     let terminal = WatchTerminal::task("ABCDEFGHJKMNPQRS".into(), TaskStatus::Failed);
     let terminal_bytes = serialized_match_bytes(&terminal).unwrap();
     let mut prior_bytes = 0;
+    let build_budget = ScanBudget::default();
     while prior_bytes <= item_bytes {
-        scan.push_terminal(terminal.clone()).unwrap();
+        assert!(scan
+            .push_terminal(terminal.clone(), &build_budget)
+            .unwrap()
+            .is_none());
         prior_bytes += terminal_bytes;
     }
     (scan, budget(8, 64, prior_bytes + item_bytes - 1))

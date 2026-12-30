@@ -8,6 +8,9 @@ pub(super) const SCAN_PAGE_BUDGET: usize = 8;
 pub(super) const SCAN_MATCH_BUDGET: usize = 64;
 /// Maximum serialized Inbox and Space Chat match bytes retained by one attention watch call.
 pub(super) const SCAN_BYTE_BUDGET: usize = 32 * 1024;
+/// Maximum failed-Task deltas delivered by one attention scan step; one lookahead row
+/// detects a remaining backlog.
+pub(super) const FAILED_TASK_PAGE: usize = 64;
 
 /// Fixed bounds applied to one attention scan invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -248,6 +248,10 @@ fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
             "WHERE consumed_at_ms IS NOT NULL",
         ),
         ("idx_messages_inbox_task", "WHERE in_inbox = 1"),
+        (
+            "idx_tasks_failed_terminal",
+            "WHERE status = 'failed' AND terminal_at_ms IS NOT NULL",
+        ),
     ] {
         let sql: String = conn
             .query_row(

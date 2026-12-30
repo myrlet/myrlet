@@ -18,7 +18,7 @@ mod tree;
 use std::collections::HashSet;
 use std::io;
 
-use rusqlite::Connection;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     BlockingDependency, EligibilityDiagnostics, GlobalSnapshot, TaskCursor, TaskEligibility,
@@ -71,13 +71,79 @@ pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, Store
     batch::record(conn, &load_task(conn, task_id)?)
 }
 
-const FAILED_TASK_IDS_SQL: &str = "SELECT id FROM tasks WHERE status = 'failed'";
+/// Position in the failed-Task transition order `(terminal_at_ms ASC, id ASC)`.
+///
+/// Attention watches keep this compact watermark instead of every failed Task ID, so their
+/// continuation stays bounded regardless of retained Task history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedTaskCursor {
+    pub terminal_at_ms: i64,
+    pub id: TaskId,
+}
 
-/// Attention watches compare all failed IDs, including archived Tasks, without projecting summaries.
-pub(crate) fn failed_task_ids(conn: &Connection) -> Result<HashSet<TaskId>, StoreError> {
-    let mut statement = conn.prepare(FAILED_TASK_IDS_SQL)?;
-    let rows = statement.query_map([], |row| stored_id("tasks.id", row.get(0)?))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+const FAILED_TASK_WATERMARK_SQL: &str = "SELECT terminal_at_ms, id FROM tasks \
+     INDEXED BY idx_tasks_failed_terminal \
+     WHERE status = 'failed' AND terminal_at_ms IS NOT NULL \
+     ORDER BY terminal_at_ms DESC, id DESC LIMIT 1";
+
+const FAILED_TASKS_AFTER_SQL: &str = "SELECT id, terminal_at_ms FROM tasks \
+     INDEXED BY idx_tasks_failed_terminal \
+     WHERE status = 'failed' AND terminal_at_ms IS NOT NULL \
+       AND (terminal_at_ms, id) > (?1, ?2) \
+     ORDER BY terminal_at_ms ASC, id ASC LIMIT ?3";
+
+const FAILED_TASKS_FIRST_SQL: &str = "SELECT id, terminal_at_ms FROM tasks \
+     INDEXED BY idx_tasks_failed_terminal \
+     WHERE status = 'failed' AND terminal_at_ms IS NOT NULL \
+     ORDER BY terminal_at_ms ASC, id ASC LIMIT ?1";
+
+/// Latest failed-Task watermark, including archived Tasks and ignoring legacy NULL stamps.
+pub(crate) fn failed_task_watermark(
+    conn: &Connection,
+) -> Result<Option<FailedTaskCursor>, StoreError> {
+    Ok(conn
+        .query_row(FAILED_TASK_WATERMARK_SQL, [], |row| {
+            Ok(FailedTaskCursor {
+                terminal_at_ms: row.get(0)?,
+                id: stored_id("tasks.id", row.get(1)?)?,
+            })
+        })
+        .optional()?)
+}
+
+/// Failed Tasks strictly after `after` in `(terminal_at_ms, id)` order, bounded by `limit`.
+pub(crate) fn failed_tasks_after(
+    conn: &Connection,
+    after: Option<&FailedTaskCursor>,
+    limit: usize,
+) -> Result<Vec<FailedTaskCursor>, StoreError> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let decode = |row: &rusqlite::Row<'_>| {
+        Ok(FailedTaskCursor {
+            id: stored_id("tasks.id", row.get(0)?)?,
+            terminal_at_ms: row.get(1)?,
+        })
+    };
+    let rows = match after {
+        Some(cursor) => {
+            let mut statement = conn.prepare(FAILED_TASKS_AFTER_SQL)?;
+            let rows = statement
+                .query_map(
+                    params![cursor.terminal_at_ms, cursor.id.as_str(), limit],
+                    decode,
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        }
+        None => {
+            let mut statement = conn.prepare(FAILED_TASKS_FIRST_SQL)?;
+            let rows = statement
+                .query_map(params![limit], decode)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        }
+    };
+    Ok(rows)
 }
 
 /// Count bytes after JSON escaping, including the array brackets and separators.

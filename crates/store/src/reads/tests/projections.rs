@@ -1,30 +1,77 @@
 use super::*;
 
 #[test]
-fn failed_task_ids_includes_archived_rows_across_pages_in_one_indexed_read() {
+fn failed_task_watermark_and_keyset_include_archived_rows_and_ignore_legacy_nulls() {
     let conn = initialized_connection();
-    let count = protocol::MAX_TASK_LIST_LIMIT + 1;
-    seed(&conn, 0, count, 1);
-    conn.execute("UPDATE tasks SET status = 'failed'", [])
-        .unwrap();
-    conn.execute(
-        "UPDATE tasks SET archived_at_ms = 2 WHERE id = ?1",
-        [seed_id(0, 0).as_str()],
-    )
+    seed(&conn, 0, 4, 1);
+    let ids: Vec<TaskId> = (0..4).map(|index| seed_id(0, index)).collect();
+    conn.execute_batch(&format!(
+        "UPDATE tasks SET status = 'failed', terminal_at_ms = 100, archived_at_ms = 101 WHERE id = '{}';
+         UPDATE tasks SET status = 'failed', terminal_at_ms = 100 WHERE id = '{}';
+         UPDATE tasks SET status = 'failed', terminal_at_ms = NULL WHERE id = '{}';
+         UPDATE tasks SET status = 'cancelled', terminal_at_ms = 999 WHERE id = '{}';",
+        ids[0].as_str(),
+        ids[1].as_str(),
+        ids[2].as_str(),
+        ids[3].as_str(),
+    ))
     .unwrap();
-    seed(&conn, 1, 1, 3);
 
-    let (ids, statements) = count_statements(&conn, failed_task_ids).unwrap();
-    assert_eq!(statements, 1);
-    assert_eq!(ids, (0..count).map(|i| seed_id(0, i)).collect());
-    let plan =
-        crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {FAILED_TASK_IDS_SQL}"))
-            .unwrap();
-    assert!(
-        plan.iter()
-            .any(|step| step.contains("SEARCH tasks") && step.contains("status=?")),
-        "{plan:?}"
+    let watermark = failed_task_watermark(&conn).unwrap();
+    assert_eq!(
+        watermark,
+        Some(FailedTaskCursor {
+            terminal_at_ms: 100,
+            id: ids[1].clone(),
+        }),
+        "archived rows count and the ID breaks same-millisecond ties"
     );
+
+    let (first, statements) =
+        count_statements(&conn, |conn| failed_tasks_after(conn, None, 1)).unwrap();
+    assert_eq!(statements, 1);
+    assert_eq!(
+        first,
+        vec![FailedTaskCursor {
+            terminal_at_ms: 100,
+            id: ids[0].clone(),
+        }]
+    );
+    assert!(
+        failed_tasks_after(&conn, watermark.as_ref(), 10)
+            .unwrap()
+            .is_empty(),
+        "the watermark covers every non-legacy failed row"
+    );
+    assert_eq!(
+        failed_tasks_after(
+            &conn,
+            Some(&FailedTaskCursor {
+                terminal_at_ms: 100,
+                id: ids[0].clone(),
+            }),
+            10,
+        )
+        .unwrap(),
+        vec![FailedTaskCursor {
+            terminal_at_ms: 100,
+            id: ids[1].clone(),
+        }],
+        "same-millisecond rows resume by ID tie-break and skip the legacy NULL stamp"
+    );
+
+    for sql in [
+        FAILED_TASK_WATERMARK_SQL,
+        FAILED_TASKS_FIRST_SQL,
+        FAILED_TASKS_AFTER_SQL,
+    ] {
+        let plan = crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("idx_tasks_failed_terminal")),
+            "{sql}: {plan:?}"
+        );
+    }
 }
 
 /// A Snapshot issues the same fixed number of statements whatever the Task count is;
