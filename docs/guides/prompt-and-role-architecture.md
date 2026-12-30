@@ -255,7 +255,35 @@ myrlet --json create task --space project \
 
 Use the returned Task ID as `<epic-id>` while the Epic stays in `draft`. Trigger the Epic only when you want a Worker to own a coordinating execution as well.
 
-### 2. Submit linked child Tasks
+### 2. Submit child Tasks atomically
+
+Set the shell variable `epic_id` to the draft Epic ID from step 1. Preview two children using the Roles above.
+
+```bash
+cat > release.yaml <<'YAML'
+tasks:
+  - clientRef: api
+    parentTaskId: "{epic}"
+    role: backend
+    tags: [api, release]
+    title: Implement API
+    prompt: Implement and verify the API change in the Epic.
+    execution: {completionPolicy: manual}
+  - clientRef: audit
+    parentTaskId: "{epic}"
+    dependsOn: api
+    role: auditor
+    tags: [release]
+    title: Audit API
+    prompt: Check the API change against the Epic.
+    execution: {completionPolicy: auto}
+YAML
+myrlet import --file release.yaml --var "epic=$epic_id" --dry-run
+```
+
+Run `myrlet import --file release.yaml --var "epic=$epic_id"` to submit both children in one transaction. The Epic stays in draft. The Hub merges Role and Task tags and honors explicit completion policies. Close the manual API Task after acceptance. The audit queues when `api` reaches `finished`.
+
+#### Alternative for individual submissions
 
 Submit child work with `--parent-task-id <epic-id>`, a Role, and tags. Sibling dependencies must reference Tasks with the same parent and the same Space:
 

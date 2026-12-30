@@ -31,9 +31,14 @@ pub(crate) fn prepare_bundle(
         .map_err(|error| CliError::Runtime(format!("invalid bundle {path}: {error}")))?;
     let mut request: TaskBundleImportRequest = serde_json::from_value(document)
         .map_err(|error| CliError::Runtime(format!("failed to decode {path}: {error}")))?;
-    request
-        .validate()
-        .map_err(|error| CliError::Runtime(format!("invalid bundle {path}: {error}")))?;
+    request.validate().map_err(|error| {
+        use std::error::Error;
+        let mut message = format!("invalid bundle {path}: {error}");
+        if let Some(cause) = error.source() {
+            message.push_str(&format!(": {cause}"));
+        }
+        CliError::Runtime(message)
+    })?;
     sort_tasks(&mut request)
         .map_err(|error| CliError::Runtime(format!("invalid bundle {path}: {error}")))?;
     Ok(request)
