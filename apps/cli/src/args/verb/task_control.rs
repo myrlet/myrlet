@@ -38,6 +38,7 @@ pub(crate) struct AnswerArgs {
 pub(crate) struct CancelArgs {
     #[command(flatten)]
     pub(crate) key: TaskKey,
+    /// Explain why the Task is being cancelled
     #[arg(long, allow_hyphen_values = true)]
     pub(crate) reason: Option<String>,
 }
@@ -48,18 +49,19 @@ pub(crate) struct AppendArgs {
     /// Bare Task ID
     #[arg(value_parser = Target::parse)]
     pub(crate) target: Target,
+    /// Input to steer a running Task or start its next Round from idle
     #[arg(long, allow_hyphen_values = true)]
     pub(crate) message: String,
-    /// Correlation ID (default: fresh)
+    /// Reuse this ID for an uncertain retry; generated when omitted
     #[arg(long, value_name = "ID", value_parser = task::request_id)]
     pub(crate) request_id: Option<String>,
     /// Match the open Round while running or the last settled Round while idle.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub(crate) after_round: Option<u32>,
-    /// Task only. Wait for the Round this input actually affects, correlated by request id.
+    /// Wait for the affected Round to settle, not for Task Finish
     #[arg(long)]
     pub(crate) wait: bool,
-    /// Task only. Whole-wait bound for --wait in seconds (default 300).
+    /// Bound --wait in seconds (default 300; exit 8 on timeout)
     #[arg(long, value_name = "SECONDS", requires = "wait",
               value_parser = clap::value_parser!(u64).range(1..=86_400))]
     pub(crate) timeout: Option<u64>,
@@ -68,9 +70,10 @@ pub(crate) struct AppendArgs {
 /// `close <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct CloseArgs {
+    /// Live Task to drain and close
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
-    /// Correlation ID (default: fresh)
+    /// Reuse this ID for an uncertain retry; generated when omitted
     #[arg(long, value_name = "ID", value_parser = task::request_id)]
     pub(crate) request_id: Option<String>,
 }
@@ -78,9 +81,10 @@ pub(crate) struct CloseArgs {
 /// `pause <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct PauseArgs {
+    /// Live Task to interrupt without ending its Session
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
-    /// Correlation ID (default: fresh)
+    /// Reuse this ID for an uncertain retry; generated when omitted
     #[arg(long, value_name = "ID", value_parser = task::request_id)]
     pub(crate) request_id: Option<String>,
 }
@@ -88,6 +92,7 @@ pub(crate) struct PauseArgs {
 /// `watch` flags.
 #[derive(Args)]
 pub(crate) struct WatchArgs {
+    /// Wait for any of up to 64 Tasks; omit for the global stream or fleet wait
     #[arg(value_parser = task_target)]
     pub(crate) task_ids: Vec<String>,
     /// Events to print before exiting (global stream only)
@@ -125,25 +130,32 @@ pub(crate) struct WatchArgs {
 /// `attach` flags.
 #[derive(Args)]
 pub(crate) struct AttachArgs {
+    /// Task to receive this Artifact
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
+    /// Regular file to stage; relative paths start in the current directory
     pub(crate) path: String,
 }
 
 /// `detach` flags.
 #[derive(Args)]
 pub(crate) struct DetachArgs {
+    /// Task that owns the Artifact
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
+    /// Pending or confirmed Artifact ID to remove
     pub(crate) artifact_id: String,
 }
 
 /// `link` flags.
 #[derive(Args)]
 pub(crate) struct LinkArgs {
+    /// Task to receive this Link
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
+    /// External HTTP(S) URL to register without fetching
     pub(crate) url: String,
+    /// Display label for the Link
     #[arg(long)]
     pub(crate) title: Option<String>,
 }
@@ -151,20 +163,23 @@ pub(crate) struct LinkArgs {
 /// `unlink` flags.
 #[derive(Args)]
 pub(crate) struct UnlinkArgs {
+    /// Task that owns the Link
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
+    /// Registered Link ID to remove
     pub(crate) link_id: String,
 }
 
 /// `revoke` flags.
 #[derive(Args)]
 pub(crate) struct RevokeArgs {
+    /// worker:<id> or credential:<id>; omit for --all --local
     #[arg(value_parser = Target::parse, required_unless_present = "all", conflicts_with = "all")]
     pub(crate) target: Option<Target>,
-    /// Revoke every remote Admin credential (requires --local)
+    /// Revoke every remote API credential and clear the Web login credential (requires --local)
     #[arg(long)]
     pub(crate) all: bool,
-    /// Run as Hub-local Root over hub/admin.sock
+    /// Hub-local Root for credential:<id> or --all only; not valid for Workers
     #[arg(long)]
     pub(crate) local: bool,
 }

@@ -40,6 +40,7 @@ never uses HTTP. Results go to stdout; diagnostics go to stderr.
 
 Examples:
   myrlet list tasks --status idle
+  myrlet submit --title Review --prompt 'Review the PR' --completion-policy manual
   myrlet show <task-id> --round 2
   myrlet rounds <task-id>
   myrlet show prompt:hub
@@ -57,13 +58,13 @@ Examples:
   myrlet done <task-id> --close
 
 Environment:
-  MYRLET_HUB_URL       Hub base URL (default http://127.0.0.1:4140)
-  MYRLET_ADMIN_TOKEN   optional Admin override; never grants Local Root
+  MYRLET_HUB_URL       Hub URL (falls back to stored origin, then http://127.0.0.1:4140)
+  MYRLET_ADMIN_TOKEN   API credential override at its issued tier; never Local Root
   MYRLET_CREDENTIAL_MODE  set to `worker` by a launching Worker; uses only that Worker credential
   MYRLET_HUB_CA_FILE   optional additional PEM CA bundle
   MYRLET_HOME          credentials and local control sockets
 
-Exit codes: 0 success, 1 runtime error, 2 usage error, 8 watch wait timeout.";
+Exit codes: 0 success, 1 runtime error, 2 usage error, 8 watch or append --wait timeout.";
 
 /// Myrlet Hub CLI for humans and Owner Agents
 #[derive(Parser)]

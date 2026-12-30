@@ -233,9 +233,6 @@ async fn serve(
                 {
                     return code;
                 }
-                if leader_exited(pid) {
-                    return finish_natural(&mut child, pgid).await;
-                }
             }
             accepted = accept_client(&listener, &connections) => {
                 match accepted {
@@ -251,21 +248,13 @@ async fn serve(
                     Err(_) => {
                         // A permanently failing listener must not busy-spin ahead of the exit poll.
                         tokio::time::sleep(POLL).await;
-                        if leader_exited(pid) {
-                            return finish_natural(&mut child, pgid).await;
-                        }
-                        continue;
                     }
                 }
-                if leader_exited(pid) {
-                    return finish_natural(&mut child, pgid).await;
-                }
             }
-            _ = tokio::time::sleep(POLL) => {
-                if leader_exited(pid) {
-                    return finish_natural(&mut child, pgid).await;
-                }
-            }
+            _ = tokio::time::sleep(POLL) => {}
+        }
+        if leader_exited(pid) {
+            return finish_natural(&mut child, pgid).await;
         }
     }
 }
@@ -279,13 +268,10 @@ async fn accept_client(
     connections: &Arc<Semaphore>,
 ) -> std::io::Result<Option<(UnixStream, OwnedSemaphorePermit)>> {
     let (stream, _) = listener.accept().await?;
-    match Arc::clone(connections).try_acquire_owned() {
-        Ok(permit) => Ok(Some((stream, permit))),
-        Err(_) => {
-            drop(stream);
-            Ok(None)
-        }
-    }
+    Ok(Arc::clone(connections)
+        .try_acquire_owned()
+        .ok()
+        .map(|permit| (stream, permit)))
 }
 
 async fn read_client(
@@ -345,9 +331,8 @@ async fn handle_client(
     let ClientRequest {
         mut stream,
         line,
-        permit,
+        permit: _permit,
     } = request;
-    let _permit = permit;
     let request = match serde_json::from_slice::<ShimRequest>(&line) {
         Ok(request) => request,
         Err(_) => {
@@ -398,22 +383,14 @@ async fn handle_client(
         }
         ShimRequest::Status => {
             if leader_exited(pid) {
-                let code = finish_natural(child, pgid).await;
-                exit_code = Some(code);
-                ShimResponse::status(ShimStatus {
-                    alive: false,
-                    pgid,
-                    execution_ref: execution_ref.to_owned(),
-                    exit_code: Some(code),
-                })
-            } else {
-                ShimResponse::status(ShimStatus {
-                    alive: true,
-                    pgid,
-                    execution_ref: execution_ref.to_owned(),
-                    exit_code: None,
-                })
+                exit_code = Some(finish_natural(child, pgid).await);
             }
+            ShimResponse::status(ShimStatus {
+                alive: exit_code.is_none(),
+                pgid,
+                execution_ref: execution_ref.to_owned(),
+                exit_code,
+            })
         }
     };
     let _ = reply(&mut stream, response).await;
