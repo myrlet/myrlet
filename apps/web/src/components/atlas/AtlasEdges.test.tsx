@@ -3,7 +3,7 @@
  * emphasized, and unrelated edges recede while a selection is held.
  */
 
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AtlasEdge } from "../workAtlasLayout";
@@ -40,8 +40,11 @@ describe("AtlasEdgeLayer emphasis", () => {
     const { container } = render(
       <AtlasEdgeLayer width={100} height={100} edges={EDGES} subgraph={null} />,
     );
+    fireEvent.pointerEnter(container.querySelector("[marker-end]")!);
+    expect(container.querySelector(".atlas-edge-label")?.textContent).toBe("dep");
     for (const path of edgePaths(container)) {
       expect(Number(path.getAttribute("opacity"))).toBeCloseTo(0.8, 2);
+      expect(path.getAttribute("data-highlighted")).toBeNull();
       expect(path.getAttribute("data-dimmed")).toBeNull();
     }
   });

@@ -17,7 +17,7 @@
     transform var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .atlas-node:not([data-dragging="true"]):not([data-filtered="out"]):hover,
+  .atlas-node:not([data-dragging="true"], [data-filtered="out"]):hover,
   .worker-slots-view .slot-task-card:hover {
     border-color: var(--border-strong);
     box-shadow: var(--shadow-popover);
@@ -27,7 +27,7 @@
 /* Progressive disclosure on regular cards: keep token tracks in expanded /
    Workbench views while preserving step progress bars on the canvas. */
 .atlas-node[data-density="regular"] .token-track { display: none; }
-:is(.atlas-node, .worker-slots-view .slot-task-card)[data-status="held"] { border-style: dashed; border-color: var(--atlas-queued-amber-border); }
+.worker-slots-view .slot-task-card[data-status="held"] { border-style: dashed; border-color: var(--atlas-queued-amber-border); }
 .atlas-node[data-dragging="true"] { z-index: var(--z-chrome); transition: none; }
 .atlas-stage .atlas-node:not([data-selected="true"], [data-related], :focus-within) {
   outline: 2px solid transparent;
@@ -35,7 +35,7 @@
 }
 .atlas-node[data-filtered="out"] { opacity: 0.4; pointer-events: none; }
 
-.atlas-node[data-related="true"] { border-color: var(--selection-ring); }
+.atlas-stage .atlas-node[data-related] { border-style: solid; border-color: var(--selection-ring); }
 .triage-open:focus-visible { outline-offset: -3px; }
 .triage-open { position: absolute; inset: 0; background: none; border: none; cursor: inherit; border-radius: inherit; }
 .atlas-node[data-selected="true"], :is(.atlas-node, .slot-task-card):has(:focus-visible) { border-color: var(--accent); }

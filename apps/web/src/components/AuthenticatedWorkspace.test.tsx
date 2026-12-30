@@ -1467,9 +1467,11 @@ it("keeps a live task reachable when it moves between status groups and restores
   fireEvent.click(screen.getByRole("radio", { name: "Status" }));
   const list = within(screen.getByRole("region", { name: "Task groups" }));
   const target = list.getByRole("button", { name: /Filtered target — Running/ });
+  expect(target.dataset.salience).toBe("live");
   target.focus();
   view.rerender(<Harness calls={[]} tasks={[{ ...TARGET, status: "idle" }, OTHER]} />);
   expect(list.getByRole("button", { name: /Filtered target — Idle/ })).toBe(target);
+  expect(target.dataset.salience).toBe("waiting");
   expect(document.activeElement).toBe(target);
   expect(target.querySelector(".grouped-active")?.textContent).toBe("—");
   act(() => {

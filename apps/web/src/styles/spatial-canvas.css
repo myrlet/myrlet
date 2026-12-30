@@ -7,7 +7,6 @@
 :root {
   --workspace-card-line: color-mix(in srgb, var(--border-default) 80%, var(--border-strong));
   --workspace-dots: radial-gradient(circle, color-mix(in srgb, var(--border-strong) 24%, transparent) .85px, transparent 1px);
-  --island-margin: var(--dock-edge);
 }
 
 /* Camera controls and the minimap share the bottom-left column. */
@@ -15,11 +14,9 @@
 .atlas-cluster { position: absolute; z-index: var(--z-chrome); display: flex; flex-direction: column; gap: var(--space-2); }
 
 .atlas-cluster-left {
-  left: var(--island-margin);
-  bottom: var(--island-margin);
   /* The minimap is a child of this column; the action row stays bottom-most. */
   align-items: flex-start;
-  max-width: calc(100% - 2 * var(--island-margin));
+  max-width: calc(100% - 2 * var(--dock-edge));
 }
 
 .atlas-pill-btn {
@@ -275,6 +272,6 @@
 /* Dense overviews keep state, title, references and the inspected relationship. */
 .atlas-board[data-large] .atlas-stage[data-low-zoom] {
   & .atlas-node:not([data-selected="true"], [data-related], :focus-within) { box-shadow: none; }
-  & .atlas-edge:not([data-highlighted], [data-hovered]) { opacity: .22; }
+  & .atlas-edge:not([data-highlighted], [data-dimmed]) { opacity: .22; }
   & .atlas-group-head .atlas-rollup { display: none; }
 }

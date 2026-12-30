@@ -63,6 +63,19 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
+  it.each([
+    ["running", "live"], ["starting", "live"], ["closing", "live"],
+    ["failed", "attention"], ["held", "attention"],
+    ["idle", "waiting"], ["queued", "waiting"], ["draft", "waiting"],
+    ["finished", "settled"], ["cancelled", "settled"],
+  ] as const)("keeps the %s glyph and label at %s emphasis", (status, salience) => {
+    const { container } = renderCard(makeSnapshot("task", { status, workerOnline: true }));
+    const node = container.querySelector(".atlas-node")!;
+    expect(node.getAttribute("data-salience")).toBe(salience);
+    expect(node.querySelector(".status-icon")?.getAttribute("data-status")).toBe(status);
+    expect(textOf(container, ".task-card-status").toLowerCase()).toContain(status);
+  });
+
   it.each(["finished", "idle"] as const)("explains a held task's %s condition without displacing the title", condition => {
     const task = makeSnapshot("held", { status: "held", title: "Verify changes", priority: "high",
       blockedBy: [{ taskId: "build", condition, status: "running" }] });
@@ -440,7 +453,7 @@ describe("Atlas Task card information allocation", () => {
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
     expect(facts).toEqual(["", "Stable card", ""]);
-    expect(unselectedNode?.dataset.outcome).toBe("done");
+    expect(unselectedNode?.dataset.salience).toBe("settled");
     expect(unselectedNode?.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("2m 5s");
     expect(unselectedNode?.style.width).toBe("320px");
     expect(unselectedNode?.style.height).toBe("104px");

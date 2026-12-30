@@ -21,6 +21,13 @@
   background: var(--bg-canvas);
 }
 
+/* Shared ink for the Topology edge and the List status column. */
+[data-salience="live"] { --task-rail: var(--status-running-fg); }
+[data-salience="attention"] { --task-rail: var(--atlas-queued-amber); }
+[data-salience="attention"][data-status="failed"] { --task-rail: var(--status-failed-fg); }
+[data-salience="waiting"] { --task-rail: var(--atlas-queued-amber-border); }
+[data-salience="settled"] { --task-rail: var(--border-strong); }
+
 .workspace-skip {
   position: absolute;
   top: var(--dock-edge);

@@ -55,10 +55,8 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph }: AtlasEdgeLayerPr
   // sibling cannot cover its arrow, even when their last segments coincide.
   const sources = new Map<string, AtlasEdge>();
   const targets = new Map<string, AtlasEdge>();
-  const priority = (edge: AtlasEdge) => subgraph?.edgeKeys.has(edge.key) ? 2 : edge.key === hoveredEdgeKey ? 1 : 0;
   function claim(ports: Map<string, AtlasEdge>, key: string, edge: AtlasEdge) {
-    const current = ports.get(key);
-    if (!current || priority(edge) > priority(current)) ports.set(key, edge);
+    if (!ports.has(key) || subgraph?.edgeKeys.has(edge.key)) ports.set(key, edge);
   }
   for (const edge of edges) {
     claim(sources, `${edge.sourceX},${edge.sourceY}`, edge);
@@ -73,7 +71,7 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph }: AtlasEdgeLayerPr
       style={{ position: "absolute", left: 0, top: 0, zIndex: "var(--z-canvas)", overflow: "visible", pointerEvents: "none" }}
     >
       {edges.map((edge) => {
-        const highlighted = subgraph ? subgraph.edgeKeys.has(edge.key) : hoveredEdgeKey === edge.key;
+        const highlighted = subgraph?.edgeKeys.has(edge.key) ?? false;
         const dimmed = subgraph !== null && !highlighted;
         const tone = edgeTone(edge);
         const pillText = edgePillText(edge.kind);
@@ -102,7 +100,6 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph }: AtlasEdgeLayerPr
               data-tone={tone}
               data-highlighted={highlighted ? "true" : undefined}
               data-dimmed={dimmed ? "true" : undefined}
-              data-hovered={hoveredEdgeKey === edge.key ? "true" : undefined}
               d={edge.path}
               fill="none"
               stroke={strokeColor}
