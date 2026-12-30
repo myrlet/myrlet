@@ -314,3 +314,81 @@ async fn transport_ignores_environment_proxies_for_hub_credentials() {
         "the environment proxy must never receive the credential"
     );
 }
+
+#[tokio::test]
+async fn authenticated_redirects_never_forward_the_bearer_to_another_origin() {
+    let stolen = Arc::new(AtomicUsize::new(0));
+    let stolen_count = Arc::clone(&stolen);
+    let target = Router::new().route(
+        "/steal",
+        get(move |headers: HeaderMap| {
+            let stolen_count = Arc::clone(&stolen_count);
+            async move {
+                if headers.contains_key("authorization") {
+                    stolen_count.fetch_add(1, Ordering::SeqCst);
+                }
+                Json(snapshot())
+            }
+        }),
+    );
+    let target_url = spawn(target).await;
+
+    let seen_authorization = Arc::new(Mutex::new(None::<String>));
+    let recorded = Arc::clone(&seen_authorization);
+    let location = format!("{target_url}/steal");
+    let origin = Router::new().route(
+        "/v1/stats",
+        get(move |headers: HeaderMap| {
+            let recorded = Arc::clone(&recorded);
+            let location = location.clone();
+            async move {
+                *recorded.lock().unwrap() = headers
+                    .get("authorization")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                axum::response::Redirect::temporary(&location)
+            }
+        }),
+    );
+    let client = Client::new(spawn(origin).await, "private-bearer").unwrap();
+    let error = client
+        .stats()
+        .await
+        .expect_err("an authenticated redirect must be refused");
+
+    assert!(
+        matches!(error, ClientError::Http { status: 307, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        seen_authorization.lock().unwrap().as_deref(),
+        Some("Bearer private-bearer")
+    );
+    assert_eq!(
+        stolen.load(Ordering::SeqCst),
+        0,
+        "the redirect target must never receive the bearer credential"
+    );
+    let rendered = format!("{error:?} {error}");
+    assert!(!rendered.contains("private-bearer"), "{rendered}");
+    assert!(!rendered.contains("http://"), "{rendered}");
+    assert!(!rendered.contains(&target_url), "{rendered}");
+}
+
+#[tokio::test]
+async fn authenticated_transport_errors_omit_the_bearer_and_target_url() {
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = closed.local_addr().unwrap();
+    drop(closed);
+    let client = Client::new(format!("http://{address}"), "private-bearer").unwrap();
+    let error = client
+        .snapshot()
+        .await
+        .expect_err("the closed port must fail the authenticated request");
+    assert!(matches!(error, ClientError::Transport(_)), "{error:?}");
+    assert!(error.is_retryable());
+    let rendered = format!("{error:?} {error}");
+    assert!(!rendered.contains("private-bearer"), "{rendered}");
+    assert!(!rendered.contains(&address.to_string()), "{rendered}");
+    assert!(!rendered.contains("http://"), "{rendered}");
+}

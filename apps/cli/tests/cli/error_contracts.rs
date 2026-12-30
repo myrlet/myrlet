@@ -159,3 +159,57 @@ async fn task_commands_render_definitive_http_errors_consistently() {
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(stderr, format!("error: {}\n", case.expected));
 }
+
+#[tokio::test]
+async fn authentication_and_transport_errors_omit_the_bearer_token() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    hub.script_http_error(
+        "GET",
+        &format!("/v1/tasks/{TASK_ID}"),
+        401,
+        json!({
+            "error": "Unauthorized",
+            "message": "unknown credential",
+            "hint": "issue a replacement credential",
+        }),
+    );
+    let token = "private-managed-admin-bearer";
+    let (code, stdout, stderr) = run(&["--json", "show", TASK_ID], Some(&url), Some(token)).await;
+    assert_eq!(code, ExitCode::from(1u8), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    let error: Value = serde_json::from_str(stderr.trim()).expect("stderr is one JSON object");
+    assert_eq!(error["error"]["code"], "RuntimeError", "{error}");
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Hub rejected the bearer credential"),
+        "{error}"
+    );
+    assert!(!stderr.contains(token), "{stderr}");
+    let requests = hub.all();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some(format!("Bearer {token}").as_str())
+    );
+
+    // A transport failure must not echo the credential or the target URL.
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = closed.local_addr().unwrap();
+    drop(closed);
+    let (code, stdout, stderr) = run(
+        &["--json", "list", "tasks"],
+        Some(&format!("http://{address}")),
+        Some(token),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    let error: Value = serde_json::from_str(stderr.trim()).expect("stderr is one JSON object");
+    assert_eq!(error["error"]["code"], "RuntimeError", "{error}");
+    assert!(!stderr.contains(token), "{stderr}");
+    assert!(!stderr.contains(&address.to_string()), "{stderr}");
+    assert!(!stderr.contains("http://"), "{stderr}");
+}
