@@ -12,7 +12,7 @@ use super::super::locator::{
 };
 use super::super::task::{COMPLETION_POLICIES, EXECUTOR_KINDS, PRIORITIES};
 use super::super::{read_json_file, usage, CreateCommand};
-use super::helpers::{reject, require_local, required, unsupported};
+use super::helpers::{reject, reject_except, require_local, required, unsupported};
 use crate::CliError;
 
 mod role;
@@ -158,15 +158,6 @@ impl CreateArgs {
             ),
             ("--disabled", self.disabled),
         ];
-        let schedule_only = [
-            ("--file", self.file.is_some()),
-            ("--next-trigger-at-ms", self.next_trigger_at_ms.is_some()),
-            (
-                "--repeat-every-seconds",
-                self.repeat_every_seconds.is_some(),
-            ),
-            ("--disabled", self.disabled),
-        ];
         let name = ("--name", self.name.is_some());
         let description = ("--description", self.description.is_some());
         let local = ("--local", self.local);
@@ -203,17 +194,15 @@ impl CreateArgs {
         if !matches!(&self.target, Target::Webhook(_)) {
             reject("create", &webhook_only)?;
         }
+        let credential = [
+            ("--tier", self.tier.is_some()),
+            ("--label", self.label.is_some()),
+        ];
         if matches!(&self.target, Target::Task(word) if word == "message") {
             reject("create message", &task)?;
             reject("create message", &schedule)?;
-            reject("create message", &[name, description, local])?;
-            reject(
-                "create message",
-                &[
-                    ("--tier", self.tier.is_some()),
-                    ("--label", self.label.is_some()),
-                ],
-            )?;
+            reject("create message", &[description, local])?;
+            reject("create message", &credential)?;
             let intent = self.intent.as_deref().unwrap_or("notice");
             let decision = match intent {
                 "notice" => {
@@ -251,25 +240,16 @@ impl CreateArgs {
                 idempotency_key: self.idempotency_key,
             });
         }
+        let message = [
+            ("--task-id", self.task_id.is_some()),
+            ("--message", self.message.is_some()),
+            ("--intent", self.intent.is_some()),
+            ("--choice", !self.choices.is_empty()),
+        ];
         if matches!(&self.target, Target::Webhook(_)) {
-            reject(
-                "create webhook:<id>",
-                &[
-                    ("--message", self.message.is_some()),
-                    ("--intent", self.intent.is_some()),
-                    ("--choice", !self.choices.is_empty()),
-                ],
-            )?;
+            reject_except("create webhook:<id>", &message, &["--task-id"])?;
         } else {
-            reject(
-                "create",
-                &[
-                    ("--task-id", self.task_id.is_some()),
-                    ("--message", self.message.is_some()),
-                    ("--intent", self.intent.is_some()),
-                    ("--choice", !self.choices.is_empty()),
-                ],
-            )?;
+            reject("create", &message)?;
         }
         let accepts_key = matches!(&self.target, Target::Task(word) if word == "task")
             || matches!(&self.target, Target::Schedule(id) if id == "schedule");
@@ -280,13 +260,7 @@ impl CreateArgs {
             )?;
         }
         if !matches!(&self.target, Target::CredentialIssue) {
-            reject(
-                "create",
-                &[
-                    ("--tier", self.tier.is_some()),
-                    ("--label", self.label.is_some()),
-                ],
-            )?;
+            reject("create", &credential)?;
         }
         match self.target.clone() {
             Target::Role(id) => self.resolve_role(id),
@@ -323,7 +297,7 @@ impl CreateArgs {
             }
             Target::Space(id) => {
                 reject("create space:<id>", &task)?;
-                reject("create space:<id>", &schedule_only)?;
+                reject_except("create space:<id>", &schedule, &["--name"])?;
                 reject("create space:<id>", &[description, local])?;
                 Ok(CreateCommand::Space {
                     id,
@@ -333,7 +307,7 @@ impl CreateArgs {
             Target::Capability(name_value) => {
                 reject("create capability:<name>", &task)?;
                 reject("create capability:<name>", &schedule)?;
-                reject("create capability:<name>", &[name, local])?;
+                reject("create capability:<name>", &[local])?;
                 Ok(CreateCommand::Capability {
                     name: name_value,
                     description: required(
@@ -347,7 +321,7 @@ impl CreateArgs {
                 let form = format!("create {}", target.label());
                 reject(&form, &task)?;
                 reject(&form, &schedule)?;
-                reject(&form, &[name, description])?;
+                reject(&form, &[description])?;
                 if !self.local {
                     return Err(require_local(&form));
                 }
@@ -360,7 +334,7 @@ impl CreateArgs {
                 let form = "create credential";
                 reject(form, &task)?;
                 reject(form, &schedule)?;
-                reject(form, &[name, description])?;
+                reject(form, &[description])?;
                 if self
                     .label
                     .as_deref()

@@ -10,7 +10,6 @@ use super::subcommands::TaskKey;
 #[derive(Args)]
 pub(crate) struct AnswerArgs {
     /// message:<id>
-    #[arg(value_parser = Target::parse)]
     pub(crate) target: Target,
     /// Choice ID offered by the decision request
     #[arg(
@@ -47,7 +46,6 @@ pub(crate) struct CancelArgs {
 #[derive(Args)]
 pub(crate) struct AppendArgs {
     /// Bare Task ID
-    #[arg(value_parser = Target::parse)]
     pub(crate) target: Target,
     /// Input to steer a running Task or start its next Round from idle
     #[arg(long, allow_hyphen_values = true)]
@@ -174,7 +172,7 @@ pub(crate) struct UnlinkArgs {
 #[derive(Args)]
 pub(crate) struct RevokeArgs {
     /// worker:<id> or credential:<id>; omit for --all --local
-    #[arg(value_parser = Target::parse, required_unless_present = "all", conflicts_with = "all")]
+    #[arg(required_unless_present = "all", conflicts_with = "all")]
     pub(crate) target: Option<Target>,
     /// Revoke every remote API credential and clear the Web login credential (requires --local)
     #[arg(long)]

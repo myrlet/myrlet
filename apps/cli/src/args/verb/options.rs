@@ -18,7 +18,6 @@ pub(crate) struct CompletionsArgs {
 #[derive(Args)]
 pub(crate) struct ShowArgs {
     /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, worker-config, policy, or settings
-    #[arg(value_parser = Target::parse)]
     pub(crate) target: Target,
     /// With a Task target, show this Round number
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
@@ -114,7 +113,6 @@ pub(crate) struct ExportArgs {
 #[derive(Args)]
 pub(crate) struct DeleteArgs {
     /// space:<id>, prompt:<id>, role:<name>, capability:<name>, schedule:<id>, webhook:<id>, or event-subscription:<id>
-    #[arg(value_parser = Target::parse)]
     pub(crate) target: Target,
     /// Key that makes a retried Schedule deletion safe; generated when omitted
     #[arg(long)]

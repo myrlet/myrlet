@@ -29,9 +29,11 @@ pub enum Target {
     Password,
 }
 
-impl Target {
+impl std::str::FromStr for Target {
+    type Err = String;
+
     /// Classify and validate one target token. A token without a known prefix is a Task ID.
-    pub fn parse(raw: &str) -> Result<Self, String> {
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
         match raw.split_once(':') {
             Some(("message", id)) if protocol::is_message_id(id) => {
                 Ok(Self::Message(id.to_owned()))
@@ -60,7 +62,9 @@ impl Target {
             },
         }
     }
+}
 
+impl Target {
     pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Task(_) => "Task",
@@ -91,13 +95,13 @@ pub(super) fn create_target(raw: &str) -> Result<Target, String> {
     match raw {
         "task" | "message" => Ok(Target::Task(raw.to_owned())),
         "schedule" => Ok(Target::Schedule(raw.to_owned())),
-        _ => Target::parse(raw),
+        _ => raw.parse(),
     }
 }
 
 /// A bare Task ID for a Task-scoped argument; any other locator is refused.
 pub(super) fn task_target(raw: &str) -> Result<String, String> {
-    match Target::parse(raw)? {
+    match raw.parse()? {
         Target::Task(id) => Ok(id),
         other => Err(format!(
             "expected a bare <task-id>, got a {} target",
