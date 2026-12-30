@@ -7,7 +7,7 @@ use protocol::{PermissionTier, SpaceAccessLevel};
 use super::super::locator::{tokens, worker_id, Target};
 use super::super::task::TaskEdit;
 use super::super::{read_json_file, usage, UpdateCommand};
-use super::helpers::{reject, required, unsupported};
+use super::helpers::{reject, reject_except, required, unsupported};
 use crate::CliError;
 
 mod role;
@@ -24,7 +24,6 @@ use worker_config::WorkerConfigUpdateArgs;
 #[derive(Args)]
 pub(crate) struct UpdateArgs {
     /// <task-id>, message:<id>, worker:<id>, worker-config, space:<id>, role:<name>, doc:<id>, webhook:<id>, prompt:<id>, schedule:<id>, policy, or settings
-    #[arg(value_parser = Target::parse)]
     target: Target,
     #[command(flatten, next_help_heading = "Task")]
     task: TaskEdit,
@@ -118,16 +117,6 @@ pub(crate) struct UpdateArgs {
 impl UpdateArgs {
     pub(crate) fn resolve(self) -> Result<UpdateCommand, CliError> {
         let task = self.task.given();
-        let key = ("--idempotency-key", self.idempotency_key.is_some());
-        let file = ("--file", self.file.is_some());
-        let name = ("--name", self.name.is_some());
-        let tier = ("--permission-tier", self.permission_tier.is_some());
-        let draining = ("--draining", self.draining.is_some());
-        let auto_approve = ("--auto-approve", self.auto_approve.is_some());
-        let grant_worker = ("--grant-worker", self.grant_worker.is_some());
-        let access = ("--access", self.access.is_some());
-        let revoke_worker = ("--revoke-worker", self.revoke_worker.is_some());
-        let expected_revision = ("--expected-revision", self.expected_revision.is_some());
         let schedule_flag = (
             "--next-trigger-at-ms",
             self.schedule_file.is_some()
@@ -141,31 +130,31 @@ impl UpdateArgs {
         let worker_config_flags = worker_config::flags(&self.worker_config);
         // The first rejected flag is observable, so all update forms share this order.
         let common_flags = [
-            key,
-            file,
-            expected_revision,
-            name,
-            tier,
-            draining,
-            auto_approve,
-            grant_worker,
-            access,
-            revoke_worker,
+            ("--idempotency-key", self.idempotency_key.is_some()),
+            ("--file", self.file.is_some()),
+            ("--expected-revision", self.expected_revision.is_some()),
+            ("--name", self.name.is_some()),
+            ("--permission-tier", self.permission_tier.is_some()),
+            ("--draining", self.draining.is_some()),
+            ("--auto-approve", self.auto_approve.is_some()),
+            ("--grant-worker", self.grant_worker.is_some()),
+            ("--access", self.access.is_some()),
+            ("--revoke-worker", self.revoke_worker.is_some()),
         ];
-        let (form, allowed): (&str, &[(&str, bool)]) = match &self.target {
-            Target::Message(_) => ("update message:<id>", &[key]),
-            Target::Task(_) => ("update <task-id>", &[key, file]),
-            Target::Worker(_) => ("update worker:<id>", &[name, tier, draining]),
+        let (form, allowed): (&str, &[&str]) = match &self.target {
+            Target::Message(_) => ("update message:<id>", &["--idempotency-key"]),
+            Target::Task(_) => ("update <task-id>", &["--idempotency-key", "--file"]),
+            Target::Worker(_) => ("update worker:<id>", &["--name", "--permission-tier", "--draining"]),
             Target::Space(_) => (
                 "update space:<id>",
-                &[name, grant_worker, access, revoke_worker],
+                &["--name", "--grant-worker", "--access", "--revoke-worker"],
             ),
-            Target::Prompt(_) => ("update prompt:<id>", &[file]),
-            Target::Document(_) => ("update doc:<id>", &[file, expected_revision]),
-            Target::Policy => ("update policy", &[auto_approve]),
+            Target::Prompt(_) => ("update prompt:<id>", &["--file"]),
+            Target::Document(_) => ("update doc:<id>", &["--file", "--expected-revision"]),
+            Target::Policy => ("update policy", &["--auto-approve"]),
             Target::Settings => ("update settings", &[]),
-            Target::Schedule(_) => ("update schedule:<id>", &[key, name]),
-            Target::Role(_) => ("update role:<name>", &[file]),
+            Target::Schedule(_) => ("update schedule:<id>", &["--idempotency-key", "--name"]),
+            Target::Role(_) => ("update role:<name>", &["--file"]),
             Target::Webhook(_) => ("update webhook:<id>", &[]),
             Target::WorkerConfig => ("update worker-config", &[]),
             other => return Err(unsupported(
@@ -174,24 +163,11 @@ impl UpdateArgs {
                 "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, settings, or worker-config",
             )),
         };
-        if matches!(self.target, Target::WorkerConfig) {
-            if let Some((flag, _)) = task
-                .iter()
-                .find(|(flag, given)| *given && *flag != "--capability")
-            {
-                return Err(usage(format!("{flag} does not apply to `{form}`")));
-            }
-        } else if !matches!(self.target, Target::Task(_) | Target::Role(_)) {
-            if matches!(self.target, Target::Webhook(_)) {
-                let denied: Vec<_> = task
-                    .iter()
-                    .copied()
-                    .filter(|(flag, _)| *flag != "--space")
-                    .collect();
-                reject(form, &denied)?;
-            } else {
-                reject(form, &task)?;
-            }
+        match self.target {
+            Target::WorkerConfig => reject_except(form, &task, &["--capability"])?,
+            Target::Webhook(_) => reject_except(form, &task, &["--space"])?,
+            Target::Task(_) | Target::Role(_) => {}
+            _ => reject(form, &task)?,
         }
         if !matches!(self.target, Target::WorkerConfig) {
             reject(form, &worker_config_flags)?;
@@ -221,11 +197,7 @@ impl UpdateArgs {
                 ],
             )?;
         }
-        let inapplicable: Vec<_> = common_flags
-            .into_iter()
-            .filter(|flag| !allowed.contains(flag))
-            .collect();
-        reject(form, &inapplicable)?;
+        reject_except(form, &common_flags, allowed)?;
         if !matches!(self.target, Target::Settings) {
             reject(form, &settings_flags)?;
         }
@@ -265,7 +237,7 @@ impl UpdateArgs {
                 } else {
                     self.repeat_every_seconds.map(Some)
                 };
-                if !name.1
+                if self.name.is_none()
                     && definition.is_none()
                     && next_trigger_at_ms.is_none()
                     && repeat_every_seconds.is_none()
@@ -289,7 +261,8 @@ impl UpdateArgs {
             }
             Target::Task(id) => self.task.into_update(id, self.idempotency_key, self.file)?,
             Target::Worker(id) => {
-                if !(name.1 || tier.1 || draining.1) {
+                if self.name.is_none() && self.permission_tier.is_none() && self.draining.is_none()
+                {
                     return Err(usage(
                         "update worker requires --permission-tier, --name, and/or --draining",
                     ));

@@ -4,7 +4,6 @@ use super::super::locator::Target;
 use super::super::usage;
 use crate::CliError;
 
-/// Refuse the first given flag that does not apply to the selected target.
 pub(crate) fn validate_webhook_header_name(raw: &str) -> Result<(), CliError> {
     if !protocol::is_webhook_header_name(raw) || protocol::is_reserved_webhook_header_name(raw) {
         return Err(usage(format!(
@@ -15,7 +14,19 @@ pub(crate) fn validate_webhook_header_name(raw: &str) -> Result<(), CliError> {
 }
 
 pub(crate) fn reject(form: &str, flags: &[(&str, bool)]) -> Result<(), CliError> {
-    match flags.iter().find(|(_, given)| *given) {
+    reject_except(form, flags, &[])
+}
+
+/// Report the first inapplicable flag in declaration order.
+pub(super) fn reject_except(
+    form: &str,
+    flags: &[(&str, bool)],
+    allowed: &[&str],
+) -> Result<(), CliError> {
+    match flags
+        .iter()
+        .find(|(flag, given)| *given && !allowed.contains(flag))
+    {
         Some((flag, _)) => Err(usage(format!("{flag} does not apply to `{form}`"))),
         None => Ok(()),
     }

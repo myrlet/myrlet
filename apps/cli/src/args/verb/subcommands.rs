@@ -41,7 +41,6 @@ pub(crate) struct DoneTask {
 #[derive(Args)]
 pub(crate) struct LocalTarget {
     /// worker:<id> for approval or rotation; rotate also supports Web login credentials
-    #[arg(value_parser = Target::parse)]
     pub(crate) target: Target,
     /// Hub-local Root for Web login rotation only; not valid for Workers
     #[arg(long)]

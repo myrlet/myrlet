@@ -1,6 +1,7 @@
 //! `update role:<name>` resolution.
 
 use super::UpdateArgs;
+use crate::args::resource::helpers::reject_except;
 use crate::args::{read_json_file, usage, RoleUpdate, UpdateCommand};
 use crate::CliError;
 
@@ -21,12 +22,7 @@ impl UpdateArgs {
             "--clear-preferred-executor-name",
             "--completion-policy",
         ];
-        if let Some((flag, _)) = task
-            .iter()
-            .find(|(flag, given)| *given && !allowed.contains(flag))
-        {
-            return Err(usage(format!("{flag} does not apply to `{form}`")));
-        }
+        reject_except(form, &task, &allowed)?;
         let inline_given = self.description.is_some()
             || self.prompt_key.is_some()
             || !self.tags.is_empty()
