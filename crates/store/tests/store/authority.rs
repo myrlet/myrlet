@@ -254,6 +254,49 @@ async fn pairing_codes_are_redeemed_by_exact_key_and_consumed_once() {
 }
 
 #[tokio::test]
+async fn concurrent_pairing_code_redemptions_have_one_winner() {
+    let store = HubStore::open_in_memory().unwrap();
+    let issued = store
+        .create_enrollment_code(Some(600), None, false, T0)
+        .await
+        .unwrap();
+    let request = pair_request_for(issued.enrollment_code, WORKER);
+
+    let (first, second) = tokio::join!(
+        store.redeem_pairing_code(request.clone(), T0),
+        store.redeem_pairing_code(request, T0),
+    );
+    assert_eq!(
+        usize::from(first.is_ok()) + usize::from(second.is_ok()),
+        1,
+        "a one-time pairing code must admit exactly one concurrent redemption"
+    );
+    let credentials = match (first, second) {
+        (Ok((credentials, _)), Err(StoreError::Unauthorized))
+        | (Err(StoreError::Unauthorized), Ok((credentials, _))) => credentials,
+        other => panic!("expected one winner and one Unauthorized rejection, got {other:?}"),
+    };
+    assert_eq!(credentials.worker_id, worker());
+    assert_eq!(
+        store
+            .authenticate_worker(credentials.credential)
+            .await
+            .unwrap()
+            .worker_id,
+        worker()
+    );
+    let workers = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        workers.len(),
+        1,
+        "only the winning redemption enrolls a Worker"
+    );
+}
+
+#[tokio::test]
 async fn a_worker_reads_only_a_result_for_a_task_it_claimed() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
