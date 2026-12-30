@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 //! Read-only Prometheus `/metrics`: text format, bounded labels, no secrets, and global
 //! reader authorization.
 

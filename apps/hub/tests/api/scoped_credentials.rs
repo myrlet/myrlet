@@ -1,12 +1,10 @@
 //! Scoped CLI/API credential tiers (`admin`, `owner`, `readonly`) on the wire.
 
-#![allow(unused_imports)]
-
 use std::time::Duration;
 
 use serde_json::json;
 
-use crate::common::{self, *};
+use crate::common::*;
 
 async fn issue_credential(hub: &Hub, tier: &str, label: Option<&str>) -> (String, String, Value) {
     let mut body = json!({ "tier": tier });

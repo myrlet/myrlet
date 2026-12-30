@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 //! Error-body shape, request-validation, and `Allow`-header regressions.
 //!
 //! These assert the caller-facing contract added by the fail-fast change: a rejected request

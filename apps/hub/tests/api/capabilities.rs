@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 use crate::common::{self, *};
 
 const DELIVERY_BOUND: Duration = Duration::from_secs(5);

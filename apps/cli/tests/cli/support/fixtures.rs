@@ -1,6 +1,4 @@
 //! Static Hub responses and temporary fixture files.
-#![allow(unused_imports)]
-
 use std::io::Write;
 
 use serde_json::{json, Value};

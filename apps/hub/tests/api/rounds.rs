@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 //! Ordered lifecycle reporting, Round reads, and control fencing (`hub-api.md`,
 //! `worker-protocol.md#lifecycle-reporting`).
 //!

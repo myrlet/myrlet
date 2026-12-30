@@ -1,8 +1,6 @@
 //! Local control-socket fixtures and Worker homes.
-#![allow(unused_imports)]
-
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use protocol::{WorkerCredentials, WorkerId};

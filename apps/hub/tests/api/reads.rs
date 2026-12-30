@@ -1,6 +1,4 @@
-#![allow(unused_imports)]
-
-use crate::common::{self, *};
+use crate::common::*;
 
 #[tokio::test]
 async fn task_tree_supports_the_documented_query_parameters() {

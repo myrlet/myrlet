@@ -1,7 +1,5 @@
 //! Scoped Prompt management and claim delivery over HTTP.
 
-#![allow(unused_imports)]
-
 use protocol::MAX_CONTEXT_BYTES;
 use std::time::Duration;
 

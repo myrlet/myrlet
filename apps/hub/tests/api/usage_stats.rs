@@ -1,9 +1,5 @@
-#![allow(unused_imports)]
-
 //! Usage and latency aggregation over HTTP: cohort filters, token totals, Round duration
 //! percentiles, per-Worker breakdown, validation, and read authorization.
-
-use std::sync::Arc;
 
 use crate::common::*;
 
