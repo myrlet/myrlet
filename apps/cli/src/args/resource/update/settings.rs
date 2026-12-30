@@ -28,7 +28,7 @@ pub(crate) struct RuntimeSettingsUpdateArgs {
         conflicts_with = "archive_retention_days"
     )]
     clear_archive_retention_days: bool,
-    /// Runtime settings: Remote MCP safety mode
+    /// Remote MCP tool ceiling: read_only, light_actions or full; caller permissions still apply
     #[arg(
         long,
         value_name = "MODE",

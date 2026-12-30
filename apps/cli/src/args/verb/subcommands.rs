@@ -10,6 +10,7 @@ use super::super::locator::{
 /// A bare Task ID and an optional idempotency key.
 #[derive(Args)]
 pub(crate) struct TaskKey {
+    /// Bare Task ID, without a task: prefix
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
     /// Key that makes a retried request safe; generated when omitted
@@ -20,6 +21,7 @@ pub(crate) struct TaskKey {
 /// A bare Task ID handled by the Worker control socket.
 #[derive(Args)]
 pub(crate) struct LocalTask {
+    /// Task ID on this Worker
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
 }
@@ -27,6 +29,7 @@ pub(crate) struct LocalTask {
 /// A bare Task ID for `done`, with an optional graceful Close request.
 #[derive(Args)]
 pub(crate) struct DoneTask {
+    /// Locally claimed Task whose Result to reconcile
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
     /// After reconciling the Result, request graceful Close of this Worker's live execution
@@ -37,9 +40,10 @@ pub(crate) struct DoneTask {
 /// A typed target plus the Hub-local Root switch.
 #[derive(Args)]
 pub(crate) struct LocalTarget {
+    /// worker:<id> for approval or rotation; rotate also supports Web login credentials
     #[arg(value_parser = Target::parse)]
     pub(crate) target: Target,
-    /// Run as Hub-local Root over hub/admin.sock
+    /// Hub-local Root for Web login rotation only; not valid for Workers
     #[arg(long)]
     pub(crate) local: bool,
 }
@@ -70,7 +74,7 @@ pub(crate) enum ChatVerb {
     /// Check deliveries for each target.
     ///
     /// Credential: Task sender needs an active claim and Space collaborate authority;
-    /// Owner-tier Workers and Admin may post standalone.
+    /// Owner or Admin may post standalone.
     Post {
         /// Space whose timeline receives the message
         #[arg(long, value_name = "ID", value_parser = canonical_space)]
@@ -78,16 +82,16 @@ pub(crate) enum ChatVerb {
         /// Originating Task with an active claim (Task sender provenance)
         #[arg(long, value_parser = canonical_task)]
         from_task: Option<protocol::TaskId>,
-        /// Message Markdown
+        /// Nonblank Markdown up to 64 KiB
         #[arg(long, allow_hyphen_values = true)]
         message: String,
-        /// Explicit decision intent: notice (default) or decision
+        /// notice (default) can still wake mentioned Tasks. Use decision with --from-task for Web Pending Decisions
         #[arg(long, value_parser = tokens(
             &["notice", "decision"],
             |raw| matches!(raw, "notice" | "decision").then(|| raw.to_string()),
         ))]
         intent: Option<String>,
-        /// Suggested decision choice as ID=LABEL (repeatable; requires --intent decision)
+        /// Offer ID=LABEL with --intent decision (up to 16); omit for a free-text question
         #[arg(long = "choice", value_name = "ID=LABEL", allow_hyphen_values = true)]
         choices: Vec<String>,
         /// Key that makes a retried post safe; generated when omitted
@@ -96,7 +100,7 @@ pub(crate) enum ChatVerb {
     },
     /// List newest Space Chat messages, newest first
     ///
-    /// Credential: Admin, Owner-tier Worker, or Worker with read/collaborate on the Space.
+    /// Credential: Readonly, Owner, Admin or Worker with read/collaborate on the Space.
     List {
         /// Space whose timeline is read
         #[arg(long, value_name = "ID", value_parser = canonical_space)]
@@ -114,7 +118,7 @@ pub(crate) enum ChatVerb {
 pub(crate) enum OwnerVerb {
     /// Print one compact cross-Space operational brief
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Readonly, Owner or Admin.
     Brief {
         /// Resume scanning older Inbox rows from a previous brief's pendingInboxDecisionsNextCursor
         #[arg(long, value_name = "CURSOR", value_parser = inbox_cursor)]

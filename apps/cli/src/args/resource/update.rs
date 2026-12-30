@@ -23,7 +23,7 @@ use worker_config::WorkerConfigUpdateArgs;
 /// `update <target>`; each target accepts only its own flags.
 #[derive(Args)]
 pub(crate) struct UpdateArgs {
-    /// <task-id>, message:<id>, worker:<id>, space:<id>, webhook:<id>, prompt:<id>, schedule:<id>, policy, or settings
+    /// <task-id>, message:<id>, worker:<id>, worker-config, space:<id>, role:<name>, doc:<id>, webhook:<id>, prompt:<id>, schedule:<id>, policy, or settings
     #[arg(value_parser = Target::parse)]
     target: Target,
     #[command(flatten, next_help_heading = "Task")]
@@ -37,10 +37,10 @@ pub(crate) struct UpdateArgs {
     /// Withdraw the sending Worker's own unanswered decision request
     #[arg(long, help_heading = "Message", conflicts_with_all = ["read", "unread"])]
     withdraw: bool,
-    /// Key for retrying a Task or message edit
+    /// Reuse when retrying a Task, Schedule or message edit; generated if omitted
     #[arg(long)]
     idempotency_key: Option<String>,
-    /// Task: JSON object of fields to change; prompt or document: UTF-8 Markdown file; role: Role JSON
+    /// Task: JSON object of fields to change; prompt or document: UTF-8 Markdown file; role: full replacement JSON
     #[arg(long, value_name = "PATH")]
     file: Option<String>,
     /// Document: current revision required for an optimistic-lock write (0 on first write)
@@ -55,15 +55,16 @@ pub(crate) struct UpdateArgs {
     /// Role: default tag (repeatable)
     #[arg(long = "tag")]
     tags: Vec<String>,
-    /// Role: native model passed verbatim
+    /// Role: soft model preference passed verbatim to the Harness, not a claim constraint
     #[arg(long, value_name = "MODEL")]
     preferred_model: Option<String>,
-    /// Role: execution timeout in seconds
+    /// Role: whole execution limit in seconds, including idle time
     #[arg(long, value_name = "N")]
     timeout_seconds: Option<u64>,
-    /// Worker or Space name
+    /// Worker, Space or Schedule name
     #[arg(long)]
     name: Option<String>,
+    /// Worker authority: worker for scoped access or owner for global coordination
     #[arg(long, value_name = "TIER", value_parser = tokens(&["worker", "owner"], PermissionTier::parse), help_heading = "Worker")]
     permission_tier: Option<PermissionTier>,
     /// Stop assigning new Tasks to this Worker while existing Tasks finish
@@ -75,7 +76,7 @@ pub(crate) struct UpdateArgs {
     /// Grant this Worker explicit access to space:<id> (Admin)
     #[arg(long, value_name = "WORKER_ID", value_parser = worker_id, help_heading = "Space")]
     grant_worker: Option<String>,
-    /// Access level for --grant-worker
+    /// read allows Space reads; collaborate also allows Chat and live Task control
     #[arg(long, value_name = "LEVEL", value_parser = tokens(
         &["read", "collaborate"],
         SpaceAccessLevel::parse,

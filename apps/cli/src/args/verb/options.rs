@@ -17,7 +17,7 @@ pub(crate) struct CompletionsArgs {
 /// `show <target>` flags.
 #[derive(Args)]
 pub(crate) struct ShowArgs {
-    /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, or settings
+    /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, worker-config, policy, or settings
     #[arg(value_parser = Target::parse)]
     pub(crate) target: Target,
     /// With a Task target, show this Round number
@@ -37,6 +37,7 @@ pub(crate) struct ShowArgs {
 /// `download` flags.
 #[derive(Args)]
 pub(crate) struct DownloadArgs {
+    /// Task that owns the download
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
     /// Confirmed Artifact ID; required unless --archive is given
@@ -64,7 +65,7 @@ pub(crate) struct BackupArgs {
 /// `prune` flags.
 #[derive(Args)]
 pub(crate) struct PruneArgs {
-    /// Delete only terminal Tasks whose terminal time is older than this duration (for example 30d, 24h, 30m)
+    /// Prune archives only for terminal Tasks whose terminal time is older than this duration (for example 30d, 24h, 30m)
     #[arg(long, value_name = "DURATION", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub(crate) older_than: String,
     /// Report eligible archive files, idempotency keys, and bytes without changing anything
@@ -104,7 +105,7 @@ pub(crate) struct ExportArgs {
     /// Destination file; an existing file is never overwritten
     #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub(crate) output: String,
-    /// Explicit output format: jsonl or markdown
+    /// Override the output extension with jsonl or markdown
     #[arg(long, value_name = "FORMAT", value_parser = tokens(&["jsonl", "markdown"], |raw| matches!(raw, "jsonl" | "markdown").then(|| raw.to_string())))]
     pub(crate) format: Option<String>,
 }
@@ -123,8 +124,10 @@ pub(crate) struct DeleteArgs {
 /// `pair` flags.
 #[derive(Args)]
 pub(crate) struct PairArgs {
+    /// Override the Hub URL from worker.yaml
     #[arg(long, value_name = "URL")]
     pub(crate) hub_url: Option<String>,
+    /// Worker ID to register instead of the suggested ID
     #[arg(long, value_name = "WORKER_ID", value_parser = worker_id)]
     pub(crate) worker_id: Option<String>,
 }
@@ -132,12 +135,16 @@ pub(crate) struct PairArgs {
 /// `tree <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct TreeArgs {
+    /// Root Task for the relationship tree
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
+    /// Follow parents (ancestors) or children (descendants)
     #[arg(long, default_value = "descendants", value_parser = tokens(&["ancestors", "descendants"], direction))]
     pub(crate) direction: TaskTreeDirection,
+    /// Maximum relationship hops from the root Task
     #[arg(long, value_name = "N")]
     pub(crate) max_depth: Option<u8>,
+    /// Maximum number of related Tasks
     #[arg(long, value_name = "N")]
     pub(crate) limit: Option<usize>,
 }
@@ -145,10 +152,13 @@ pub(crate) struct TreeArgs {
 /// `activity <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct ActivityArgs {
+    /// Task whose Activity spans all Rounds
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
+    /// Only Activity after this Task-global sequence number
     #[arg(long, value_name = "SEQ")]
     pub(crate) after: Option<u64>,
+    /// Maximum Activity items to return
     #[arg(long, value_name = "N")]
     pub(crate) limit: Option<usize>,
 }
@@ -156,6 +166,7 @@ pub(crate) struct ActivityArgs {
 /// `rounds <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct RoundsArgs {
+    /// Task whose Rounds to page through
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
     /// Resume after this Round number
@@ -169,6 +180,7 @@ pub(crate) struct RoundsArgs {
 /// `eligibility <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct EligibilityArgs {
+    /// Task to check for claim blockers
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
 }
@@ -190,6 +202,7 @@ pub(crate) struct StatsArgs {
 /// `result <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct ResultArgs {
+    /// Local Task whose result.md to reconcile
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
     /// Advisory feedback on result.md; never blocks
@@ -212,7 +225,7 @@ pub(crate) struct ClaimArgs {
     /// Capability provided by this pull Worker (repeatable)
     #[arg(long = "capability", value_name = "NAME")]
     pub(crate) capability: Vec<String>,
-    /// Executor kind for the claim (claude, codex, pi, acp, process)
+    /// Executor offered for the claim (default claude; also codex, pi, acp, process)
     #[arg(long, value_name = "KIND",
               value_parser = tokens(&["claude", "codex", "pi", "acp", "process"], protocol::ExecutorKind::parse))]
     pub(crate) executor: Option<protocol::ExecutorKind>,
@@ -221,6 +234,7 @@ pub(crate) struct ClaimArgs {
 /// `finish <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct FinishArgs {
+    /// Pulled Task to finish and release
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
 }
@@ -228,6 +242,7 @@ pub(crate) struct FinishArgs {
 /// `fail <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct FailArgs {
+    /// Pulled Task to terminate as failed
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
     /// Bounded failure diagnostic recorded on a zero-Round termination
@@ -238,9 +253,10 @@ pub(crate) struct FailArgs {
 /// `settle <task-id>` flags.
 #[derive(Args)]
 pub(crate) struct SettleArgs {
+    /// Pulled Task whose open Round to settle
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
-    /// Settle the open Round with reason idle
+    /// Required: settle idle without releasing the claim
     #[arg(long)]
     pub(crate) idle: bool,
 }
@@ -251,7 +267,7 @@ pub(crate) struct LoginArgs {
     /// Hub URL to validate and bind the credential to (overrides MYRLET_HUB_URL)
     #[arg(long, value_name = "URL")]
     pub(crate) hub_url: Option<String>,
-    /// Admin credential ID reported when the credential was issued (optional;
+    /// API credential ID reported when the credential was issued (optional;
     /// derived from the Hub or a self-identifying token when omitted)
     #[arg(long, value_name = "ID")]
     pub(crate) credential_id: Option<String>,
@@ -260,8 +276,10 @@ pub(crate) struct LoginArgs {
 /// `enroll` flags.
 #[derive(Args)]
 pub(crate) struct EnrollArgs {
+    /// Lifetime of the one-time pairing code in seconds
     #[arg(long, value_name = "N")]
     pub(crate) ttl_seconds: Option<u64>,
+    /// Default Worker ID when pair omits --worker-id
     #[arg(long, value_name = "WORKER_ID", value_parser = worker_id)]
     pub(crate) suggested_worker_id: Option<String>,
     /// Approve the newly paired Worker immediately for this single code
