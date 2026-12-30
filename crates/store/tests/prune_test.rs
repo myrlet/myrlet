@@ -764,7 +764,7 @@ async fn manual_prune_keeps_idempotency_keys_at_the_exact_cutoff() {
     assert!(idempotency_key_exists(&db, "manual-recent"));
 }
 
-/// WAL checkpointing and bounded vacuum shrink a file-backed database and report reclaimed bytes.
+/// WAL checkpointing and VACUUM shrink a file-backed database and report the reclaimed bytes.
 #[tokio::test]
 async fn prune_vacuums_sqlite_and_reports_reclaimed_bytes() {
     let (_dir, hub_dir, db, store) = file_store();
@@ -794,7 +794,7 @@ async fn prune_vacuums_sqlite_and_reports_reclaimed_bytes() {
         "freed {}",
         summary.bytes_freed
     );
-    assert!(after < before, "after={after} before={before}");
+    assert!(after * 2 < before, "after={after} before={before}");
     let wal_len = fs::metadata(hub_dir.join("hub.sqlite-wal"))
         .map(|metadata| metadata.len())
         .unwrap_or(0);
@@ -804,10 +804,51 @@ async fn prune_vacuums_sqlite_and_reports_reclaimed_bytes() {
     let freelist: i64 = conn
         .query_row("PRAGMA freelist_count", [], |row| row.get(0))
         .unwrap();
-    assert!(
-        freelist < 2_000,
-        "bounded vacuum leaves a small free list: {freelist}"
+    assert_eq!(freelist, 0, "VACUUM leaves no free pages");
+}
+
+#[tokio::test]
+async fn prune_reclaims_large_legacy_freelist_and_archive_bytes() {
+    let (_dir, hub_dir, db, store) = file_store();
+    let mut worker = TestWorker::new(&store).await;
+    let old = submit(&store, "large-prune", definition("large prune")).await;
+    worker.claim(&store, &old).await;
+    let archive = publish(&store, &worker.worker, &old, b"archive", T0 + 2).await;
+    finish(&store, &worker.worker, &old, T0 + 1_000).await;
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "PRAGMA auto_vacuum=NONE; VACUUM;
+         CREATE TABLE scratch(payload BLOB);
+         INSERT INTO scratch VALUES (zeroblob(65 * 1024 * 1024));
+         DROP TABLE scratch; PRAGMA wal_checkpoint(TRUNCATE);",
+    )
+    .unwrap();
+    let before = sqlite_bytes(&hub_dir);
+    let main_before = fs::metadata(&db).unwrap().len();
+    let summary = store.prune(DAY_MS, false, PRUNE_NOW).await.unwrap();
+    assert!(!archive_path(&store, &old).exists());
+    assert!(main_before > fs::metadata(&db).unwrap().len() + 64 * 1024 * 1024);
+    assert_eq!(
+        summary.bytes_freed,
+        archive + before - sqlite_bytes(&hub_dir)
     );
+}
+
+#[tokio::test]
+async fn prune_does_not_wait_for_a_pinned_wal_reader() {
+    let (_dir, hub_dir, db, store) = file_store();
+    let reader = Connection::open(db).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT COUNT(*) FROM tasks;")
+        .unwrap();
+    let started = std::time::Instant::now();
+    store.prune(DAY_MS, false, PRUNE_NOW).await.unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    let pinned = sqlite_bytes(&hub_dir);
+    reader.execute_batch("COMMIT").unwrap();
+    let retry = store.prune(DAY_MS, false, PRUNE_NOW).await.unwrap();
+    assert!(retry.bytes_freed > 0);
+    assert_eq!(retry.bytes_freed, pinned - sqlite_bytes(&hub_dir));
 }
 
 /// Credentials, Spaces, Roles, Prompts, and Documents are never touched by prune.
