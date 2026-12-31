@@ -34,6 +34,7 @@ fn track_git_head(repo_root: &Path) {
             println!("cargo:rerun-if-changed={}", reference_path.display());
         }
     }
+    // Cargo reruns on every build for a missing path, so first creation of packed-refs can go unnoticed.
     if let Some(packed_refs) = git_path(repo_root, "packed-refs").filter(|path| path.exists()) {
         println!("cargo:rerun-if-changed={}", packed_refs.display());
     }

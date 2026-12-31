@@ -117,6 +117,9 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 # Fleet wait: any visible Task becomes actionable idle.
 myrlet --json watch --until idle --timeout 600
 
+# List the child Task IDs to wake when any of them settles a new Round.
+myrlet --json watch '<child-id-1>' '<child-id-2>' --until settled --timeout 600
+
 # Fleet wait: any visible Task settles a new Round after the wait starts.
 myrlet --json watch --until settled --timeout 600
 
@@ -168,7 +171,7 @@ If the installed Harness version reports `unsupported` (for example an older Cla
 
 ### 7. Evaluate outside the Hub
 
-A `manual` completion Task becomes `idle` after each settled Round, keeping the original Harness and Slot for further Append messages, with explicit graceful Close when the work is accepted. `auto` completion settles and closes without exposing `idle`. See [Task completion policy](../architecture/task-model.md#execution-completion-policy).
+A `manual` completion Task becomes `idle` after each settled Round, keeping the original Harness and Slot for further Append messages, with explicit graceful Close when the work is accepted. With `auto`, an interrupted Task stays `idle` and retains its Slot. It closes automatically on the next ordinary Round settlement. See [Task completion policy](../architecture/task-model.md#execution-completion-policy).
 
 Read the Rounds and what they produced: `myrlet --json rounds '<task-id>'`, then `myrlet --json show '<task-id>' --round '<number>'` for that Round's Progress steps and Round Result, the Task Result (`result.md`), Artifact metadata, Links, and `myrlet --json activity '<task-id>'` (a Task-global stream; filter client-side by each item's `roundNumber`). The Round Result is the Round's last complete native output and may be absent; the Task Result is the separately maintained Task-wide Markdown. The run record's optional `endOutcome` reports how the Harness's final native turn ended (`completed`, `failed`, or `interrupted`); absent means unknown and it is never a Task success or quality verdict. Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md) and [Deliverables](../architecture/deliverables.md).
 

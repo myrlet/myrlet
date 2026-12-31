@@ -306,7 +306,7 @@ myrlet --json append '<task-id>' --message '处理 review 意见。'
 myrlet --json close '<task-id>'
 ```
 
-创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex`、`pi` 和 `acp`；省略时为 `auto`）在每个 Round 结算后保留原 Harness 和 Slot。再次 `append` 会在同一个原生 Session 中作为下一个 Round 运行，之后又回到 `idle`。有权限的 `myrlet close '<task-id>'` 会把任务移到 `closing`：当前 Round 与已接受的后续消息执行完毕，新的 append 被拒绝，打开的 Round 以 `closed` 原因结算，Worker 走正常的清理和 Finish 流程。关闭锁定时已接受但尚未开始的提示仍会在 `closing` 中运行并随后结算，而不会被丢弃。auto 结束策略则直接结算并关闭，不暴露 `idle`。Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
+创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex`、`pi` 和 `acp`；省略时为 `auto`）在每个 Round 结算后保留原 Harness 和 Slot。再次 `append` 会在同一个原生 Session 中作为下一个 Round 运行，之后又回到 `idle`。有权限的 `myrlet close '<task-id>'` 会把任务移到 `closing`：当前 Round 与已接受的后续消息执行完毕，新的 append 被拒绝，打开的 Round 以 `closed` 原因结算，Worker 走正常的清理和 Finish 流程。关闭锁定时已接受但尚未开始的提示仍会在 `closing` 中运行并随后结算，而不会被丢弃。采用 `auto` 时，中断后任务进入 `idle` 并保留 Slot，直到下次正常结算时自动关闭。Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
 
 ## 读取 Round Progress、Round Result 与 Task Result
 
@@ -355,6 +355,9 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 # 整个任务集合：任一可见任务变为可操作的 idle
 myrlet --json watch --until idle --timeout 600
+
+# 等待指定子任务中的任意一个结算新的 Round，请列出这些任务的 ID。
+myrlet --json watch '<child-id-1>' '<child-id-2>' --until settled --timeout 600
 
 # 整个任务集合：任一可见任务在等待开始后结算新的 Round
 myrlet --json watch --until settled --timeout 600

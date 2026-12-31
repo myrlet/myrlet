@@ -301,7 +301,8 @@ pub(super) enum Verb {
     Close(CloseArgs),
     /// Interrupt the active native turn of a live Task, preserving its Execution and Session
     ///
-    /// Resume with `myrlet append`. Interrupt keeps the Slot but does not satisfy an idle dependency.
+    /// An interrupted Task stays idle and retains its Slot without satisfying an idle dependency.
+    /// Resume with `myrlet append`. With auto, the Task closes on the next ordinary Round settlement.
     ///
     /// Credential: Owner, Admin, or Worker with collaborate on the Task's Space.
     Pause(PauseArgs),
