@@ -326,6 +326,7 @@ pub fn claim_next(
     worker_id: &WorkerId,
     request: &ClaimNextRequest,
     now_ms: i64,
+    mut on_refusal: impl FnMut(&protocol::TaskId, usize, usize),
 ) -> Result<Option<(ClaimTaskResponse, Option<HubEventEnvelope>)>, StoreError> {
     let worker = crate::access::require_active_worker(conn, worker_id)?;
     if worker.approval != protocol::WorkerApprovalStatus::Approved {
@@ -364,25 +365,42 @@ pub fn claim_next(
             return Ok(None);
         }
     }
-    let candidates = crate::reads::claimable_for_worker(conn, worker_id, Some(&inventory), 256)?;
-    for task_id in candidates {
-        let candidate = ClaimTaskRequest {
-            task_id,
-            slot_id: slot_id.clone(),
-            executor_kind: request.executor_kind,
-            capabilities: request.capabilities.clone(),
-        };
-        match claim_with_inventory(conn, worker_id, &candidate, Some(&inventory), now_ms) {
-            Ok(result) => return Ok(Some(result)),
-            Err(
-                StoreError::InvalidTransition
-                | StoreError::AlreadyClaimed
-                | StoreError::SlotOccupied
-                | StoreError::NotFound
-                | StoreError::SpaceAccessDenied,
-            ) => continue,
-            Err(error) => return Err(error),
+    let mut after = None;
+    let mut first_refusal = None;
+    loop {
+        let page = crate::reads::claimable_for_worker_row(
+            conn,
+            &worker,
+            Some(&inventory),
+            after.as_ref(),
+            256,
+        )?;
+        for task_id in page.tasks {
+            let candidate = ClaimTaskRequest {
+                task_id,
+                slot_id: slot_id.clone(),
+                executor_kind: request.executor_kind,
+                capabilities: request.capabilities.clone(),
+            };
+            match claim_with_inventory(conn, worker_id, &candidate, Some(&inventory), now_ms) {
+                Ok(result) => return Ok(Some(result)),
+                Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
+                    on_refusal(&candidate.task_id, size, limit);
+                    first_refusal.get_or_insert(error);
+                }
+                Err(
+                    StoreError::InvalidTransition
+                    | StoreError::AlreadyClaimed
+                    | StoreError::SlotOccupied
+                    | StoreError::NotFound
+                    | StoreError::SpaceAccessDenied,
+                ) => continue,
+                Err(error) => return Err(error),
+            }
         }
+        let Some(next) = page.next else {
+            return first_refusal.map_or(Ok(None), Err);
+        };
+        after = Some(next);
     }
-    Ok(None)
 }

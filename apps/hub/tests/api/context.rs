@@ -310,11 +310,11 @@ async fn a_snapshot_over_the_api_budget_leaves_the_task_unclaimed() {
         )
         .await;
     assert_eq!(smaller.0, 201, "{}", smaller.1);
-    let next = hub
-        .post_worker("/v1/worker/claim-next", &credential, &connection, "{}")
-        .await;
+    let claim_next = || hub.post_worker("/v1/worker/claim-next", &credential, &connection, "{}");
+    let (next, replay) = tokio::join!(claim_next(), claim_next());
     assert_eq!(next.0, 200, "{}", next.1);
     assert_eq!(next.1["taskId"], smaller.1["task"]["id"]);
+    assert_eq!(replay, next);
 }
 
 /// The next `hub.wakeup` for `task_id` within `window`, skipping hints for other Tasks.
