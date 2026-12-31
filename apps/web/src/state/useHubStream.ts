@@ -216,6 +216,7 @@ export function useHubStream({
       void runEventLoop({
         client, signal, isLive,
         onOpen: (resumed) => {
+          streamOpenRef.current?.abort();
           streamOpenRef.current = new AbortController();
           if (!opened) {
             opened = true;

@@ -50,9 +50,11 @@
 /* Make room for the actual notice height rather than covering drawer controls. */
 .workspace-root:has(.workspace-drawer, .workspace-page) .workspace-notice-stack:has(.workspace-health) {
   position: relative;
-  top: var(--dock-clear);
-  padding-top: 0;
   flex: none;
+}
+/* The in-flow stack already clears the header for the stage below it. */
+.workspace-root:has(.workspace-drawer, .workspace-page):has(.workspace-notice-stack .workspace-health) .workspace-stage {
+  --dock-clear: 0px;
 }
 .workspace-notices {
   padding-inline: var(--space-2);
