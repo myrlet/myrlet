@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use client::Client;
+use client::{Client, ClientError};
 use protocol::{ControlOutcome, TaskControlReply, TaskId};
 
 use super::super::{parse_task_id, render, runtime};
@@ -21,18 +21,30 @@ pub(super) async fn append<W: Write>(
     let task_id = parse_task_id(&id)?;
     let reply = match super::super::control_retry::send_append(client, &task_id, &request).await {
         Ok(reply) => reply,
-        // With --wait an ambiguous control failure is a machine-readable
-        // `uncertain` outcome: the message may or may not have been applied.
         Err(error) if wait => {
+            let outcome = match &error {
+                ClientError::Unauthorized(_)
+                | ClientError::Http {
+                    status: 400 | 403 | 404 | 409 | 413 | 422,
+                    ..
+                } => output::AppendOutcome::Rejected,
+                _ if super::super::control_retry::retryable_error(&error) => {
+                    output::AppendOutcome::Unavailable
+                }
+                _ => output::AppendOutcome::Uncertain,
+            };
             let receipt = output::AppendWaitReceipt {
                 task_id: task_id.to_string(),
                 request_id: request.request_id().to_owned(),
-                outcome: output::AppendOutcome::Uncertain,
+                outcome,
                 round: None,
                 reason: Some(error.to_string()),
             };
             output::append_wait(stdout, &receipt, json)
                 .map_err(|error| CliError::Runtime(error.to_string()))?;
+            if outcome != output::AppendOutcome::Uncertain {
+                return Err(runtime(error));
+            }
             return Err(CliError::Runtime(format!(
                 "the control request outcome is uncertain; repeat it with --request-id {}",
                 receipt.request_id

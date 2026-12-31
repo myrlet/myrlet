@@ -6,7 +6,7 @@ use std::io::Write;
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{InboxCursor, InboxMessage, TaskId};
+use protocol::{InboxCursor, TaskId};
 
 use super::fleet::{
     arm_settled_baseline, observe_fleet_settled, settled_candidates, verify_pending_baseline,
@@ -17,7 +17,7 @@ use super::resume::{
     self, ActiveInboxScan, Check, CompletedInboxScan, InboxScanStep, ResumeDriver, ResumeInterest,
 };
 use super::{finish_wait, Backoff, EventCursor, TARGET_POLL_INTERVAL};
-use crate::output::{WatchDecision, WatchTerminal};
+use crate::output::{WatchDecision, WatchInboxMessage, WatchTerminal};
 use crate::CliError;
 
 /// Pending page scan and completed coverage for resumed Inbox hints.
@@ -37,7 +37,7 @@ impl CombinedResumeState {
         }
     }
 
-    fn partial_messages(&self) -> &[InboxMessage] {
+    fn partial_messages(&self) -> &[WatchInboxMessage] {
         self.inbox_scan
             .as_ref()
             .map(ActiveInboxScan::messages)
@@ -45,15 +45,7 @@ impl CombinedResumeState {
     }
 }
 
-fn matched_any(
-    terminals: Vec<WatchTerminal>,
-    messages: Vec<InboxMessage>,
-    cursor: Option<String>,
-) -> WatchDecision {
-    WatchDecision::matched_any(terminals, resume::watch_inbox_messages(messages), cursor)
-}
-
-fn push_unique_messages(target: &mut Vec<InboxMessage>, extra: &[InboxMessage]) {
+fn push_unique_messages(target: &mut Vec<WatchInboxMessage>, extra: &[WatchInboxMessage]) {
     for message in extra {
         if !target.iter().any(|existing| existing.id == message.id) {
             target.push(message.clone());
@@ -90,7 +82,7 @@ async fn resume_any_step(
     deadline: Option<Instant>,
 ) -> Result<Option<WatchDecision>, CliError> {
     let mut terminals: Vec<WatchTerminal> = Vec::new();
-    let mut messages: Vec<InboxMessage> = Vec::new();
+    let mut messages: Vec<WatchInboxMessage> = Vec::new();
     while let Some(event) = resume.front_event() {
         state.for_event(event.event_seq, &event.epoch_id);
         if resume::is_settlement(&event) {
@@ -153,19 +145,9 @@ async fn resume_any_step(
                     if partial.is_empty() {
                         return Ok(None);
                     }
-                    return Ok(Some(matched_any(
+                    return Ok(Some(WatchDecision::matched_any(
                         Vec::new(),
                         partial,
-                        after.map(InboxCursor::encode),
-                    )));
-                }
-                InboxScanStep::BudgetReached(scanned) => {
-                    if scanned.is_empty() {
-                        return Ok(None);
-                    }
-                    return Ok(Some(matched_any(
-                        Vec::new(),
-                        scanned,
                         after.map(InboxCursor::encode),
                     )));
                 }
@@ -193,7 +175,9 @@ async fn resume_any_step(
     } else {
         resume::newest_inbox_cursor(&messages)
     };
-    Ok(Some(matched_any(terminals, messages, cursor)))
+    Ok(Some(WatchDecision::matched_any(
+        terminals, messages, cursor,
+    )))
 }
 
 fn deadline_any_decision(
@@ -202,13 +186,13 @@ fn deadline_any_decision(
     resume_state: &CombinedResumeState,
     resume_enabled: bool,
 ) -> WatchDecision {
-    let mut messages = inbox.take_deadline_poll().messages;
+    let mut messages = resume::watch_inbox_messages(inbox.take_deadline_poll().messages);
     push_unique_messages(&mut messages, resume_state.partial_messages());
     let cursor = fallback_cursor(inbox, after, resume_enabled);
     if messages.is_empty() {
         return WatchDecision::timeout(Vec::new()).with_inbox_cursor(cursor);
     }
-    matched_any(Vec::new(), messages, cursor)
+    WatchDecision::matched_any(Vec::new(), messages, cursor)
 }
 
 /// Combined wait: wake on a new fleet Round settlement or a new Inbox message.
@@ -394,14 +378,14 @@ async fn wait_any<W: Write>(
         } else {
             (Vec::new(), false)
         };
-        let (mut matched_messages, mut cursor): (Vec<InboxMessage>, Option<String>) =
+        let (mut matched_messages, mut cursor): (Vec<WatchInboxMessage>, Option<String>) =
             match inbox_poll {
                 Some(poll) => {
                     let cursor = poll
                         .cursor
                         .map(|cursor| cursor.encode())
                         .or_else(|| fallback_cursor(&inbox, after.as_ref(), resume.enabled()));
-                    (poll.messages, cursor)
+                    (resume::watch_inbox_messages(poll.messages), cursor)
                 }
                 None => (
                     Vec::new(),
@@ -420,7 +404,11 @@ async fn wait_any<W: Write>(
             if resume.enabled() && after.is_none() {
                 cursor = None;
             }
-            return Ok(matched_any(matched_rounds, matched_messages, cursor));
+            return Ok(WatchDecision::matched_any(
+                matched_rounds,
+                matched_messages,
+                cursor,
+            ));
         }
         if watermark_timed_out || baseline_timed_out || task_timed_out || inbox_timed_out {
             return Ok(deadline_any_decision(

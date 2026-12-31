@@ -137,8 +137,8 @@ pub(crate) struct TreeArgs {
     #[arg(value_parser = task_target)]
     pub(crate) task_id: String,
     /// Follow parents (ancestors) or children (descendants)
-    #[arg(long, default_value = "descendants", value_parser = tokens(&["ancestors", "descendants"], direction))]
-    pub(crate) direction: TaskTreeDirection,
+    #[arg(long, value_parser = tokens(&["ancestors", "descendants"], direction))]
+    pub(crate) direction: Option<TaskTreeDirection>,
     /// Maximum relationship hops from the root Task
     #[arg(long, value_name = "N")]
     pub(crate) max_depth: Option<u8>,

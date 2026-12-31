@@ -5,7 +5,7 @@ use std::io::Write;
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{is_inbox_attention, InboxCursor, InboxMessage, SpaceId};
+use protocol::{is_inbox_attention, InboxCursor, SpaceId};
 
 use super::super::attention_chat::{ChatPoll, ChatWatch};
 use super::super::attention_workers::{WorkerStep, WorkerWatch};
@@ -140,15 +140,13 @@ pub(crate) async fn wait_attention(
                 if let Some(cursor) = &poll.cursor {
                     inbox.advance_cursor(cursor.clone());
                 }
-                let matched: Vec<InboxMessage> = poll
+                inbox_messages = poll
                     .messages
                     .into_iter()
                     .filter(is_inbox_attention)
+                    .map(WatchInboxMessage::from)
                     .collect();
-                if !matched.is_empty() {
-                    inbox_cursor = resume::newest_inbox_cursor(&matched);
-                    inbox_messages = matched.into_iter().map(WatchInboxMessage::from).collect();
-                }
+                inbox_cursor = resume::newest_inbox_cursor(&inbox_messages);
             }
             Ok(InboxStep::TimedOut) | Err(CliError::Timeout) => timed_out = true,
             Ok(InboxStep::Retry) => {}
@@ -268,7 +266,7 @@ pub(crate) async fn wait_attention(
                         .iter()
                         .any(|existing| existing.id == message.id)
                     {
-                        inbox_messages.push(WatchInboxMessage::from(message));
+                        inbox_messages.push(message);
                     }
                 }
             }
@@ -286,7 +284,6 @@ pub(crate) async fn wait_attention(
                 &mut inbox,
                 &mut chats,
                 &resume_state,
-                resume.enabled(),
             ));
         }
         if resume_state.waiting_for_chat_poll(&chats) {
@@ -307,7 +304,6 @@ pub(crate) async fn wait_attention(
                     &mut inbox,
                     &mut chats,
                     &resume_state,
-                    resume.enabled(),
                 ));
             }
             continue;
@@ -320,7 +316,6 @@ pub(crate) async fn wait_attention(
                 &mut inbox,
                 &mut chats,
                 &resume_state,
-                resume.enabled(),
             ));
         }
     }

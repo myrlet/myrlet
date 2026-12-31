@@ -2,8 +2,6 @@
 
 use tokio::time::Instant;
 
-use protocol::{is_inbox_attention, InboxMessage};
-
 use super::super::attention_chat::ChatWatch;
 use super::super::inbox_wait::InboxWatch;
 use super::super::resume::{self, ActiveInboxScan, CompletedInboxScan, ResumeDriver};
@@ -20,7 +18,7 @@ pub(crate) struct AttentionResumeState {
     pub(crate) inbox_scan: Option<ActiveInboxScan>,
     pub(crate) completed_scan: Option<CompletedInboxScan>,
     pub(crate) chat_armed: bool,
-    pub(crate) confirmed: Vec<InboxMessage>,
+    pub(crate) confirmed: Vec<WatchInboxMessage>,
     pub(crate) pending_terminals: Vec<WatchTerminal>,
     pub(crate) pending_workers: Vec<WatchWorkerEvent>,
     /// Whether the bounded Chat budget for the latest arm is exhausted (a failed poll, a
@@ -40,7 +38,7 @@ impl AttentionResumeState {
         }
     }
 
-    pub(crate) fn add_confirmed(&mut self, messages: Vec<InboxMessage>) {
+    pub(crate) fn add_confirmed(&mut self, messages: Vec<WatchInboxMessage>) {
         for message in messages {
             if !self
                 .confirmed
@@ -96,16 +94,10 @@ impl AttentionResumeState {
             && !self.chat_poll_ready
     }
 
-    pub(crate) fn partial_messages(&self) -> Vec<InboxMessage> {
+    pub(crate) fn partial_messages(&self) -> Vec<WatchInboxMessage> {
         self.inbox_scan
             .as_ref()
-            .map(|scan| {
-                scan.messages()
-                    .iter()
-                    .filter(|message| is_inbox_attention(message))
-                    .cloned()
-                    .collect()
-            })
+            .map(|scan| scan.messages().to_vec())
             .unwrap_or_default()
     }
 }
@@ -115,7 +107,7 @@ pub(crate) fn resume_attention_decision(
     terminals: Vec<WatchTerminal>,
     chat_mentions: Vec<WatchChatMention>,
     workers: Vec<WatchWorkerEvent>,
-    partial: Option<Vec<InboxMessage>>,
+    partial: Option<Vec<WatchInboxMessage>>,
 ) -> WatchDecision {
     let mut messages = state.confirmed.clone();
     let partial_present = partial.is_some();
@@ -131,13 +123,7 @@ pub(crate) fn resume_attention_decision(
     } else {
         resume::newest_inbox_cursor(&messages)
     };
-    WatchDecision::matched_attention(
-        terminals,
-        resume::watch_inbox_messages(messages),
-        cursor,
-        chat_mentions,
-        workers,
-    )
+    WatchDecision::matched_attention(terminals, messages, cursor, chat_mentions, workers)
 }
 
 /// Finalize pending resume signals only after a bounded Chat poll has run for the latest
@@ -180,7 +166,6 @@ pub(crate) fn deadline_attention_with_pending(
     inbox: &mut InboxWatch,
     chats: &mut ChatWatch,
     resume_state: &AttentionResumeState,
-    resume_enabled: bool,
 ) -> WatchDecision {
     let decision = deadline_attention_decision(inbox, chats);
     let terminals = resume_state.pending_terminals.clone();
@@ -193,17 +178,17 @@ pub(crate) fn deadline_attention_with_pending(
             pending.push(message);
         }
     }
-    if pending.is_empty() && !resume_enabled && !has_pending_match {
+    if pending.is_empty() && resume_state.inbox_scan.is_none() && !has_pending_match {
         return decision;
     }
     let mut messages = decision.messages;
     for message in pending {
         if !messages.iter().any(|existing| existing.id == message.id) {
-            messages.push(WatchInboxMessage::from(message));
+            messages.push(message);
         }
     }
     let partial_present = resume_state.inbox_scan.is_some();
-    let cursor = if partial_present || (resume_enabled && messages.is_empty()) {
+    let cursor = if partial_present {
         None
     } else if !resume_state.confirmed.is_empty() {
         resume::newest_inbox_cursor(&resume_state.confirmed)

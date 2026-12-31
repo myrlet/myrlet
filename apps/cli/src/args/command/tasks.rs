@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 pub enum TasksCommand {
     Tree {
         id: String,
-        direction: protocol::TaskTreeDirection,
+        direction: Option<protocol::TaskTreeDirection>,
         max_depth: Option<u8>,
         limit: Option<usize>,
     },

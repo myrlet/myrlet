@@ -59,7 +59,7 @@ fn retryable_reply(reply: &TaskControlReply) -> bool {
 ///
 /// Only the Hub's structured `503 ServiceUnavailable` qualifies: a generic 503 from a proxy
 /// or other intermediary does not prove that the request was not forwarded and accepted.
-fn retryable_error(error: &ClientError) -> bool {
+pub(super) fn retryable_error(error: &ClientError) -> bool {
     matches!(
         error,
         ClientError::Http {

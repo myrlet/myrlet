@@ -113,18 +113,21 @@ impl Client {
     pub async fn get_task_tree(
         &self,
         id: &TaskId,
-        direction: TaskTreeDirection,
+        direction: impl Into<Option<TaskTreeDirection>>,
         max_depth: Option<u8>,
         limit: Option<usize>,
     ) -> Result<TaskTreeResponse, ClientError> {
-        let direction = direction.as_str();
-        let mut path = format!("/v1/tasks/{id}/tree?direction={direction}");
-        if let Some(depth) = max_depth {
-            path.push_str(&format!("&maxDepth={depth}"));
-        }
-        if let Some(limit) = limit {
-            path.push_str(&format!("&limit={limit}"));
-        }
+        let path = query_path(format!("/v1/tasks/{id}/tree"), |pairs| {
+            if let Some(direction) = direction.into() {
+                pairs.append_pair("direction", direction.as_str());
+            }
+            if let Some(depth) = max_depth {
+                pairs.append_pair("maxDepth", &depth.to_string());
+            }
+            if let Some(limit) = limit {
+                pairs.append_pair("limit", &limit.to_string());
+            }
+        });
         self.get_json(&path).await
     }
 

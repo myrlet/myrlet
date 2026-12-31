@@ -308,8 +308,20 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
                     } else {
                         ResumeMessage::Event(event)
                     };
-                    if tx.send(message).await.is_err() {
-                        return;
+                    match tx.try_send(message) {
+                        Ok(()) => {}
+                        Err(mpsc::error::TrySendError::Closed(_)) => return,
+                        Err(mpsc::error::TrySendError::Full(message)) => {
+                            // Backpressure can hide a later resync marker until after the
+                            // decision. Warn now, keeping every queued event in order.
+                            state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .resync_required = true;
+                            if tx.send(message).await.is_err() {
+                                return;
+                            }
+                        }
                     }
                     delivered = true;
                 }

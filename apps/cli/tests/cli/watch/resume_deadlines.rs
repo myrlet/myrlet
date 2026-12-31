@@ -700,3 +700,57 @@ async fn any_resume_coalesces_settlements_and_stops_before_an_intervening_inbox_
     assert_eq!(decision["messages"][0]["id"], message);
     assert_eq!(decision["eventSeq"], 9);
 }
+
+#[tokio::test]
+async fn inbox_replay_finishes_past_fifty_matches_before_acknowledging() {
+    for mode in ["attention", "any"] {
+        let hub = Hub::default();
+        set_inbox_messages(
+            &hub,
+            (1..=51)
+                .rev()
+                .map(|i| inbox_message(&format!("msg_{i:032x}"), i, "notice"))
+                .collect(),
+        );
+        *hub.inbox_page_size.lock().unwrap() = Some(5);
+        set_event_frames(
+            &hub,
+            vec![json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 1,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-pages",
+            })],
+        );
+        let url = start(hub).await;
+        let decision = resume_decision(&url, "5", mode, "5").await;
+        assert_eq!(decision["messages"].as_array().unwrap().len(), 51);
+        assert_eq!(decision["messages"][50]["createdAtMs"], 1);
+        assert_eq!(decision["eventSeq"], 6);
+        assert_eq!(decision["inboxCursor"], format!("51:msg_{:032x}", 51));
+    }
+}
+
+#[tokio::test]
+async fn saturated_attention_stream_warns_without_skipping_pending_events() {
+    let hub = Hub::default();
+    set_status(&hub, FIRST_FAILURE, "failed");
+    set_terminal_at_ms(&hub, FIRST_FAILURE, 70);
+    set_stats_delay(&hub, Duration::from_millis(200));
+    let mut frames: Vec<_> = (6..310)
+        .map(|seq| failed_settlement_frame(FIRST_FAILURE, 70, seq, "epoch-full"))
+        .collect();
+    frames.push(json!({
+        "kind": "resyncRequired",
+        "eventSeq": 310,
+        "epochId": "epoch-full",
+        "createdAtMs": 71,
+        "payload": {},
+    }));
+    set_event_frames(&hub, frames);
+    let url = start(hub).await;
+    let decision = next_failure(&url, "5", "4", FIRST_FAILURE).await;
+    assert_eq!(decision["resyncRequired"], true);
+    assert_eq!(decision["eventSeq"], 6);
+}
