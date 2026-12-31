@@ -89,6 +89,35 @@ fn a_read_error_is_returned_instead_of_looking_like_no_new_data() {
 }
 
 #[test]
+fn truncated_or_missing_events_preserve_the_resumed_checkpoint() {
+    use std::io::ErrorKind;
+
+    let (_temp, events) = event_path();
+    write_events(&events, line("first"));
+    let mut tailer = fresh_tailer(HarnessKind::Claude);
+    tailer.poll(&events);
+    let checkpoint = persist_checkpoint(&tailer.checkpoint());
+    assert!(checkpoint.offset > 0);
+    assert_eq!(checkpoint.next_seq, 1);
+
+    let check_failure = |expected| {
+        let mut offset = checkpoint.offset;
+        let error = read_new_lines(&events, &mut offset, &mut None, u64::MAX).unwrap_err();
+        assert_eq!(error.kind(), expected);
+        assert_eq!(offset, checkpoint.offset);
+
+        let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint.clone());
+        assert!(!resumed.finish(&events).ended);
+        assert_eq!(resumed.checkpoint(), checkpoint);
+    };
+
+    write_events(&events, "");
+    check_failure(ErrorKind::UnexpectedEof);
+    std::fs::remove_file(&events).unwrap();
+    check_failure(ErrorKind::NotFound);
+}
+
+#[test]
 fn a_final_read_error_is_retried_instead_of_ending() {
     let (_temp, events) = event_path();
     std::fs::create_dir(&events).unwrap();

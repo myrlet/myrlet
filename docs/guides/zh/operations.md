@@ -282,7 +282,7 @@ kill -HUP '<worker-pid>'
 任务只有在两个事实都成立后才达到 `finished`：Worker 证明原进程组已消失或确实从未启动，且 Hub 接受了有序的 Finish 报告。任何打开的 Round 都会在该 Finish 之前结算。异常终止（`reason=terminated`），包括 spawn 失败或 Round 1 之前提前异常退出（以零 Round 的 `terminated` 事件和受限 stderr 诊断上报），会使任务进入终态 `failed` 而非 `finished`；上报了诊断时，Task 详情会暴露可读的 `failureDiagnostic`。在此之前 Worker 保留 claim 和 Slot；仅 `cancelled` 或 `failed` 不会释放它。不能仅凭心跳消失判断执行结束。
 
 1. 检查 `myrlet show <task-id>` 和领取任务的 Worker 日志。出现 `recorded execution identity is unprovable` 或 `registered execution has no provable identity`，表示 Worker 无法证明进程已结束，因此其 Slot 保持占用，且不上报任何结果。
-2. 如果进程仍在运行，等待它结束或取消任务。进程组消失后（包括操作者手动结束它），Worker 的探测会观察到并上报 Finish。
+2. 如果进程仍在运行，等待它结束或取消任务。进程组消失后（包括操作者手动结束它），Worker 的探测会观察到并上报 Finish。 在 Linux 容器中，请确保 PID 1 能回收被收养的孤儿进程。残留的僵尸进程可能使进程组一直可见，导致 Worker 持续探测并占用 Slot。
 3. 如果 Worker 离线或正在重连，待发送的生命周期报告会在 `task.json` 中按序保留，并在下一次连接时发送。
 4. 如果结局永远无法证明，`owner` 或 `admin` 调用者可以用 `myrlet cancel <task-id> --reason "执行身份无法证明"` 明确终止任务。取消对任务立即成为终态，但不证明远程进程已停止，也不释放 claim；Slot 保留到 Worker 确认 Finish。依赖任务仍被阻塞。另行授权重试前，先核实可能已产生的副作用。
 

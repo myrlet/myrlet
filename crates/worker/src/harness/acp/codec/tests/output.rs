@@ -156,6 +156,34 @@ fn unattributed_blocks_do_not_span_attributed_chunks_of_the_same_message() {
 }
 
 #[test]
+fn distinct_attributed_messages_separate_unattributed_output() {
+    let mut codec = opened(false);
+    let _ = codec.encode(1, &Command::Prompt("go".into()));
+    for (id, text) in [
+        (Some("a"), "Working"),
+        (None, "Warning"),
+        (Some("b"), "Done"),
+        (None, "Answer"),
+    ] {
+        let mut update = json!({"sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text","text":text}});
+        if let Some(id) = id {
+            update["messageId"] = json!(id);
+        }
+        decode(
+            &mut codec,
+            json!({"method":"session/update","params":{"sessionId":"s1","update":update}}),
+        );
+    }
+    let events = decode(
+        &mut codec,
+        json!({"id":1,"result":{"stopReason":"end_turn"}}),
+    )
+    .events;
+    assert_eq!(round_note(&events).0.as_deref(), Some("Answer"));
+}
+
+#[test]
 fn a_later_unattributed_block_wins_after_an_attributed_block_and_tool_boundary() {
     let mut codec = opened(false);
     let _ = codec.encode(1, &Command::Prompt("go".into()));

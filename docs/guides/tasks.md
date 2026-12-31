@@ -310,7 +310,7 @@ myrlet --json append '<task-id>' --message 'Address the review comments.'
 myrlet --json close '<task-id>'
 ```
 
-A Task created with `execution.completionPolicy: "manual"` (supported by `claude`, `codex`, `pi`, and `acp`; omitted means `auto`) keeps its live Harness and Slot after each settled Round. Append a further instruction to run it as the next Round in the same native Session, then leave it `idle` again. An authorized `myrlet close '<task-id>'` moves the Task to `closing`: the current Round and already accepted Steers or queued continuations finish, new appends are rejected, the open Round settles with reason `closed`, and the Worker performs its normal cleanup and Finish. An accepted prompt that has not started when Close is latched still runs inside `closing`, then settles, rather than being dropped. Auto completion instead settles and closes without exposing `idle`. Cancel stays immediate; the configured whole-execution timeout includes idle and drain and is never reset by Append. No Task creation UI exists. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
+A Task created with `execution.completionPolicy: "manual"` (supported by `claude`, `codex`, `pi`, and `acp`; omitted means `auto`) keeps its live Harness and Slot after each settled Round. Append a further instruction to run it as the next Round in the same native Session, then leave it `idle` again. An authorized `myrlet close '<task-id>'` moves the Task to `closing`: the current Round and already accepted Steers or queued continuations finish, new appends are rejected, the open Round settles with reason `closed`, and the Worker performs its normal cleanup and Finish. An accepted prompt that has not started when Close is latched still runs inside `closing`, then settles, rather than being dropped. With `auto`, an interrupted Task stays `idle` and retains its Slot. It closes automatically on the next ordinary Round settlement. Cancel stays immediate; the configured whole-execution timeout includes idle and drain and is never reset by Append. No Task creation UI exists. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
 
 ## Read Round Progress, Round Result, and the Task Result
 
@@ -359,6 +359,9 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 # Fleet wait: any visible Task becomes actionable idle
 myrlet --json watch --until idle --timeout 600
+
+# List the child Task IDs to wake when any of them settles a new Round.
+myrlet --json watch '<child-id-1>' '<child-id-2>' --until settled --timeout 600
 
 # Fleet wait: any visible Task settles a new Round after the wait starts
 myrlet --json watch --until settled --timeout 600

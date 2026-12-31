@@ -117,6 +117,9 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 # 整个任务集合：任一可见任务变为可操作的 idle。
 myrlet --json watch --until idle --timeout 600
 
+# 等待指定子任务中的任意一个结算新的 Round，请列出这些任务的 ID。
+myrlet --json watch '<child-id-1>' '<child-id-2>' --until settled --timeout 600
+
 # 整个任务集合：任一可见任务在等待开始后结算了新的 Round。
 myrlet --json watch --until settled --timeout 600
 
@@ -169,7 +172,7 @@ myrlet --json watch --after-event '<eventSeq>' --epoch '<epochId>' --until atten
 
 ### 7. 在 Hub 之外评估
 
-`manual` 结束策略的任务在每个 Round 结算后进入 `idle`，保留原 Harness 和 Slot 以供继续 Append，验收后显式 Graceful Close。`auto` 结束策略则直接结算并关闭，不暴露 `idle`。参见[Task 结束策略](../../architecture/task-model.md#execution-completion-policy)。
+`manual` 结束策略的任务在每个 Round 结算后进入 `idle`，保留原 Harness 和 Slot 以供继续 Append，验收后显式 Graceful Close。采用 `auto` 时，中断后任务进入 `idle` 并保留 Slot，直到下次正常结算时自动关闭。参见[Task 结束策略](../../architecture/task-model.md#execution-completion-policy)。
 
 读取各个 Round 及其产出：`myrlet --json rounds '<task-id>'`，再用 `myrlet --json show '<task-id>' --round '<number>'` 读取该 Round 的 Progress 步骤和 Round Result，以及 Task Result（`result.md`）、Artifact 元数据、Link 和 `myrlet --json activity '<task-id>'`（Task 全局流；按每个条目的 `roundNumber` 客户端过滤）。Round Result 是该 Round 最后一条完整的原生输出，可能缺失；Task Result 是单独维护的 Task 级 Markdown。运行记录的可选 `endOutcome` 报告最终原生轮次如何结束（`completed`、`failed` 或 `interrupted`）；缺失表示未知，绝不是任务成功或质量判定。Activity 也不是判定。Hub 从不评判成功或失败。模型由 [Harness 集成](../../architecture/harness-integration.md)和 [Deliverable](../../architecture/deliverables.md)定义。
 
