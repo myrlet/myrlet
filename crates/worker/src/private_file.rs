@@ -28,10 +28,13 @@ pub(crate) fn open_private_readonly(path: &Path) -> io::Result<File> {
     };
     let mut dir = File::from(
         open(root, flags | OFlags::DIRECTORY, Mode::empty()).map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("task directory could not be opened: {error}"),
-            )
+            // A missing directory is distinct from an absent capture. Preserve other
+            // OS errors so recovery can distinguish invalid paths from transient I/O.
+            if error == rustix::io::Errno::NOENT {
+                io::Error::new(io::ErrorKind::InvalidInput, "task directory missing")
+            } else {
+                error.into()
+            }
         })?,
     );
     if dir.metadata()?.permissions().mode() & 0o077 != 0 {

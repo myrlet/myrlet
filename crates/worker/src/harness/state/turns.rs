@@ -190,17 +190,21 @@ impl Machine {
     }
 
     pub(super) fn on_steer_consumed(&mut self, op: Op) {
-        self.pending_steers.remove(&op);
+        let mut tracked = self.pending_steers.remove(&op);
         // Mark an in-flight (for example timed-out) Steer consumed as well, so a delayed
         // acceptance response cannot re-arm a pending entry for already consumed input.
         if let Some(flight) = self.inflight.get_mut(&op) {
             if matches!(flight.purpose, Purpose::Steer { .. }) {
+                tracked |= !flight.consumed;
                 flight.consumed = true;
             }
         }
         // Consumption may arrive just before the next native turn's start record (Claude
         // Code emits command_lifecycle before system/init). Never settle the Round from
-        // consumption alone while the turn is not active.
+        // an intervening ACK or timeout before the continuation's terminal record.
+        if tracked && self.profile.steer_fallback_next_turn && self.open_round.is_some() {
+            self.turn_active = true;
+        }
     }
 
     pub(super) fn on_steer_cancelled(&mut self, op: Op) {

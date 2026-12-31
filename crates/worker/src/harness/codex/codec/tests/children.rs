@@ -388,7 +388,7 @@ fn recovery_checkpoint_round_boundary_resets_the_round_child_gate() {
         &crate::harness::codec::Codec::Codex(codec),
     );
     let mut replay = checkpoint.into_recovery();
-    replay.begin_round();
+    replay.begin_round(true);
     let crate::harness::codec::Codec::Codex(mut restored) =
         replay.into_codec().expect("opened Codex checkpoint")
     else {

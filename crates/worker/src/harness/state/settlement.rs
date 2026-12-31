@@ -6,6 +6,10 @@ use super::{running_correlation, Machine, Purpose};
 
 impl Machine {
     pub(super) fn on_settled(&mut self, interrupted: bool) {
+        // A late terminal duplicate cannot invalidate an already settled Session.
+        if !self.turn_active && self.open_round.is_none() {
+            return;
+        }
         // The settling record can itself be the first evidence of the Round (a turn that
         // started and ended between observations). Open it before it is settled.
         self.ensure_round();

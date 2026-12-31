@@ -343,6 +343,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
             .map(|task| task.execution.completion_policy)
             .unwrap_or(protocol::CompletionPolicy::Auto);
         let mut retry_delay = Duration::from_millis(500);
+        let mut checkpoint = record.recovery_checkpoint.as_ref();
         let recovered = loop {
             match recover_surface_with_checkpoint(
                 self.kind,
@@ -352,7 +353,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
                 completion_policy,
                 &record.rounds,
                 &record.lifecycle,
-                record.recovery_checkpoint.as_ref(),
+                checkpoint,
             )
             .await
             {
@@ -374,6 +375,15 @@ impl ExecutorAdapter for HarnessCliAdapter {
                     tracing::warn!(task = %record.task_id, %error, "native replay read failed");
                     if alive {
                         return RecoveryOutcome::Unreachable;
+                    }
+                    if error.kind() == std::io::ErrorKind::InvalidData
+                        && checkpoint.take().is_some()
+                    {
+                        // A bad checkpoint can still leave a readable native history.
+                        continue;
+                    }
+                    if permanent_capture_error(&error) {
+                        return RecoveryOutcome::Exited { exit_code };
                     }
                 }
             }
@@ -445,11 +455,42 @@ impl ExecutorAdapter for HarnessCliAdapter {
     }
 }
 
+fn permanent_capture_error(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        error.kind(),
+        ErrorKind::InvalidData
+            | ErrorKind::InvalidInput
+            | ErrorKind::PermissionDenied
+            | ErrorKind::NotADirectory
+            | ErrorKind::IsADirectory
+    ) || error.raw_os_error() == Some(libc::ELOOP)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::task_store::LocalTaskRecord;
     use protocol::{ExecutorKind, SlotId};
+
+    #[test]
+    fn dead_capture_retries_transient_io_only() {
+        use std::io::{Error, ErrorKind};
+        for kind in [
+            ErrorKind::InvalidData,
+            ErrorKind::InvalidInput,
+            ErrorKind::PermissionDenied,
+        ] {
+            assert!(permanent_capture_error(&kind.into()));
+        }
+        assert!(permanent_capture_error(&Error::from_raw_os_error(
+            libc::ELOOP
+        )));
+        assert!(!permanent_capture_error(&ErrorKind::Interrupted.into()));
+        assert!(!permanent_capture_error(&Error::from_raw_os_error(
+            libc::EMFILE
+        )));
+    }
 
     #[test]
     fn rejected_open_with_unconfirmed_cancel_stays_tracked_instead_of_start_failure() {

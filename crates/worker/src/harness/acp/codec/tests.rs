@@ -21,6 +21,35 @@ fn opened(load_session: bool) -> Codec {
 }
 
 #[test]
+fn acp_checkpoint_excludes_load_history_until_success() {
+    let mut live = opened(true);
+    live.encode(1, &Command::Prompt("first".into())).unwrap();
+    live.decode(&json!({"id":1,"result":{"stopReason":"end_turn"}}));
+    use crate::harness::codec::{Codec as Session, RecoveryCheckpoint};
+    let checkpoint = RecoveryCheckpoint::capture(0, None, &Session::Acp(live));
+    let mut replay = checkpoint.clone().into_recovery();
+    let update = |text: &str| {
+        json!({"method":"session/update","params":{"sessionId":"s1",
+        "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}})
+    };
+    for record in [
+        update("old"),
+        json!({"id":2,"error":{"message":"failed"}}),
+        update("old"),
+        json!({"id":3,"result":{}}),
+    ] {
+        assert!(replay.decode(&record).is_empty());
+    }
+    assert_eq!(replay.decode(&update("new")), vec![Native::TurnStarted]);
+    let events = replay.decode(&json!({"id":4,"result":{"stopReason":"end_turn"}}));
+    assert!(matches!(&events[0], Native::Note { text: Some(text), .. } if text == "new"));
+
+    let mut open = checkpoint.into_recovery();
+    open.begin_round(true);
+    assert_eq!(open.decode(&update("new")), vec![Native::TurnStarted]);
+}
+
+#[test]
 fn handshake_and_prompt_framing_are_json_rpc_2() {
     let mut codec = Codec::default();
     let (_, bytes) = codec.request("initialize", Codec::initialize_params());

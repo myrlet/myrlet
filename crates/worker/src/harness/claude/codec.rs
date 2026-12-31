@@ -316,6 +316,25 @@ impl Codec {
         decoded
     }
 
+    pub(in crate::harness) fn recover_queued(
+        &mut self,
+        record: &Value,
+        next_op: &mut Op,
+    ) -> Option<Native> {
+        if text(record, "type")? != "command_lifecycle" || text(record, "state")? != "queued" {
+            return None;
+        }
+        let uuid = text(record, "command_uuid")?;
+        if self.steers.contains_key(uuid) {
+            return None;
+        }
+        *next_op += 1;
+        self.steers
+            .retain(|_, op| is_recent_steer_correlation(*op, *next_op));
+        self.steers.insert(uuid.to_owned(), *next_op);
+        Some(Native::RecoveredSteer { op: *next_op })
+    }
+
     fn command_lifecycle(&mut self, record: &Value) -> Option<Native> {
         let uuid = text(record, "command_uuid")?;
         match text(record, "state")? {

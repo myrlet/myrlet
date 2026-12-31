@@ -272,7 +272,7 @@ fn replay_ignores_blank_turn_ids_before_the_real_start_and_live_completion() {
     assert!(replay
         .decode(&json!({"method":"turn/started","params":{"threadId":"th1","turn":{"id":""}}}))
         .is_empty());
-    replay.begin_round();
+    replay.begin_round(true);
     assert_eq!(
         replay.decode(&json!({"id":3,"result":{"turn":{"id":"real"}}})),
         [Native::TurnStarted]

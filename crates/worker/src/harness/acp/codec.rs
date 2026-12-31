@@ -142,13 +142,17 @@ impl Codec {
         let mut decoded = Decoded::default();
         match rpc(record) {
             Rpc::Response { id, result } => {
+                let fresh = id > self.next_id;
                 self.next_id = self.next_id.max(id);
-                let is_prompt = result
-                    .ok()
-                    .and_then(|value| text(value, "stopReason"))
-                    .is_some()
-                    || result.is_err();
-                if is_prompt {
+                let terminal = result.is_ok_and(|value| text(value, "stopReason").is_some());
+                if self.needs_load && !terminal {
+                    // History precedes the load response. A rejected load starts no prompt.
+                    if fresh && result.is_ok_and(Value::is_object) {
+                        self.needs_load = false;
+                    }
+                    return decoded;
+                }
+                if terminal || result.is_err() {
                     self.finish_recovered_prompt(result, &mut decoded);
                 }
                 decoded
@@ -156,6 +160,9 @@ impl Codec {
             Rpc::Notification {
                 method: "session/update",
             } => {
+                if self.needs_load {
+                    return decoded;
+                }
                 // Metadata or a different Session cannot reopen a settled prompt.
                 self.prompt_in_flight = true;
                 let update = self.decode(record);
@@ -227,8 +234,13 @@ impl Codec {
             }),
         );
         self.pending.insert(id, Pending::Prompt(op));
-        self.prompt_in_flight = true;
+        self.prompt_started();
         bytes
+    }
+
+    pub(in crate::harness) fn prompt_started(&mut self) {
+        self.needs_load = false;
+        self.prompt_in_flight = true;
     }
 
     pub fn decode(&mut self, record: &Value) -> Decoded {

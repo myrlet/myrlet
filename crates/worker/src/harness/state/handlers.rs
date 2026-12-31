@@ -31,13 +31,13 @@ impl Machine {
                 Purpose::Prompt if !self.profile.acks_prompt => {
                     // Claude acknowledges no user message, and handing the message to the pipe
                     // is not execution evidence: the turn stays active, but no Round opens.
-                    self.corroborate_turn(op);
+                    self.arm(Timer::Reconcile(op), super::RECONCILE_BOUND);
                     self.inflight.remove(&op);
                 }
                 Purpose::IdleAppend { call, .. } if !self.profile.acks_prompt => {
                     // The user message is on the native pipe; only a native record proves the
                     // turn ran. Delivery is the honest acceptance, with an anticipated Round.
-                    self.corroborate_turn(op);
+                    self.arm(Timer::Reconcile(op), super::RECONCILE_BOUND);
                     self.inflight.remove(&op);
                     self.reply(call, ControlOutcome::Accepted, None);
                 }
@@ -109,16 +109,16 @@ impl Machine {
     }
 
     pub(super) fn on_response(&mut self, op: Op, result: Result<NativeReply, String>) {
-        let Some(InFlight {
-            purpose,
+        let Some(flight) = self.inflight.remove(&op) else {
+            return;
+        };
+        let InFlight {
             timed_out,
             consumed,
             staged,
-        }) = self.inflight.remove(&op)
-        else {
-            return;
-        };
-        match purpose {
+            ..
+        } = flight;
+        match flight.purpose {
             Purpose::WithdrawQueue { call } => {
                 // Only the still-pending interrupt may advance to abort, and only on a
                 // successful, non-timed-out withdrawal response. A late reply after the
@@ -270,11 +270,12 @@ impl Machine {
                     }
                 }
                 Ok(_) => {
-                    if self.profile.interrupt_receipt_required {
-                        self.interrupt_receipt_confirmed = true;
-                        if self.interrupt_aborted_observed && self.pending_interrupt.is_some() {
-                            self.settle_interrupted();
-                        }
+                    self.interrupt_receipt_confirmed = true;
+                    if self.interrupt_aborted_observed {
+                        self.settle_interrupted();
+                    } else {
+                        // The response timer still bounds the wait for the terminal event.
+                        self.inflight.insert(op, flight);
                     }
                 }
             },
