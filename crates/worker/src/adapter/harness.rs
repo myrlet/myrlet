@@ -382,7 +382,10 @@ impl ExecutorAdapter for HarnessCliAdapter {
                         // A bad checkpoint can still leave a readable native history.
                         continue;
                     }
-                    if permanent_capture_error(&error) {
+                    // The capture may be replaced during recovery. Allow the short
+                    // backoff retries (0.5, 1, 2 seconds) before giving up on an
+                    // invalid path. Transient I/O and lifecycle saves keep retrying.
+                    if permanent_capture_error(&error) && retry_delay >= Duration::from_secs(4) {
                         return RecoveryOutcome::Exited { exit_code };
                     }
                 }
