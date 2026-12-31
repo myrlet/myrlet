@@ -36,7 +36,7 @@ import {
   soleRecipient,
   type ChatFilter,
 } from "./chatModel";
-import { useChatAutoScroll, useChatDraft, useChatSearch } from "./useChatSearch";
+import { useChatAutoScroll, useChatSearch } from "./useChatSearch";
 
 interface Props {
   clientRef: RefObject<HubClient | null>;
@@ -52,7 +52,7 @@ interface Props {
   onClose: () => void;
 }
 
-const draftBySpace = new Map<string, string>();
+const draftBySpace = new Map<string, { text: string; key?: string }>();
 interface LogPosition {
   top: number;
   anchor?: string;
@@ -347,7 +347,16 @@ function ChatComposer({
   followRef: RefObject<boolean>;
   resetPending: () => void;
 }) {
-  const [draft, setDraft] = useChatDraft(spaceId, draftBySpace);
+  const [entry, setEntry] = useState(() => spaceId ? draftBySpace.get(spaceId) : undefined);
+  const draft = entry?.text ?? "";
+  function setDraft(text: string, key = text.trim() === draft.trim() ? entry?.key : undefined) {
+    const next = { text, key };
+    setEntry(next);
+    if (spaceId) {
+      if (text) draftBySpace.set(spaceId, next);
+      else draftBySpace.delete(spaceId);
+    }
+  }
   const suggestionsId = useId();
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
@@ -355,7 +364,6 @@ function ChatComposer({
   const composerLocked = sending || !feed.connected;
   const [error, setError] = useState("");
   const composer = useRef<HTMLTextAreaElement>(null);
-  const sendingKey = useRef<{ text: string; key: string } | null>(null);
 
   const targets = useMemo(() => mentionableTargets(tasks, spaceId), [spaceId, tasks]);
   const { query: mentionQuery, guard, hint } = useMemo(() => mentionPreview(draft), [draft]);
@@ -372,7 +380,7 @@ function ChatComposer({
   }, [activeOption]);
 
   function applyMention(handle: string) {
-    setDraft(current => applyMentionToDraft(current, handle));
+    setDraft(applyMentionToDraft(draft, handle));
     setMentionDismissed(false);
     composer.current?.focus();
   }
@@ -381,16 +389,16 @@ function ChatComposer({
     const client = clientRef.current;
     const text = draft.trim();
     if (!client || !spaceId || !feed.ready || !text || guard || composerLocked) return;
-    if (sendingKey.current?.text !== text) sendingKey.current = { text, key: `web-chat-${crypto.randomUUID()}` };
+    const key = entry?.key ?? `web-chat-${crypto.randomUUID()}`;
+    setDraft(draft, key);
     setSending(true);
     setError("");
     try {
-      const message = await client.postSpaceMessage(spaceId, { markdown: text }, sendingKey.current.key);
+      const message = await client.postSpaceMessage(spaceId, { markdown: text }, key);
       if (!searchInputRef.current) followRef.current = true;
       resetPending();
       feed.merge([message]);
-      sendingKey.current = null;
-      setDraft("");
+      if (draftBySpace.get(spaceId)?.key === key) setDraft("");
     } catch (err) { setError(describeHubError(err, "Could not send message.")); }
     finally { setSending(false); }
   }

@@ -949,6 +949,15 @@ it("returns from worker inspection to the same queued task, tab and keyboard tar
   expect(calls).toEqual([OTHER.id, TARGET.id, null, OTHER.id]);
 });
 
+it("keeps a linked Chat Space even before it appears in the catalog", async () => {
+  window.history.replaceState(null, "", "/?space=linked&panel=chat");
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listSpaceMessages").mockResolvedValue({ messages: [], nextCursor: null });
+  render(<Harness calls={[]} client={client} adminAuthorization="denied" />);
+  await screen.findByRole("log", { name: "Messages in linked" });
+  expect(new URLSearchParams(window.location.search).get("space")).toBe("linked");
+});
+
 it("keeps Topology interactive across drawer switches and locates an active handle without opening its reader", async () => {
   const calls: (string | null)[] = [];
   const client = new HubClient({baseUrl: ""});
@@ -963,6 +972,7 @@ it("keeps Topology interactive across drawer switches and locates an active hand
   render(<Harness calls={calls} client={client} tasks={[OTHER, target]} adminAuthorization="confirmed" />);
   fireEvent.click(screen.getByRole("button", { name: "Space Chat" }));
   const log = await screen.findByRole("log", {name: "Messages in busy"});
+  expect(new URLSearchParams(window.location.search).get("space")).toBe("busy");
   fireEvent.click(await within(log).findByRole("button", { name: "@review-a" }));
   expect(screen.getByRole("button", { name: /Filtered target — Running/ }).getAttribute("aria-pressed")).toBe("true");
   expect(calls).toEqual([]);
@@ -1139,7 +1149,15 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
   expect(screen.getByRole("region", { name: "Board & Memory" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(open.closest("[inert]")).toBeTruthy();
+  const editor = within(screen.getByRole("region", { name: "Board & Memory" })).getByRole("textbox");
+  fireEvent.change(editor, { target: { value: "Unpublished board" } });
+  fireEvent.keyDown(editor, { key: "k", ctrlKey: true });
+  fireEvent.keyDown(editor, { key: "k", metaKey: true });
+  fireEvent.keyDown(editor, { key: "Escape" });
+  fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+  expect(screen.getByDisplayValue("Unpublished board")).toBe(editor);
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
   expect(open.closest("[inert]")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
   expect(canvas.hasAttribute("inert")).toBe(false);

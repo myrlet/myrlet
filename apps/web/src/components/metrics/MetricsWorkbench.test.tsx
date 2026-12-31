@@ -171,6 +171,18 @@ it("distinguishes unknown, stale and partial observations, and refreshes only by
   expect(messages).toHaveBeenCalledTimes(2);
 });
 
+it("reloads Round history when usage changes without a new settlement or timestamp", async () => {
+  const { client, rounds } = setup();
+  const view = render(<Harness client={client} />);
+  fireEvent.click(trigger());
+  await screen.findByText("Time to finish");
+  expect(rounds).toHaveBeenCalledTimes(2);
+  const usage = { inputTokens: 10, outputTokens: 5, reasoningTokens: null, cacheReadTokens: null, cacheWriteTokens: null };
+  view.rerender(<Harness client={client} tasks={[{ ...task, rounds: { ...task.rounds, usage } }]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh metrics" }));
+  await waitFor(() => expect(rounds).toHaveBeenCalledTimes(4));
+});
+
 it("aborts outstanding reads on dismissal and does not launch a continuation", async () => {
   const { client, rounds } = setup();
   const pending = deferred<RoundPage>();

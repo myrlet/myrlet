@@ -375,6 +375,19 @@ it("publishes no new observation Map when an Activity burst re-reads identical t
   expect(hook.result.current.get("run")?.tools?.[0].status).toBe("completed");
 });
 
+it("coalesces live revisions during a busy Space read into one trailing head", async () => {
+  const pending = deferred<SpaceMessagesPage>();
+  const listSpaceMessages = vi.fn<HubClient["listSpaceMessages"]>().mockReturnValueOnce(pending.promise)
+    .mockResolvedValue({ messages: [], nextCursor: null });
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const view = renderHook((revision: number) => useSpaceFeed(client, "a", true, revision, true), { initialProps: 0 });
+  view.rerender(1);
+  view.rerender(2);
+  expect(listSpaceMessages).toHaveBeenCalledOnce();
+  await act(async () => pending.resolve({ messages: [], nextCursor: null }));
+  expect(listSpaceMessages).toHaveBeenCalledTimes(2);
+});
+
 it("keeps background Space Chat polls silent and does not rebuild the poll interval on Inbox revisions", async () => {
   vi.useFakeTimers();
   const listSpaceMessages = vi.fn(async () => ({ messages: [], nextCursor: null }));

@@ -23,7 +23,7 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
   const [page, setPage] = useState({ ...empty, client, space });
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const request = useRef<{ controller: AbortController; posted: boolean } | null>(null);
+  const request = useRef<{ controller: AbortController; posted: boolean; refresh: boolean } | null>(null);
   const current = page.client === client && page.space === space ? page : empty;
   const [arrivals, setArrivals] = useState<SpaceMessage[]>([]);
   const seen = useRef<Set<string> | null>(null);
@@ -67,10 +67,10 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
     busyRef.current = next;
     setBusy(next);
   }, []);
-  const load = useCallback(async (before: string | null = null, silent = false) => {
+  const load = useCallback(async function load(before: string | null = null, silent = false): Promise<void> {
     if (!client?.listSpaceMessages || !space || request.current || !connected || active.current !== visit) return;
     const controller = new AbortController();
-    const read = { controller, posted: false };
+    const read = { controller, posted: false, refresh: false };
     request.current = read;
     // A background poll keeps the reader quiet unless the user is explicitly paging.
     if (!silent || before) changeBusy(true);
@@ -79,6 +79,7 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
       // Keep the confirmed rows and repeat that head, not a history continuation.
       while (true) {
         read.posted = false;
+        read.refresh = false;
         const result = await client.listSpaceMessages(space, before, controller.signal, 30);
         if (controller.signal.aborted || active.current !== visit) return;
         if (!before && read.posted) continue;
@@ -96,7 +97,11 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
       setPage(prev => ({ ...(unavailable || prev.space !== space || prev.client !== client ? empty : prev), client, space, unavailable,
         error: unavailable ? "Space Chat is unavailable for this Space or account." : describeHubError(err, "Could not load Space Chat.") }));
     } finally {
-      if (request.current === read) { request.current = null; changeBusy(false); }
+      if (request.current === read) {
+        request.current = null;
+        changeBusy(false);
+        if (read.refresh) void load(null, true);
+      }
     }
   }, [client, space, connected, applyPage, visit, current.unavailable, changeBusy]);
   useEffect(() => {
@@ -127,7 +132,8 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
     if (seenRevision.current === revision) return;
     seenRevision.current = revision;
     if (!connected || !space || document.hidden || current.unavailable) return;
-    void load(null, true);
+    if (request.current) request.current.refresh = true;
+    else void load(null, true);
   }, [revision, connected, space, current.unavailable, load]);
   useEffect(() => {
     if (!connected) {

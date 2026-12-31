@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("keeps the draft and selection while offline or sending and blocks repeated submits", async () => {
   const sent = deferred<never>();
-  const postSpaceMessage = vi.fn(() => sent.promise);
+  const postSpaceMessage = vi.fn<HubClient["postSpaceMessage"]>(() => sent.promise);
   const client = { listSpaceMessages: async () => ({ messages: [], nextCursor: null }), postSpaceMessage } as unknown as HubClient;
   function Chat({ connected }: { connected: boolean }) {
     const feed = useSpaceFeed(client, "draft", connected, 0, true);
@@ -38,6 +38,16 @@ it("keeps the draft and selection while offline or sending and blocks repeated s
   expect(input.readOnly).toBe(false);
   expect(document.activeElement).toBe(input);
   expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["Review logs", 7, 11]);
+  view.unmount();
+  const reopened = render(<Chat connected />);
+  const restored = await reopened.findByDisplayValue("Review logs");
+  fireEvent.keyDown(restored, { key: "Enter", ctrlKey: true });
+  await reopened.findByText("Message refused");
+  expect(postSpaceMessage.mock.calls[1][2]).toBe(postSpaceMessage.mock.calls[0][2]);
+  fireEvent.change(restored, { target: { value: "Another request" } });
+  fireEvent.keyDown(restored, { key: "Enter", ctrlKey: true });
+  await reopened.findByText("Message refused");
+  expect(postSpaceMessage.mock.calls[2][2]).not.toBe(postSpaceMessage.mock.calls[0][2]);
 });
 
 it("keeps Hub receipts separate from author tags and restores the full-width ledger at 768px", async () => {
