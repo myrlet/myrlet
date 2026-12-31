@@ -634,7 +634,7 @@ describe("ActivityTabView focus idempotency", () => {
   });
 });
 
-it("reveals the selected round below shared context once, not on every batch", () => {
+it.each([false, true])("reveals the selected round unless manually scrolled (manual=%s)", (manual) => {
   const task = makeTaskRecord("round-reader", { activityCount: 2 });
   const pane = (count: number, round?: number) => (
     <div className="bench-split">
@@ -650,9 +650,11 @@ it("reveals the selected round below shared context once, not on every batch", (
   split.firstElementChild!.getBoundingClientRect = () => new DOMRect(0, 950 - split.scrollTop, 390, 1400);
   view.rerender(pane(0, 2));
   expect(split.scrollTop).toBe(850);
-  split.scrollTop = 500; // Clamped to the bottom of the short loading state.
+  fireEvent.scroll(split); // The initial reveal also emits a scroll event.
+  split.scrollTop = 500;
+  if (manual) fireEvent.scroll(split);
   view.rerender(pane(1, 2));
-  expect(split.scrollTop).toBe(850);
+  expect(split.scrollTop).toBe(manual ? 500 : 850);
   split.scrollTop = 990;
   view.rerender(pane(2, 2));
   expect(split.scrollTop).toBe(990);

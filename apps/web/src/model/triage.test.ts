@@ -86,6 +86,9 @@ it("classifies self-hosted GitHub Enterprise, GitLab, and Gitea repository paths
   });
   expect(linkTitle(pr)).toBe("PR #63");
   expect(linkRepoLabel(pr)).toBe("git.example.com/org/repo");
+  const mirror = classifyLink({ ...link, url: `https://mirror.example.com/${path}` })!;
+  expect(mirror.key).toBe(`mirror.example.com/${path}`);
+  expect(linkRepoLabel(mirror)).toBe("mirror.example.com/org/repo");
   const other = classifyLink({ ...link, url: `https://git.example.com:8443/${path}` })!;
   expect(other.key).not.toBe(pr.key);
   expect(linkRepoLabel(other)).not.toBe(linkRepoLabel(pr));

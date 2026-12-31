@@ -212,7 +212,15 @@ export function useActivityScroll(
       // to earlier Rounds. A short placeholder can clamp the initial scroll.
       if (hasItems) initialScroll.current = undefined;
     }
-    if (!hasItems) return;
+    if (!hasItems) {
+      // Ignore the scroll event from our own (possibly clamped) initial reveal.
+      const initialTop = port.scrollTop;
+      const onScroll = () => {
+        if (port.scrollTop !== initialTop) initialScroll.current = undefined;
+      };
+      port.addEventListener("scroll", onScroll, { passive: true });
+      return () => port.removeEventListener("scroll", onScroll);
+    }
     // Crossing the single-column breakpoint swaps the scroll container. Browsers
     // can emit a scroll on the new container before the first resize callback.
     let current = port;

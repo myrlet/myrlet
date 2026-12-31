@@ -709,6 +709,21 @@ async function emitEvent(event: HubStreamEvent): Promise<void> {
 }
 
 describe("useHub Snapshot freshness", () => {
+  it("aborts an in-flight Snapshot when another open arrives before close", async () => {
+    control.snapshot.mockResolvedValue(snapshot(1));
+    const { result } = renderHook(() => useHub());
+    await act(async () => {});
+    const pending = deferred<GlobalSnapshot>();
+    control.snapshot.mockReturnValueOnce(pending.promise);
+    act(() => { void result.current.refresh(); });
+    const signal = control.snapshot.mock.lastCall![1];
+    expect(signal.aborted).toBe(false);
+    act(() => streamHandlers?.onOpen?.());
+    expect(signal.aborted).toBe(true);
+    await act(async () => pending.resolve(snapshot(2)));
+    expect(result.current.snapshot?.generatedAtMs).toBe(1);
+  });
+
   it("waits for an authenticated subscription and preserves hints during initial load", async () => {
     let open: () => void = () => undefined;
     control.openEvents.mockImplementationOnce((_client, _signal, handlers) => {
