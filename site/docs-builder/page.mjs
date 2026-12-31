@@ -5,6 +5,18 @@ import { renderNavigation } from './navigation.mjs';
 
 function metadata(item, counterparts, origin) {
   const canonicalHref = origin ? publicDocHref(item, origin) : '';
+  const article = {
+    '@context': 'https://schema.org',
+    '@type': 'TechArticle',
+    '@id': canonicalHref + '#article',
+    url: canonicalHref,
+    mainEntityOfPage: canonicalHref,
+    headline: item.title,
+    description: item.summary,
+    inLanguage: item.locale.htmlLang,
+    about: { '@id': origin + '/#software' },
+    publisher: { '@id': origin + '/#org' },
+  };
   const title = escapeHtml(`${item.title} — ${item.locale.titleSuffix}`);
   const description = escapeHtml(item.summary);
   const { ogLocale, socialAlt } = item.locale.chrome;
@@ -29,6 +41,7 @@ function metadata(item, counterparts, origin) {
   return [
     canonicalHref ? `  <link rel="canonical" href="${escapeHtml(canonicalHref)}">` : '',
     ...alternateTags,
+    `  <script type="application/ld+json">${scriptJson(article)}</script>`,
     `  <meta property="og:type" content="article">`,
     `  <meta property="og:site_name" content="Myrlet">`,
     `  <meta property="og:locale" content="${ogLocale}">`,

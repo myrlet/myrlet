@@ -3,7 +3,7 @@
  * Zero-dependency directory-driven static docs builder for Myrlet.
  * Discovers Markdown files from directories configured in site/docs-config.json
  * (only docs/guides/ is publishable), validates guide links and anchors, and
- * compiles them into site/docs/*.html plus site/llms.txt.
+ * compiles them into site/docs/*.html plus public site indexes.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -46,5 +46,5 @@ await writeSearchIndexes(outDir, localeInfos, localeSearchPages);
 await writeSiteIndexes(siteDir, guides, config);
 
 console.log(
-  `Built ${allItems.length} guide pages across ${localeInfos.size} locale(s) into site/docs/ and generated site/llms.txt, site/sitemap.xml, site/robots.txt`
+  `Built ${allItems.length} guide pages across ${localeInfos.size} locale(s) into site/docs/ and generated site/llms.txt, site/llms-full.txt, site/sitemap.xml, site/robots.txt`
 );

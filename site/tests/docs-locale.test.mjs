@@ -506,15 +506,34 @@ test('canonical URLs, alternate languages, social cards and public indexes agree
   const origin = config.siteOrigin;
   const url = (locale, slug) => `${origin}/docs/${locale.output ? `${locale.output}/` : ''}${slug === 'index' ? '' : slug}`;
   const guides = [];
+  const sections = [];
   const card = await readFile(path.join(siteRoot, 'assets/myrlet-social.png'));
   for (const locale of locales.values()) {
     const zh = locale.name === 'zh';
+    const search = JSON.parse(await readFile(path.join(docsRoot, locale.output, 'search-index.json'), 'utf8'));
+    assert.equal(locale.items.length, 11);
     for (const item of locale.items) {
       const file = pageFile(locale, item.slug);
       const html = await readPage(file);
       const head = html.split('</head>')[0];
       const canonical = url(locale, item.slug);
       guides.push(canonical);
+      const source = path.posix.join('docs/guides', locale.output, item.file);
+      sections.push([locale.htmlLang, canonical, `${config.githubRepo}/${source}`]);
+      const { title, summary } = search.pages.find(page => page.slug === item.slug);
+      const scripts = [...head.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+      assert.deepEqual(scripts.map(match => JSON.parse(match[1])), [{
+        '@context': 'https://schema.org',
+        '@type': 'TechArticle',
+        '@id': canonical + '#article',
+        url: canonical,
+        mainEntityOfPage: canonical,
+        headline: title,
+        description: summary,
+        inLanguage: locale.htmlLang,
+        about: { '@id': origin + '/#software' },
+        publisher: { '@id': origin + '/#org' },
+      }], file);
       assert.deepEqual([...head.matchAll(/rel="canonical" href="([^"]+)"/g)].map(m => m[1]), [canonical], file);
       const alternates = [...head.matchAll(/rel="alternate" hreflang="([^"]+)" href="([^"]+)"/g)].map(m => m.slice(1));
       const en = url(locales.get('en'), item.slug);
@@ -542,6 +561,14 @@ test('canonical URLs, alternate languages, social cards and public indexes agree
   const index = name => readFile(path.join(siteRoot, name), 'utf8');
   const sitemap = await index('sitemap.xml');
   const llms = await index('llms.txt');
+  assert.ok(llms.startsWith('# Myrlet\n\n> Self-hosted task broker for coding agents across machines'));
+  assert.ok(llms.includes(`(${origin}/llms-full.txt)`));
+  const full = await index('llms-full.txt');
+  assert.ok(full.startsWith('# Myrlet\n\n## en\n'));
+  assert.ok(full.includes('\n## zh-CN\n'));
+  const entries = [...full.matchAll(/^---\n\nLanguage: (.+)\nCanonical: (.+)\nSource: (.+)$/gm)];
+  assert.deepEqual(entries.map(match => match.slice(1)), sections);
+  assert.equal(new Set(guides).size, 22);
   assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]).sort(), [`${origin}/`, ...guides].sort());
   assert.deepEqual([...llms.matchAll(/^- \[.+?\]\(([^)]+)\)/gm)].map(m => m[1]).sort(), guides.sort());
   assert.equal(await index('robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);

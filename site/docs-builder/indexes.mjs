@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { escapeHtml } from './html.mjs';
-import { publicDocHref } from './links.mjs';
+import { publicDocHref, resolveLink } from './links.mjs';
 import { stripFrontmatter } from './source.mjs';
 
 // Flatten Markdown into searchable plain text while keeping code samples.
@@ -44,12 +44,35 @@ export async function writeSearchIndexes(outDir, localeInfos, localeSearchPages)
   }
 }
 
-export async function writeSiteIndexes(siteDir, { allItems, localeItems, localeInfos }, config) {
+function guideMarkdown(item, url, sourceToItem, { githubRepo, siteOrigin }) {
+  // Resolve page-relative links from the guide, even in the standalone export.
+  let inFence = false;
+  return stripFrontmatter(item.rawMd).split('\n').map(line => {
+    if (/^```/.test(line)) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence) return line;
+    return line.replace(/`[^`]*`|(\[[^\]]*\]\()([^)\s]+)/g, (match, label, href) => {
+      if (!href) return match;
+      const link = resolveLink(href, item, sourceToItem, githubRepo);
+      if (link.external || href.startsWith('mailto:')) return label + link.href;
+      if (siteOrigin) return label + new URL(link.href, url).href;
+      if (href.startsWith('#')) return label + url + href;
+      return label + path.posix.join('./docs', item.locale.output, link.href);
+    });
+  }).join('\n');
+}
+
+export async function writeSiteIndexes(siteDir, { allItems, localeItems, localeInfos, sourceToItem }, config) {
   const { siteOrigin, githubRepo } = config;
+  const fullLines = ['# Myrlet', ''];
   const llmsLines = [
     '# Myrlet',
     '',
-    '> Open-source, self-hosted Rust coordination bus connecting local CLI harnesses (Claude Code, Codex, Pi, and ACP) and self-driven cloud AI bots via Workers, Remote MCP (Streamable HTTP + OAuth 2.1), and CLI. Zero-LLM Hub, non-invasive native harnesses, Space Chat, shared Board/Memory documents, Roles, and Outbound Webhooks.',
+    '> Self-hosted task broker for coding agents across machines',
+    '',
+    `[Full guide text](${siteOrigin || '.'}/llms-full.txt)`,
     '',
     ...(siteOrigin ? [`- Website: ${siteOrigin}/`] : []),
     '- GitHub: https://github.com/myrlet/myrlet',
@@ -58,19 +81,30 @@ export async function writeSiteIndexes(siteDir, { allItems, localeItems, localeI
 
   for (const [name, items] of localeItems) {
     const info = localeInfos.get(name);
+    fullLines.push(`## ${info.htmlLang}`, '');
     llmsLines.push(
       `## Published Guides${name === 'en' ? '' : ` (${info.languageName})`}`,
       ''
     );
     for (const item of items) {
+      const url = publicDocHref(item, siteOrigin);
+      const source = `${githubRepo}/${item.source}`;
+      fullLines.push(
+        '---', '',
+        `Language: ${info.htmlLang}`,
+        `Canonical: ${url}`,
+        `Source: ${source}`, '',
+        guideMarkdown(item, url, sourceToItem, config), ''
+      );
       llmsLines.push(
-        `- [${item.title}](${publicDocHref(item, siteOrigin)}): ${item.summary} (source: ${githubRepo}/${item.source})`
+        `- [${item.title}](${url}): ${item.summary} (source: ${source})`
       );
     }
     llmsLines.push('');
   }
 
   await fs.writeFile(path.join(siteDir, 'llms.txt'), llmsLines.join('\n'), 'utf8');
+  await fs.writeFile(path.join(siteDir, 'llms-full.txt'), fullLines.join('\n'), 'utf8');
 
   const sitemapUrls = [
     ...(siteOrigin ? [`${siteOrigin}/`] : []),
