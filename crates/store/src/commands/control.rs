@@ -1,7 +1,7 @@
 //! Authority read for a live Task control request (`hub-api.md#live-task-control`).
 //!
 //! A control request writes nothing: no event, no Task column, no idempotency record. It
-//! rechecks the presented credential's tier (Admin or an unrevoked `owner`-tier Worker) or a
+//! rechecks the presented credential's tier (Admin or an approved `owner`-tier Worker) or a
 //! Space `collaborate` grant on the Task's Space, and reads the claim facts the Hub relays
 //! on. Task Owner assignment is not an authorization boundary.
 
@@ -23,8 +23,8 @@ pub struct ControlTarget {
 
 /// Recheck the caller's live-control authority and read the claim facts.
 ///
-/// Admin and any unrevoked `owner`-tier Worker hold Task management authority. A Worker
-/// credential also qualifies when it holds `collaborate` on the Task's Space. A Task outside
+/// Admin and any approved `owner`-tier Worker hold Task management authority. An approved
+/// Worker also qualifies when it holds `collaborate` on the Task's Space. A Task outside
 /// the Worker's read visibility is concealed as `NotFound`, matching read APIs; a visible Task
 /// without collaborate is refused with `NotTaskOwner`.
 pub fn control_target(
@@ -35,17 +35,19 @@ pub fn control_target(
     let verified = credential.verified_worker(conn)?;
     let row = load_task(conn, task_id)?;
     if let Some((worker_id, tier, approval)) = verified {
-        if approval != protocol::WorkerApprovalStatus::Approved || !tier.is_global() {
+        let approved = approval == protocol::WorkerApprovalStatus::Approved;
+        if !approved || !tier.is_global() {
             if !crate::scoped::can_read_task(conn, worker_id, task_id)? {
                 return Err(StoreError::NotFound);
             }
-            let collaborates = crate::grants::has_access(
-                conn,
-                worker_id,
-                &row.space_id,
-                protocol::SpaceAccessLevel::Collaborate,
-            )?;
-            if !collaborates {
+            if !approved
+                || !crate::grants::has_access(
+                    conn,
+                    worker_id,
+                    &row.space_id,
+                    protocol::SpaceAccessLevel::Collaborate,
+                )?
+            {
                 return Err(StoreError::NotTaskOwner);
             }
         }

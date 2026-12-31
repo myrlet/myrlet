@@ -684,6 +684,36 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
 }
 
 #[tokio::test]
+async fn collaborate_requires_worker_approval_for_live_control() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_space(&store, "ops").await;
+    let mut task = definition("Operations");
+    task.space_id = SpaceId::new("ops");
+    let (worker, credential) = pair_as(&store, OTHER).await;
+    store
+        .put_space_grant(
+            task.space_id.clone(),
+            worker.clone(),
+            grant(SpaceAccessLevel::Collaborate),
+            T0,
+        )
+        .await
+        .unwrap();
+    let id = submit(&store, "ops-task", task).await;
+    let caller = store::access::Coordinator::worker(worker.clone(), &credential);
+    assert!(matches!(
+        store
+            .control_target(id.clone(), caller.clone())
+            .await
+            .unwrap_err(),
+        StoreError::NotTaskOwner
+    ));
+
+    connect(&store, &worker, &[]).await;
+    store.control_target(id, caller).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_revoked_worker_cannot_be_granted_a_space() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker, _credential) = enrolled(&store).await;
