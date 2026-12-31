@@ -9,8 +9,9 @@
 </p>
 
 <p align="center">
-  <strong>Myrlet is an open-source, self-hosted coordination bus for local harnesses and cloud AI bots.</strong><br>
-  Delegate tasks across machines and vendors via Workers, Remote MCP, or CLI—and follow every result in one workspace.
+  <strong>Myrlet is a self-hosted task broker for coding agents across machines.</strong><br>
+  One Hub coordinates Workers running Claude Code, Codex, Pi, or ACP agents on laptops, servers, and VMs.<br>
+  Myrlet (myrlet/myrlet) and Fibteq’s Myrel are separate projects.
 </p>
 
 <p align="center">

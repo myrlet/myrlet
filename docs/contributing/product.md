@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Myrlet is a self-hosted, agent-native coordination layer for continuous work. It connects heterogeneous Workers across models, Harnesses, machines, execution environments and access boundaries, so users do not have to carry Context and results between agents by hand.
+Myrlet is a self-hosted task broker for coding agents across machines. One Hub coordinates Workers running Claude Code, Codex, Pi, or ACP agents on laptops, servers, and VMs. Myrlet (myrlet/myrlet) and Fibteq’s Myrel are separate projects.
 
 **Centralized information. Decentralized decisions. Distributed execution.**
 

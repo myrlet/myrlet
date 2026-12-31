@@ -167,7 +167,7 @@ h1, h2 {
   margin-left: -.05em;
   text-wrap: balance;
 }
-h1 { font-size: min(11.5vw, 18.5svh); line-height: .89; }
+h1 { font-size: min(10.5vw, 18.5svh); line-height: .89; }
 #agent-handoff h2 { font-size: min(6.6vw, 11svh); }
 p {
   font-size: clamp(17px, 1.32vw, 1.4375rem);
@@ -178,7 +178,22 @@ p {
   margin-top: clamp(18px, 3svh, 2.375rem);
   text-wrap: pretty;
 }
-#gather p { max-width: 36ch; margin-top: 4svh; text-wrap: balance; }
+#gather > p { max-width: 36ch; margin-top: 4svh; text-wrap: balance; }
+.developer-guide { width: 100%; margin-top: 6svh; font-size: 1rem; line-height: 1.5; }
+.developer-guide h2 { font-size: 2rem; line-height: 1.1; }
+.developer-guide h3 { font-size: 1.125rem; margin: 1.5rem 0 .375rem; }
+.developer-guide p { max-width: none; font-size: inherit; margin: 0; }
+.developer-guide h2:not(:first-child) { margin-top: 3rem; }
+.developer-guide table { border-collapse: collapse; margin-block: 1.25rem; }
+.developer-guide :is(th, td) {
+  text-align: left;
+  vertical-align: top;
+  padding-block: .75rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+.developer-guide th:first-child { width: 36%; padding-right: 1rem; }
+.developer-guide nav { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
+.developer-guide a { text-decoration: underline; text-underline-offset: .2em; }
 .caption { gap: .7em; font-size: clamp(14px, 1.06vw, 18px); margin-bottom: 2.6svh; }
 .caption::before { content: ''; width: 1.8em; height: 2px; background: var(--art); }
 .principle h2 { font-size: clamp(45px, min(6.8vw, 11svh), 130px); }
@@ -371,13 +386,13 @@ pre {
   }
   section { width: auto; margin-inline: var(--edge); padding: calc(var(--stage-height) + 16px) 0 82px; justify-content: flex-start; }
   main :is(button, a, select) { scroll-margin-block: calc(var(--stage-height) + 16px) 75px; }
-  #gather p { max-width: 42ch; }
+  #gather > p { max-width: 42ch; }
   .landing:not(.interactive) .stage { position: absolute; }
   .landing:not(.interactive)::before { display: none; }
   .landing:not(.interactive) section:not(#gather) { padding-top: var(--top); }
   h1 { font-size: clamp(58px, min(21vw, 10svh), 118px); }
   #agent-handoff h2 { font-size: clamp(42px, 13vw, 78px); }
-  p, #gather p { font-size: clamp(16px, 2.9vw, 19px); margin-top: 2.5svh; }
+  p, #gather > p { font-size: clamp(16px, 2.9vw, 19px); margin-top: 2.5svh; }
   .principle h2 { font-size: clamp(40px, min(13vw, 7.6svh), 82px); }
   .caption { margin-bottom: 1.8svh; }
   .principle .text-link { margin-top: 2svh; }
@@ -444,7 +459,7 @@ pre {
     break-inside: avoid;
   }
   .landing main section :is(h1, h2), #agent-handoff h2 { font-size: 22pt; }
-  .landing main section p, #gather p { max-width: none; font-size: 11pt; margin-top: 8pt; text-align: left; }
+  .landing main section p, #gather > p { max-width: none; font-size: 11pt; margin-top: 8pt; text-align: left; }
   .landing .prompt { width: 100%; }
   .landing main pre { font-size: 10pt; }
   .landing code { color: inherit; background: none; }
