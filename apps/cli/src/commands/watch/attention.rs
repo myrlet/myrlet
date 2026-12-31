@@ -13,7 +13,7 @@ use protocol::SpaceId;
 
 use self::wait::wait_attention;
 use super::resume::ResumeDriver;
-use super::{finish_wait, EventCursor};
+use super::EventCursor;
 use crate::output::WatchDecision;
 use crate::CliError;
 
@@ -28,27 +28,35 @@ pub(crate) async fn decision(
     space: Option<SpaceId>,
     timeout_seconds: Option<u64>,
 ) -> Result<WatchDecision, CliError> {
-    let cursor = EventCursor::default();
-    run_attention(client, space, cursor, timeout_seconds, &mut std::io::sink()).await
+    let mut resume = ResumeDriver::spawn_attention(client, None, None);
+    let mut decision = run_attention(
+        client,
+        space,
+        super::deadline(timeout_seconds),
+        &mut resume,
+        &mut std::io::sink(),
+    )
+    .await?;
+    if resume.inbox_tail.is_some() {
+        decision.inbox_cursor = None;
+    }
+    Ok(resume.decorate(decision))
 }
 
 async fn run_attention(
     client: &Client,
     space: Option<SpaceId>,
-    cursor: EventCursor,
-    timeout_seconds: Option<u64>,
+    deadline: Option<tokio::time::Instant>,
+    resume: &mut ResumeDriver,
     stderr: &mut dyn Write,
 ) -> Result<WatchDecision, CliError> {
-    let deadline = super::deadline(timeout_seconds);
-    let mut resume = ResumeDriver::spawn_attention(client, cursor.after_event, cursor.epoch);
-    let result = wait_attention(client, space, deadline, &mut resume, stderr).await;
-    super::emit_resume_diagnostic(&mut resume, stderr);
-    let decision = match result {
+    let result = wait_attention(client, space, deadline, resume, stderr).await;
+    super::emit_resume_diagnostic(resume, stderr);
+    Ok(match result {
         Ok(decision) => decision,
         Err(CliError::Timeout) => WatchDecision::timeout(Vec::new()),
         Err(error) => return Err(error),
-    };
-    Ok(resume.decorate(decision))
+    })
 }
 
 /// Attention wait: block until any high-signal Owner event is observed.
@@ -61,6 +69,10 @@ pub(super) async fn watch_attention<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
-    let result = run_attention(client, space, cursor, timeout_seconds, stderr).await;
-    finish_wait(result, Vec::new(), json, stdout).await
+    let deadline = super::deadline(timeout_seconds);
+    let mut resume = ResumeDriver::spawn_attention(client, cursor.after_event, cursor.epoch);
+    let decision = run_attention(client, space, deadline, &mut resume, stderr).await?;
+    resume
+        .finish_cli(client, deadline, decision, json, stdout)
+        .await
 }

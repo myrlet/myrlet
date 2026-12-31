@@ -436,3 +436,24 @@ async fn show_json_exposes_stored_structured_input() {
     let parsed: Value = serde_json::from_str(&stdout).expect("--json output");
     assert_eq!(parsed["task"]["task"]["input"]["marker"], marker);
 }
+
+#[tokio::test]
+async fn tree_sends_only_explicit_traversal_options() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let id = "R1DX502S605EFK24";
+    let path = format!("/v1/tasks/{id}/tree");
+    for (options, query) in [
+        (vec![], ""),
+        (vec!["--limit", "3"], "?limit=3"),
+        (
+            vec!["--direction", "ancestors", "--max-depth", "2"],
+            "?direction=ancestors&maxDepth=2",
+        ),
+    ] {
+        let mut args = vec!["tree", id];
+        args.extend(options);
+        let _ = ok_err(&args, &url).await;
+        assert_eq!(hub.all().last().unwrap().path, format!("{path}{query}"));
+    }
+}

@@ -638,3 +638,20 @@ async fn attention_watch_keeps_verifying_pending_failures_when_fleet_pages_retry
         json!([{"id": newest, "status": "failed"}])
     );
 }
+
+#[tokio::test]
+async fn quiet_attention_timeout_returns_the_known_inbox_baseline() {
+    let hub = Hub::default();
+    let old = "msg_00000000000000000000000000000022";
+    set_inbox_messages(&hub, vec![inbox_message(old, 100, "old")]);
+    let url = start(hub).await;
+    let (code, out, err) = ok_err(
+        &["--json", "watch", "--until", "attention", "--timeout", "1"],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8), "{err}");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["inboxCursor"], format!("100:{old}"));
+}

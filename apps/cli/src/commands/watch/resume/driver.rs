@@ -7,6 +7,7 @@ use protocol::HubStreamEvent;
 use tokio::time::Instant;
 
 use super::events::ResumeInterest;
+use super::inbox::ActiveInboxScan;
 use super::stream::EventResume;
 use crate::output::WatchDecision;
 use crate::CliError;
@@ -14,6 +15,8 @@ use crate::CliError;
 /// Owns the optional pump plus the one front event currently awaiting resolution.
 pub(crate) struct ResumeDriver {
     resume: Option<EventResume>,
+    /// Remaining pages for the CLI to stream into the same decision.
+    pub(crate) inbox_tail: Option<ActiveInboxScan>,
     pending: Option<HubStreamEvent>,
     /// Safe decision position held while acknowledged work (for example a slow Chat scan)
     /// is still unfinished; decoration reports this instead of advancing across the gap.
@@ -31,6 +34,7 @@ impl ResumeDriver {
             resume: after_event
                 .map(|seq| EventResume::spawn(client.clone(), Some(seq), epoch, interest)),
             pending: None,
+            inbox_tail: None,
             held: None,
         }
     }
@@ -50,6 +54,7 @@ impl ResumeDriver {
                 ResumeInterest::Attention,
             )),
             pending: None,
+            inbox_tail: None,
             held: None,
         }
     }

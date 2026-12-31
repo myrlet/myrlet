@@ -700,3 +700,75 @@ async fn any_resume_coalesces_settlements_and_stops_before_an_intervening_inbox_
     assert_eq!(decision["messages"][0]["id"], message);
     assert_eq!(decision["eventSeq"], 9);
 }
+
+#[tokio::test]
+async fn inbox_replay_resumes_after_a_cross_batch_deadline_without_gaps() {
+    for mode in ["attention", "any"] {
+        let hub = Hub::default();
+        set_inbox_messages(
+            &hub,
+            (1..=651)
+                .rev()
+                .map(|i| inbox_message(&format!("msg_{i:032x}"), i, "notice"))
+                .collect(),
+        );
+        *hub.inbox_page_size.lock().unwrap() = Some(37);
+        set_event_frames(
+            &hub,
+            vec![json!({
+                "kind": "inbox.changed",
+                "createdAtMs": 1,
+                "payload": {},
+                "eventSeq": 6,
+                "epochId": "epoch-pages",
+            })],
+        );
+        let url = start(hub.clone()).await;
+        // The deadline allows several batches but cannot cover all 18+ pages.
+        set_inbox_page_delay(&hub, Duration::from_millis(100));
+        let partial = resume_decision(&url, "5", mode, "1").await;
+        let prefix = partial["messages"].as_array().unwrap();
+        assert!(
+            (100..651).contains(&prefix.len()),
+            "{mode}: {}",
+            prefix.len()
+        );
+        assert_eq!(partial["eventSeq"], 5);
+        assert!(partial.get("inboxCursor").is_none());
+
+        set_inbox_page_delay(&hub, Duration::ZERO);
+        let cursor = partial["eventSeq"].to_string();
+        let decision = resume_decision(&url, &cursor, mode, "5").await;
+        let messages = decision["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 651);
+        assert_eq!(prefix, &messages[..prefix.len()]);
+        for (offset, message) in messages.iter().enumerate() {
+            assert_eq!(message["id"], format!("msg_{:032x}", 651 - offset));
+        }
+        assert_eq!(decision["eventSeq"], 6);
+        assert_eq!(decision["inboxCursor"], format!("651:msg_{:032x}", 651));
+    }
+}
+
+#[tokio::test]
+async fn saturated_attention_stream_warns_without_skipping_pending_events() {
+    let hub = Hub::default();
+    set_status(&hub, FIRST_FAILURE, "failed");
+    set_terminal_at_ms(&hub, FIRST_FAILURE, 70);
+    set_stats_delay(&hub, Duration::from_millis(200));
+    let mut frames: Vec<_> = (6..310)
+        .map(|seq| failed_settlement_frame(FIRST_FAILURE, 70, seq, "epoch-full"))
+        .collect();
+    frames.push(json!({
+        "kind": "resyncRequired",
+        "eventSeq": 310,
+        "epochId": "epoch-full",
+        "createdAtMs": 71,
+        "payload": {},
+    }));
+    set_event_frames(&hub, frames);
+    let url = start(hub).await;
+    let decision = next_failure(&url, "5", "4", FIRST_FAILURE).await;
+    assert_eq!(decision["resyncRequired"], true);
+    assert_eq!(decision["eventSeq"], 6);
+}

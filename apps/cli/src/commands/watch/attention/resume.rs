@@ -3,7 +3,6 @@
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{is_inbox_attention, InboxMessage};
 
 use super::super::attention_chat::ChatWatch;
 use super::super::poll_end;
@@ -26,7 +25,7 @@ pub(crate) async fn resume_attention_step(
     loop {
         // A confirmed match stops replay at that event until one bounded Chat poll has run
         // after the latest arm; later independent events stay queued for the next wait.
-        if state.has_pending_match() {
+        if state.has_pending_match() || resume.inbox_tail.is_some() {
             return Ok(finalize_pending_attention(state, resume, chats));
         }
         let Some(event) = resume.front_event() else {
@@ -126,30 +125,18 @@ pub(crate) async fn resume_attention_step(
                             Some(partial),
                         )));
                     }
-                    InboxScanStep::BudgetReached(messages) => {
-                        state.add_confirmed(messages);
-                        resume.hold_cursor();
-                        let chat_mentions = chats
-                            .take_confirmed_mentions()
-                            .into_iter()
-                            .map(WatchChatMention::from)
-                            .collect();
-                        let terminals = std::mem::take(&mut state.pending_terminals);
-                        let workers = std::mem::take(&mut state.pending_workers);
-                        return Ok(Some(resume_attention_decision(
-                            state,
-                            terminals,
-                            chat_mentions,
-                            workers,
-                            Some(Vec::new()),
-                        )));
+                    InboxScanStep::Batch(batch) => {
+                        resume.inbox_tail = state.inbox_scan.take();
+                        state.add_confirmed(batch);
+                        if chats.has_pending_resume() {
+                            resume.hold_cursor();
+                        }
+                        return Ok(finalize_pending_attention(state, resume, chats));
                     }
                     InboxScanStep::Complete(messages) => {
                         state.completed_scan =
                             state.inbox_scan.as_ref().map(ActiveInboxScan::coverage);
-                        let matched: Vec<InboxMessage> =
-                            messages.into_iter().filter(is_inbox_attention).collect();
-                        state.add_confirmed(matched);
+                        state.add_confirmed(messages);
                         if chats.has_pending_resume() {
                             resume.hold_cursor();
                         }

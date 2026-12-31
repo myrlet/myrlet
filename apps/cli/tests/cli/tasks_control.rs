@@ -740,3 +740,37 @@ async fn append_wait_flags_are_task_only() {
     }
     assert!(hub.all().is_empty(), "usage errors never reach the Hub");
 }
+
+#[tokio::test]
+async fn append_wait_distinguishes_refusal_from_ambiguous_proxy_failure() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for (status, error, outcome) in [
+        (403, "Forbidden", "rejected"),
+        (408, "RequestTimeout", "uncertain"),
+        (503, "ProxyError", "uncertain"),
+    ] {
+        hub.script_http_error(
+            "POST",
+            "/v1/tasks/R1DX502S605EFK24/control",
+            status,
+            json!({"error":error, "message":"control failed"}),
+        );
+        let (code, out, err) = ok_err(
+            &[
+                "--json",
+                "append",
+                "R1DX502S605EFK24",
+                "--message",
+                "hello",
+                "--wait",
+            ],
+            &url,
+        )
+        .await;
+        assert_eq!(code, ExitCode::from(1), "{err}");
+        let receipt: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(receipt["outcome"], outcome);
+        assert_eq!(err.contains("uncertain"), outcome == "uncertain");
+    }
+}
