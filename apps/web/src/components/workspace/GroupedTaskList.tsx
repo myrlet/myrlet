@@ -138,6 +138,11 @@ export default function GroupedTaskList(props: Props) {
   const setSlots = useWorkspaceStore(s => s.setSlotsOpen);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
+  const search = useRef<HTMLInputElement>(null);
+  function clearFilter() {
+    setQuery("");
+    search.current?.focus();
+  }
   return <section className="grouped-tasks" aria-label="Task groups" data-group={group}>
     <div className="grouped-toolbar">
       <span>Group by:</span>
@@ -146,6 +151,7 @@ export default function GroupedTaskList(props: Props) {
         <label className="grouped-search">
           <Search size={13} aria-hidden />
           <input
+            ref={search}
             type="search"
             value={query}
             onChange={e => setQuery(e.target.value)}
@@ -153,7 +159,7 @@ export default function GroupedTaskList(props: Props) {
             aria-label="Filter list tasks"
           />
           {query && (
-            <button type="button" className="grouped-search-clear" aria-label="Clear filter" onClick={() => setQuery("")}>
+            <button type="button" className="grouped-search-clear" aria-label="Clear filter" onClick={clearFilter}>
               <X size={12} aria-hidden />
             </button>
           )}
@@ -168,7 +174,7 @@ export default function GroupedTaskList(props: Props) {
       <Suspense fallback={<div className="surface-loading" role="status">Loading slots…</div>}>
         <Slots {...props} />
       </Suspense>
-    ) : <TaskRows {...props} group={group} filterQuery={deferredQuery} onClearFilter={() => setQuery("")} />}
+    ) : <TaskRows {...props} group={group} filterQuery={deferredQuery} onClearFilter={clearFilter} />}
   </section>;
 }
 
@@ -195,6 +201,7 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group, filterQuery, onC
     });
   }, [tasks, filterQuery, workerById]);
   const { groups, order } = useMemo(() => groupedTasks(filteredTasks, group, workerById), [filteredTasks, group, workerById]);
+  const selectRow = useCallback((id: string) => onSelectTask(id, order), [onSelectTask, order]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const list = useRef<HTMLDivElement>(null);
   const focused = useRef<{ row: HTMLButtonElement; top: number; index: number } | null>(null);
@@ -248,7 +255,6 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group, filterQuery, onC
     standaloneHistoryCount={tasks.length} historyTitle="No unarchived Tasks in this list" />;
 
   const activeId = selectedTaskId ?? readingId;
-  const selectRow = useCallback((id: string) => onSelectTask(id, order), [onSelectTask, order]);
 
   return <div className="grouped-body" ref={list} onKeyDown={move}
     onFocus={({ target }) => {
@@ -316,8 +322,9 @@ const GroupedTaskRow = memo(function GroupedTaskRow({
   onSelect: (id: string) => void;
 }) {
   const facts = useTaskCardFact(task.id);
-  const tags = facts && facts.updatedAtMs >= task.updatedAtMs
-    ? facts.tags.filter(tag => !task.role || tag !== `role:${task.role}`) : null;
+  const current = facts && facts.updatedAtMs >= task.updatedAtMs ? facts : null;
+  const tags = current?.tags.filter(tag => !task.role || tag !== `role:${task.role}`);
+  const failedRun = task.status === "finished" && current?.failed;
   const worker = workerPresentation(task, workerById, null);
   const title = task.title || task.id;
   const status = TASK_STATUS_META[task.status].label;
@@ -340,7 +347,7 @@ const GroupedTaskRow = memo(function GroupedTaskRow({
   return <button className="grouped-task-row grouped-grid" type="button" ref={observeCard}
     data-status={task.status} data-salience={taskSalience(task.status)}
     data-task-id={task.id} data-selected={selected || undefined}
-    aria-label={`${title} — ${status} · ${worker.label}${task.role ? ` · ${task.role}` : ""}`}
+    aria-label={`${title} — ${status}${failedRun ? " · Failed run" : ""} · ${worker.label}${task.role ? ` · ${task.role}` : ""}`}
     aria-description={tags?.length ? `Tags: ${tags.join(", ")}` : undefined}
     onClick={() => onSelect(task.id)}>
     {group === "status" ? (
@@ -349,6 +356,7 @@ const GroupedTaskRow = memo(function GroupedTaskRow({
       </span>
     ) : <TaskCardStatus state={task.status} />}
     <span className="grouped-identity">
+      {failedRun && <span className="shrink-0 text-(color:--status-failed-fg)">Failed run</span>}
       <span className="grouped-title truncate" title={title}>{title}</span>
       {tags?.length ? <span className="grouped-tag truncate" title={tags.join(", ")}>{tags[0]}{tags.length > 1 && ` +${tags.length - 1}`}</span> : null}
     </span>
@@ -358,7 +366,7 @@ const GroupedTaskRow = memo(function GroupedTaskRow({
     <span className="grouped-model truncate" title={rawModel ?? undefined}>{modelLabel ?? "—"}</span>
     <span className="grouped-output truncate" data-kind={facts?.links.length ? "link" : undefined} title={outputTitle}>{outputLabel ?? "—"}</span>
     <span className="grouped-rounds">{formatCount(task.rounds.observed)}</span>
-    <span className="grouped-tokens" title={tokenTitle(usage)}>{totalTokens != null ? formatCompactTokens(totalTokens) : "—"}</span>
+    <span className="grouped-tokens truncate" title={tokenTitle(usage)}>{totalTokens != null ? formatCompactTokens(totalTokens) : "—"}</span>
     <span className="grouped-active">{task.status === "running" ? <ActiveTime task={task} /> : formatActiveTime(task.rounds)}</span>
     <time className="truncate" title={formatTimestamp(task.updatedAtMs)}>{formatCompactDateTime(task.updatedAtMs)}</time>
   </button>;

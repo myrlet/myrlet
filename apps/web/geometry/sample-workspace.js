@@ -84,6 +84,10 @@ export function workspace(count, sample) {
     tasks.push(running('stage-run', { title: 'Staging smoke test', spaceId: 'other', rounds: stats, slotId: 'slot-2' }));
   }
   if (sample === 'preview') tasks[0].title = 'Review release packages';
+  if (sample === 'attention') {
+    for (let i = 1; i <= 4; i++) tasks.push({ ...finished, id: `failed-${i}`, rootTaskId: `failed-${i}`,
+      title: `Check platform ${i}`, handle: `platform-verification-${i}` });
+  }
   if (sample === 'board') tasks.splice(0, tasks.length, ...large);
   const records = new Map(tasks.map(task => [task.id, makeTaskRecord(task.id, {
     ...task, task: {
@@ -95,6 +99,14 @@ export function workspace(count, sample) {
       artifacts: [content?.file ?? artifact.file],
     }),
   })]));
+  if (sample === 'attention') {
+    for (const record of records.values()) {
+      if (!record.id.startsWith('failed-')) continue;
+      record.run = { executorKind: 'codex', model: null, sessionId: null, startedAtMs: record.createdAtMs,
+        endedAtMs: record.finishedAtMs, endOutcome: 'failed' };
+      record.deliverable = makeDeliverable();
+    }
+  }
   if (sample === 'preview') {
     records.get('job0').deliverable.artifacts.push(...previews.map(row => row.file));
   }

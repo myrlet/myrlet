@@ -1,6 +1,6 @@
 // Workspace shell flows: topology, lanes, settings, chat, documents and inbox.
 
-await flow('home', 'topology active indicators handoff history', async check => {
+await flow('home', 'topology active indicators handoff history attention', async check => {
   await load();
   const filter = button('Filter Tasks');
   await check('topology', { typography: '.dock-badge', panel: stage, hit: [filter, '.space-picker-trigger', button('Inbox')], cards: 6,
@@ -53,6 +53,14 @@ await flow('home', 'topology active indicators handoff history', async check => 
   await ready('.history-preview');
   await check('history', { panel: '.history-preview', hit: '.history-preview-toggle', motion: '.history-preview' },
     () => document.querySelector('.history-preview').innerText.includes('Platform checks passed'), '.history-preview missing result');
+  await load('attention');
+  if (compact) await btn('Return to canvas');
+  await ready('.attention-more');
+  await check('attention', { panel: '.atlas-cluster-row', hit: '.atlas-cluster-row > button' }, () => {
+    const strip = document.querySelector('.signal-strip.attention').getBoundingClientRect();
+    const tools = document.querySelector('.atlas-cluster-row').getBoundingClientRect();
+    return strip.bottom <= tools.top || strip.left >= tools.right;
+  }, 'Needs attention overlaps the camera controls');
 });
 
 await flow('lanes', 'worker staging timeline cursor hover backTab fleet', async check => {

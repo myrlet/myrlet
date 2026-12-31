@@ -83,7 +83,24 @@
   height: auto;
   min-height: var(--workbench-control-min);
 }
-.signal-strip.attention { height: auto; }
+/* Keep the strip beside the camera controls on wide canvases. On narrow
+   canvases let it flow below the header, clear of the map and wrapping tools. */
+.signal-strip.attention { max-width: 50%; }
+@media (max-width: 1024px) {
+  .workspace-root:not([data-drawer-open]):has(.signal-strip.attention) {
+    & .workspace-notice-stack { position: relative; flex: none; }
+    & .workspace-stage { --dock-clear: 0px; }
+  }
+  .signal-strip.attention {
+    position: static;
+    max-width: 100%;
+    width: 100%;
+    border-radius: 0;
+    border-width: 0 0 1px;
+    box-shadow: none;
+    padding-block: 0;
+  }
+}
 
 .workspace-notices:not(:empty) ~ .signal-strip.attention,
 .workspace-logout-error ~ .signal-strip.attention { position: static; transform: none; }

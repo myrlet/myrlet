@@ -7,7 +7,7 @@ export const ZOOM_RATIOS = [0.9, 1.1, 1.25];
 export const LONG_GROUP = 'long';
 
 export const GROUPS = [
-  { name: 'home', scenes: ['topology', 'active', 'indicators', 'handoff', 'history'] },
+  { name: 'home', scenes: ['topology', 'active', 'indicators', 'handoff', 'history', 'attention'] },
   { name: 'lanes', scenes: ['worker', 'staging', 'timeline', 'cursor', 'hover', 'backTab', 'fleet'] },
   { name: 'metrics', scenes: ['open', 'wall', 'rounds', 'rework', 'efficiency', 'capacity', 'return'] },
   { name: 'settings', scenes: ['disconnect', 'roles', 'tags', 'prompt', 'draft'] },
