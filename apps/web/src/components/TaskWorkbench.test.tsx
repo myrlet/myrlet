@@ -92,7 +92,7 @@ describe("Floating workbench", () => {
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
     expect(screen.queryByText("Recent activity")).toBeNull();
     fireEvent.keyDown(dialog, { key: "j" });
-    expect(screen.getByText("No deliverable captured yet.")).toBeTruthy();
+    expect(screen.getByText("No deliverable was captured.")).toBeTruthy();
     expect(screen.getByText("2 / 2")).toBeTruthy();
     expect(dialog.querySelector(".bench-current-task")?.textContent).toBe("Finished · Task two");
     expect(screen.queryByRole("tab", {name:"JSON"})).toBeNull();
@@ -121,6 +121,19 @@ describe("Floating workbench", () => {
     fireEvent.keyDown(dialog, { key: "j" });
     expect(screen.getByText("Active time").nextElementSibling?.textContent).toBe("1m");
     expect(screen.getByText("Duration").nextElementSibling?.textContent).toBe("1m 30s");
+  });
+
+  it("shows a failed native run without changing Finished or inferring an outcome for the next task", () => {
+    const dialog = open(makeTaskRecord("broken", {
+      status: "finished", activityCount: 2, rounds: emptyRoundStats({ observed: 1, settled: 1 }),
+      run: { executorKind: "codex", model: null, sessionId: null, startedAtMs: 1, endedAtMs: 2, endOutcome: "failed" },
+    }), makeTaskRecord("unknown", { status: "finished" }));
+    expect(dialog.querySelector(".bench-facts")?.textContent).toMatch(/Finished.*Failed run/);
+    expect(screen.getByText("No deliverable was captured.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All activity" }));
+    expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
+    fireEvent.keyDown(dialog, { key: "j" });
+    expect(screen.queryByText("Failed run")).toBeNull();
   });
 
   it("keeps terminal diagnostics in Overview and tool logs in Activity", () => {

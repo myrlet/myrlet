@@ -113,6 +113,8 @@ export function ContextIdentity({
       <h2 title={m.title}>{m.title}</h2>
       <div className="bench-facts">
         <TaskStatusBadge state={m.status} />
+        {task.status === "finished" && task.run?.endOutcome === "failed" &&
+          <span className="text-(color:--status-failed-fg)">Failed run</span>}
         <PriorityMark priority={m.priority} />
         {task.task.sourceTaskId && <button type="button" className="bench-copy" onClick={() => onSelect(task.task.sourceTaskId!)} title={task.task.sourceTaskId}>
           Retry of #{task.task.sourceTaskId.slice(-6)}
