@@ -1,6 +1,8 @@
-# Security Operations
+# How do I isolate Myrlet Workers?
 
-By the end of this guide you will have applied the operational controls around a deployment: isolated Workers, separate data roots, protected Admin credentials, verified TLS, safe file permissions, and reviewed trust gates. The authorization model, credential rules, transport enforcement, and explicit no-sandbox boundary are owned by [Authorization, Worker trust, and security](../architecture/authorization.md). This guide tells you what to do; it does not restate the normative rules.
+Run each Myrlet Worker in a dedicated VM or container and grant access only to the repositories, mounts, network routes, and credentials its Tasks need. Myrlet provides no sandbox, so every Harness inherits the Worker account’s access.
+
+Use separate data roots, protect Admin credentials, verify TLS, restrict file permissions, and review trust gates. The authorization model, credential rules, transport enforcement, and explicit no-sandbox boundary are owned by [Authorization, Worker trust, and security](../architecture/authorization.md). This guide tells you what to do; it does not restate the normative rules.
 
 ## Isolate every Worker
 

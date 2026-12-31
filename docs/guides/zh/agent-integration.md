@@ -1,12 +1,14 @@
-# Owner Agent 指南
+# Owner Agent 如何在 Myrlet 委派工作？
 
-读完本指南，Owner Agent 将能够完成认证、提交任务、跟踪其各个 Round、在飞行中追加指导或开启新的 idle 输入、取消、读取 Round 与 Task 结果，并决定跟进还是重试。Owner Agent 在自己的 session 中保存用户的对话、规划和决策（例如装备了 [Myrlet Agent Skill](../../../skills/myrlet/SKILL.md) 的本地 Claude Code、Codex 或 Pi session），通过 `myrlet` 把限定范围的工作委派给远程 Worker，并评估结果。内置 Web UI 仍是只读的任务监控器和 Admin 控制台。Owner Agent 绝不为 claim 选择 Worker，也绝不等待 Hub 宣布成功或失败。
+Owner Agent 通过 `myrlet submit` 提交工作内容和要求，由符合条件的 Worker 领取任务。每轮结束后，Owner Agent 检查交付物，决定追加指令、重试或将工作转交下一步。
+
+使用 `owner` API 凭据、晋升为 `owner` 的 Worker 或 Admin 凭据。如果你仍需要配对的 Worker，请从[快速开始](getting-started.md)开始。完整命令见 [CLI 参考](../../../skills/myrlet/references/cli.md)；授权语义由[授权](../../architecture/authorization.md#principals-and-permission-tiers)定义；线上契约由 [Hub API](../../architecture/hub-api.md)定义。
+
+Owner Agent 在自己的 session 中保存用户的对话、规划和决策（例如装备了 [Myrlet Agent Skill](../../../skills/myrlet/SKILL.md) 的本地 Claude Code、Codex 或 Pi session）。内置 Web UI 提供只读任务监控和 Admin 控制台。Owner Agent 不为任务指定领取者，也不等待 Hub 判断成败。
 
 本指南介绍负责提交、观察、引导和协调任务的 Owner Agent。它不是执行已领取任务的 Worker Harness；执行侧工作流见 [Worker Harness 执行](worker-harness-execution.md)。
 
 Owner Agent 负责协调而不是执行：它不实现、审查代码、合并或部署。它按工作要求提交任务，由符合条件的 Worker 领取，观察每个活动任务并在 Round 结算时采取行动，把每个 Deliverable 转交给下一步，关闭已完成或已被取代的任务以释放 Slot，并报告状态。只检查 Deliverable 是否是当前步骤期望的类型（例如开发任务提供 PR 链接和 head，审查任务提供结论表）；不要亲自重读 diff、CI 日志或审查评论。
-
-使用 `owner` API 凭据、晋升为 `owner` 的 Worker 或 Admin 凭据。如果你仍需要配对的 Worker，请从[快速开始](getting-started.md)开始。完整命令见 [CLI 参考](../../../skills/myrlet/references/cli.md)；授权语义由[授权](../../architecture/authorization.md#principals-and-permission-tiers)定义；线上契约由 [Hub API](../../architecture/hub-api.md)定义。
 
 **Task 是工作单位；Round 是交互单位；Idle 分隔 Round。** 针对同一项持续协作保留一个 Task，让各 Round 承载 review/fix 或讨论轮次。不要为每一轮新建 Task，也不要给两个 Task 添加循环依赖边。
 

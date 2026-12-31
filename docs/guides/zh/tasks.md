@@ -1,12 +1,12 @@
-# Task 工作流
+# 如何在同一 Myrlet 任务中继续多轮工作？
 
-本指南跟随一个任务从创建到留下结果的全过程。你会创建草稿、释放它、让 Worker 领取并执行、跟踪它的各个 Round、读取每个 Round Result 和 Task Result，然后决定接受结果、追加指导开启下一个 Round，还是重试。后面的章节再介绍 bundle、编辑、取消、实时控制以及如何读取状态。
+提交 Myrlet 任务时指定 `--completion-policy manual`，等任务进入 `idle` 状态。用 `myrlet append` 向同一任务 ID 发送新指令，在原生 Session 中开启下一轮，全部完成后用 `myrlet close` 关闭任务。
+
+使用 `owner` API 凭据、`owner` 层级 Worker 或 Admin 管理任务。只需全局观察时使用 `readonly`。参见 [Owner Agent 指南](agent-integration.md#身份认证)。
 
 Myrlet 以 CLI 为主：这些命令通常由你自己的编码 Harness 以 Owner Agent 身份运行，Web 界面中的任务工作区只供查看。规范的 Task 与 Round 模型见[任务模型](../../architecture/task-model.md)；完整的命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
 
 **Task 是工作单位；Round 是交互单位；Idle 分隔 Round。** 一个 Task 在多个 Round 之间保留其 ID、所有权、依赖、claim、Slot 和实时原生执行。Round 是一段连续的实际工作时间，从 1 开始编号。相邻两个 Round 之间必须有 Worker 实际观测到的 Idle 边界；没有 Idle 分隔的连续跟进输入属于同一个 Round。被拒绝的输入不会创建 Round。
-
-使用 `owner` API 凭据、`owner` 层级 Worker 或 Admin 管理任务。只需全局观察时使用 `readonly`。参见 [Owner Agent 指南](agent-integration.md#身份认证)。
 
 ## 创建草稿并手动触发
 
@@ -294,7 +294,12 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 - `rejected` 表示输入未被接受或保留用于执行，但不能证明没有任何内容到达 Harness：原生 Steer 可能在 Worker 拒绝前已经发出（例如 `noActiveTurn`）。`unsupported` 和 `unavailable` 保证没有向原生 Harness 发送任何内容（例如不支持的 Harness 版本或 Worker 离线）；原生 Steer 被拒会报告为 `rejected`（`nativeRejected`）。没有投递模式字段，也没有模式选择。
 - `uncertain` 表示在超时或断开前无法确认投递或消费，Myrlet 绝不会自动重试。用相同的 `--request-id` 重复命令，以便 Worker 返回任何已记录的答案，而不会把消息应用两次。CLI 只会对已证实的未投递结果（`controlBusy`、`workerOffline`、HTTP 503）在较短的有界窗口内以相同的 request ID 和请求体重试。
 
-`pause <task-id>` 发送 `interrupt`：在支持时停止当前原生轮次，以 `interrupted` 结算该 Round，只有观测到原生中断证据（对 Claude Code 还包括已撤回排队输入的成功中断回执）并完成持久结算后才回答 `accepted`，并保留 claim、Slot 与会话使任务保持实时 `idle`；已经空闲的任务是幂等成功。暂停/中断与 Close 沿用各自独立的控制契约，不会因 Round 结算门禁而变成进程排空屏障。缺少所需能力的旧版 Claude Code 会返回 `unsupported`。使用 `append` 恢复。没有持久化的 paused 状态。如果整体方向正确，只是要补充约束、缩减范围或增加一轮审查/修复，请使用 `append`。在已按 `interrupted` 结算的空闲 auto 任务上，被拒绝或已处理的 append 会让任务保持实时 idle，直到显式 Append、Close、Cancel 或终止条件发生。长时间运行的任务如果走错了方向，立即 `cancel` 它，用 `show` 与 `activity` 检查已捕获的 Round、结果和 Activity，然后用 `--source-task-id` 提交一个干净的后继 Task。新的 Harness-backed Task 总是启动全新 Session；append 绝不恢复另一个任务的 Session。词汇与规则由 [Worker 协议 — 实时 Harness 控制](../../architecture/worker-protocol.md#live-harness-control)和 [Harness 集成 — 交互式执行](../../architecture/harness-integration.md#interactive-execution)定义。
+- **暂停** — `pause <task-id>` 发送 `interrupt`，停止当前原生轮次，以 `interrupted` 结算 Round，并保留 claim、Slot 和 Session。任务回到 `idle`，没有持久化的 paused 状态。对已空闲的任务重复暂停也会成功。
+- **确认中断** — Worker 只有在取得原生中断证据并持久化结算后才返回 `accepted`。Claude Code 还需成功的中断回执，确认已撤回排队输入。缺少所需能力的旧版本返回 `unsupported`。
+- **继续** — 用 `append` 恢复工作、补充约束、缩减范围或再做一轮审查和修复。若 auto 任务因中断而空闲，被拒绝或已处理的 append 会让任务保持实时 `idle`，直到显式 Append、Close、Cancel 或触发终止条件。
+- **取消并重新开始** — 如果长时间运行的任务走错了方向，立即用 `cancel` 取消，用 `show` 和 `activity` 检查已记录的 Round、结果和 Activity，再用 `--source-task-id` 提交后继任务。新的 Harness 任务总是启动全新 Session，`append` 无法恢复其他任务的 Session。
+
+暂停和 Close 各有独立的控制契约。Round 结算门禁不会要求这两项操作等待所有进程退出。词汇与规则由 [Worker 协议 — 实时 Harness 控制](../../architecture/worker-protocol.md#live-harness-control)和 [Harness 集成 — 交互式执行](../../architecture/harness-integration.md#interactive-execution)定义。
 
 ### 手动结束与优雅关闭
 
@@ -306,7 +311,13 @@ myrlet --json append '<task-id>' --message '处理 review 意见。'
 myrlet --json close '<task-id>'
 ```
 
-创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex`、`pi` 和 `acp`；省略时为 `auto`）在每个 Round 结算后保留原 Harness 和 Slot。再次 `append` 会在同一个原生 Session 中作为下一个 Round 运行，之后又回到 `idle`。有权限的 `myrlet close '<task-id>'` 会把任务移到 `closing`：当前 Round 与已接受的后续消息执行完毕，新的 append 被拒绝，打开的 Round 以 `closed` 原因结算，Worker 走正常的清理和 Finish 流程。关闭锁定时已接受但尚未开始的提示仍会在 `closing` 中运行并随后结算，而不会被丢弃。采用 `auto` 时，中断后任务进入 `idle` 并保留 Slot，直到下次正常结算时自动关闭。Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
+- **手动结束** — 创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex`、`pi` 和 `acp`；省略时为 `auto`）在每个 Round 结算后保留原 Harness 和 Slot。
+- **继续** — 再次 `append` 会在同一个原生 Session 中作为下一个 Round 运行，之后又回到 `idle`。
+- **关闭** — 有权限的 `myrlet close '<task-id>'` 会把任务移到 `closing`：当前 Round、已接受的 Steer 与排队的后续消息执行完毕，新的 append 被拒绝，打开的 Round 以 `closed` 原因结算，Worker 走正常的清理和 Finish 流程。关闭锁定时已接受但尚未开始的提示仍会在 `closing` 中运行并随后结算，而不会被丢弃。
+- **自动结束** — 采用 `auto` 时，中断后任务进入 `idle` 并保留 Slot，直到下次正常结算时自动关闭。
+- **取消与超时** — Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。
+
+不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
 
 ## 读取 Round Progress、Round Result 与 Task Result
 

@@ -1,12 +1,12 @@
-# Task Workflow
+# How do I continue a Myrlet task across rounds?
 
-This guide follows one Task from creation to a recorded outcome. You will create a draft, release it, let a Worker claim it, follow its Rounds, read each Round Result and the Task Result, and decide whether to accept the work, send a further instruction that starts another Round, or retry. Later sections cover bundles, edits, cancellation, live control, and how to read status.
+Submit a Myrlet Task with `--completion-policy manual` and wait for it to become `idle`. Use `myrlet append` with the same Task ID and a new instruction to start the next Round in the same native Session, then run `myrlet close` when the work is complete.
+
+Manage Tasks with an `owner` API credential, an `owner`-tier Worker or Admin. For global observation only, use `readonly`. See [Owner Agent guide](agent-integration.md#authenticate).
 
 Myrlet is CLI-first: these commands are usually run by your own coding Harness acting as the Owner Agent, while the Web UI’s Task workspace is read-only. The normative Task and Round model is owned by the [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
 **Task is the unit of work; Round is the unit of interaction; Idle separates Rounds.** A Task keeps its ID, ownership, dependencies, claim, Slot, and live native execution across Rounds. A Round is one contiguous interval of actual work, numbered from 1. Two successive Rounds are separated by a real Worker-observed Idle boundary; running Steers without an intervening Idle stay in the same Round. A rejected input creates no Round.
-
-Manage Tasks with an `owner` API credential, an `owner`-tier Worker or Admin. For global observation only, use `readonly`. See [Owner Agent guide](agent-integration.md#authenticate).
 
 ## Create a draft and trigger it manually
 
@@ -298,7 +298,12 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 - `rejected` means the input was not accepted or retained for execution, but it does not prove nothing reached the Harness: a native Steer may already have been transmitted before rejection (for example `noActiveTurn`). `unsupported` and `unavailable` guarantee nothing was sent natively (for example an unsupported Harness version or an offline Worker); a native Steer refusal is reported as `rejected` (`nativeRejected`). There is no delivery-mode field and no mode choice.
 - `uncertain` means delivery or consumption could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice. The CLI automatically retries only proven non-delivery (`controlBusy`, `workerOffline`, HTTP 503) for a short bounded window with the same request ID and body.
 
-`pause <task-id>` sends `interrupt`: it stops the active native turn where supported, settles the Round with reason `interrupted`, answers `accepted` only after native interrupted evidence (and, for Claude Code, a successful interrupt receipt that withdrew queued input) and durable settlement, and keeps the Task live `idle` with its claim, Slot, and Session; an already-idle Task is an idempotent success. Pause/Interrupt and Close keep their existing independent control contracts and are not expanded into process-drain barriers by the Round settlement gate. Older Claude Code versions without the required capabilities report `unsupported`. Resume with `append`. There is no durable paused status. Use `append` when the overall direction is sound and you only want to add a constraint, trim scope, or run a review/fix pass. A rejected or handled append on an Auto Task that settled interrupted stays live idle until an explicit Append, Close, Cancel, or termination condition. When a long-running Task has taken the wrong direction, `cancel` it immediately, inspect the already-captured Rounds, results, and Activity with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; append never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
+- **Pause** — `pause <task-id>` sends `interrupt`, stops the active native turn where supported, and settles the Round as `interrupted`. The Task returns to `idle` with its claim, Slot, and Session. There is no durable paused status. Pausing an idle Task succeeds idempotently.
+- **Confirm interruption** — The Worker returns `accepted` only after native evidence of interruption and durable settlement. Claude Code also requires a successful interrupt receipt confirming withdrawal of queued input. Older versions without these capabilities return `unsupported`.
+- **Resume** — Use `append` to resume work, add a constraint, trim scope, or run another review or fix pass. A rejected or handled append on an interrupted Auto Task leaves it live and `idle` until an explicit Append, Close, Cancel, or termination condition.
+- **Cancel and restart** — If a long-running Task has gone in the wrong direction, use `cancel` immediately. Inspect captured Rounds, results, and Activity with `show` and `activity`, then submit a follow-up with `--source-task-id`. A new Harness-backed Task starts a fresh Session. Append never restores another Task's Session.
+
+Pause and Close have independent control contracts. The Round settlement gate does not require either operation to wait for all processes to exit. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 
 ### Manual completion and graceful Close
 
@@ -310,7 +315,13 @@ myrlet --json append '<task-id>' --message 'Address the review comments.'
 myrlet --json close '<task-id>'
 ```
 
-A Task created with `execution.completionPolicy: "manual"` (supported by `claude`, `codex`, `pi`, and `acp`; omitted means `auto`) keeps its live Harness and Slot after each settled Round. Append a further instruction to run it as the next Round in the same native Session, then leave it `idle` again. An authorized `myrlet close '<task-id>'` moves the Task to `closing`: the current Round and already accepted Steers or queued continuations finish, new appends are rejected, the open Round settles with reason `closed`, and the Worker performs its normal cleanup and Finish. An accepted prompt that has not started when Close is latched still runs inside `closing`, then settles, rather than being dropped. With `auto`, an interrupted Task stays `idle` and retains its Slot. It closes automatically on the next ordinary Round settlement. Cancel stays immediate; the configured whole-execution timeout includes idle and drain and is never reset by Append. No Task creation UI exists. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
+- **Manual completion** — A Task created with `execution.completionPolicy: "manual"` (supported by `claude`, `codex`, `pi`, and `acp`; omitted means `auto`) keeps its live Harness and Slot after each settled Round.
+- **Resume** — Append a further instruction to run it as the next Round in the same native Session, then leave it `idle` again.
+- **Close** — An authorized `myrlet close '<task-id>'` moves the Task to `closing`: the current Round and already accepted Steers or queued continuations finish, new appends are rejected, the open Round settles with reason `closed`, and the Worker performs its normal cleanup and Finish. An accepted prompt that has not started when Close is latched still runs inside `closing`, then settles, rather than being dropped.
+- **Automatic completion** — With `auto`, an interrupted Task stays `idle` and retains its Slot. It closes automatically on the next ordinary Round settlement.
+- **Cancellation and timeout** — Cancel stays immediate; the configured whole-execution timeout includes idle and drain and is never reset by Append.
+
+No Task creation UI exists. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
 
 ## Read Round Progress, Round Result, and the Task Result
 
