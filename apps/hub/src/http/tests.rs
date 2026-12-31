@@ -419,7 +419,8 @@ const WATCH: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"
 #[tokio::test]
 async fn mcp_watch_does_not_hold_the_command_permit_while_waiting() {
     use axum::extract::State;
-    let (state, headers, _) = mcp_admin().await;
+    let (state, headers, credential) = mcp_admin().await;
+    let streams = state.stream_permits.available_permits();
     let _other = state
         .command_permits
         .try_acquire_many((state.command_permits.available_permits() - 1) as u32)
@@ -432,7 +433,10 @@ async fn mcp_watch_does_not_hold_the_command_permit_while_waiting() {
     let waiting = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let pending = futures::poll!(&mut watch).is_pending();
-            if pending && state.command_permits.available_permits() == 1 {
+            if pending
+                && state.command_permits.available_permits() == 1
+                && state.stream_permits.available_permits() < streams
+            {
                 return;
             }
             assert!(pending, "watch returned before entering its wait");
@@ -451,8 +455,51 @@ async fn mcp_watch_does_not_hold_the_command_permit_while_waiting() {
         axum::http::StatusCode::SERVICE_UNAVAILABLE,
         "a waiting watch must leave a command permit for other commands"
     );
-    drop(watch);
+    state
+        .store
+        .revoke_admin_credential(credential, None, protocol::now_ms())
+        .await
+        .unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(3), watch)
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["result"]["isError"], true);
+    assert_eq!(state.stream_permits.available_permits(), streams);
     assert_eq!(state.command_permits.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn busy_batch_keeps_committed_receipt() {
+    use serde_json::{json, Value};
+    let (mut state, headers, _) = mcp_admin().await;
+    state.config.mcp.mode = protocol::McpMode::Full;
+    state.command_permits = Arc::new(tokio::sync::Semaphore::new(1));
+    let gate = state.space_message_idempotency_gate("admin", "first").await;
+    let batch = json!([{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+        "name":"myrlet_chat_post","arguments":{"space_id":"general","message":"hi","idempotency_key":"first"}
+    }}, {"jsonrpc":"2.0","id":2,"method":"ping"}]);
+    let mut request = Box::pin(mcp::post_mcp(
+        axum::extract::State(state.clone()),
+        headers,
+        Body::from(batch.to_string()),
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    let mut waiter = Box::pin(state.command_permits.acquire());
+    assert!(futures::poll!(&mut waiter).is_pending());
+    drop(gate);
+    let bytes = axum::body::to_bytes(request.await.into_body(), 65536)
+        .await
+        .unwrap();
+    let replies: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(replies[0]["id"], 1);
+    assert!(replies[0]["result"]["content"].is_array(), "{replies}");
+    assert!(replies[0]["result"].get("isError").is_none());
+    assert_eq!(replies[1]["id"], 2);
+    assert_eq!(replies[1]["error"]["code"], -32603);
 }
 
 #[tokio::test]

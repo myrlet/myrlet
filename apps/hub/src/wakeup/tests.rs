@@ -195,9 +195,10 @@ fn named_prompt_writes_preserve_claim_refusals_and_scoped_writes_clear_them() {
     let (_home, state) = test_state();
     let workers = [worker("00000000000A0000"), worker("00000000000B0000")];
     let task = TaskId::new("0000000000000001").unwrap();
-    context_refused(&state, &task, &workers[0].worker_id);
+    let generation = context_generation(&state);
+    context_refused(&state, &task, &workers[0].worker_id, generation);
     let mut scheduler = Scheduler::default();
-    scheduler.absorb(std::mem::take(&mut *signals(&state)));
+    scheduler.absorb(drain(&state));
 
     prompt_changed(&state, "review");
     {
@@ -207,7 +208,7 @@ fn named_prompt_writes_preserve_claim_refusals_and_scoped_writes_clear_them() {
             "named Prompt set a Context change"
         );
     }
-    scheduler.absorb(std::mem::take(&mut *signals(&state)));
+    scheduler.absorb(drain(&state));
     let refs: Vec<&SchedulingWorker> = workers.iter().collect();
     assert_eq!(
         scheduler.tasks[&task]
@@ -222,7 +223,9 @@ fn named_prompt_writes_preserve_claim_refusals_and_scoped_writes_clear_them() {
         signals(&state).context_changed,
         "scoped Prompt signals change"
     );
-    scheduler.absorb(std::mem::take(&mut *signals(&state)));
+    scheduler.absorb(drain(&state));
+    context_refused(&state, &task, &workers[0].worker_id, generation);
+    scheduler.absorb(drain(&state));
     assert_eq!(
         scheduler.tasks[&task]
             .next_worker(&refs, &definition())
@@ -233,8 +236,6 @@ fn named_prompt_writes_preserve_claim_refusals_and_scoped_writes_clear_them() {
     assert_eq!(scheduler.tasks[&task].refused.len(), 0);
 }
 
-/// A refused pair is skipped, even as the first choice, until a Context change signal;
-/// the change wins over a refusal drained in the same pass.
 #[test]
 fn a_refused_pair_is_skipped_until_the_context_changes() {
     let workers = [worker("00000000000A0000"), worker("00000000000B0000")];
@@ -246,6 +247,7 @@ fn a_refused_pair_is_skipped_until_the_context_changes() {
             .into_iter()
             .collect(),
         context_changed: changed,
+        generation: 0,
         queued_changed: HashSet::new(),
         released_workers: HashSet::new(),
     };
@@ -261,7 +263,7 @@ fn a_refused_pair_is_skipped_until_the_context_changes() {
     scheduler.absorb(refuse(false, true));
     assert_eq!(chosen(&scheduler).as_deref(), Some("00000000000A0000"));
     scheduler.absorb(refuse(true, true));
-    assert_eq!(chosen(&scheduler).as_deref(), Some("00000000000A0000"));
+    assert_eq!(chosen(&scheduler).as_deref(), Some("00000000000B0000"));
 }
 
 /// A Task hinted within the interval is not hinted again; a stale hint rotates on.
@@ -871,7 +873,7 @@ async fn paging_claimable_heads_skips_100_refused_pairs_to_find_the_next_head() 
         );
     }
     for task_id in &tasks[..100] {
-        context_refused(&state, task_id, &worker_id);
+        context_refused(&state, task_id, &worker_id, context_generation(&state));
     }
 
     let mut scheduler = Scheduler::default();
@@ -937,7 +939,7 @@ async fn clearing_the_only_refusal_allows_an_immediate_first_hint() {
         connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
     let task = submit_queued(&state, "refused", TaskPriority::Normal, 100).await;
     let mut scheduler = Scheduler::default();
-    context_refused(&state, &task, &worker);
+    context_refused(&state, &task, &worker, context_generation(&state));
     scheduler.pass(&state).await;
     assert!(wakeup_ids(&mut rx).is_empty());
     assert!(scheduler.tasks[&task].last_hint_at.is_none());

@@ -120,6 +120,13 @@ async fn continuation_keeps_failed_and_worker_deltas_within_the_match_budget() {
     let base = now_ms();
     let failed_a = fail_task(&state, &seed, "failed-a", 2, base).await;
     let failed_b = fail_task(&state, &seed, "failed-b", 3, base + 10).await;
+    let terminal = WatchTerminal::task(failed_a.to_string(), TaskStatus::Failed);
+    let byte_budget = budget(8, 64, serialized_match_bytes(&terminal).unwrap() + 1);
+    let (_, partial) = resume_ready(&state, None, &continuation, byte_budget).await;
+    assert_eq!(terminal_ids(&partial), vec![failed_a.to_string()]);
+    let (_, rest) = resume_ready(&state, None, &partial.continuation.unwrap(), byte_budget).await;
+    assert_eq!(terminal_ids(&rest), vec![failed_b.to_string()]);
+
     state.unregister_connection(&seed.worker_id, "watch-conn");
     let match_budget = budget(8, 1, 64 * 1024);
 

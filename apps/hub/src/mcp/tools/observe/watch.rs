@@ -1,5 +1,6 @@
 //! Blocking attention watch. Store polls borrow a command permit; the wait does not.
 
+use std::future::Future;
 use std::time::Duration;
 
 use protocol::{EventName, WatchAttentionArgs};
@@ -25,9 +26,10 @@ async fn under_command_permit<T>(
     outcome
 }
 
-pub(in crate::mcp::tools) async fn watch_attention(
+pub(in crate::mcp::tools) async fn watch_attention<Fut: Future<Output = Result<(), String>>>(
     state: &HubState,
     args: Result<WatchAttentionArgs, String>,
+    revalidate: impl Fn() -> Fut,
 ) -> Result<String, String> {
     let (space, timeout, continuation) = args?.into_parts()?;
     let _watch_permit = state
@@ -58,7 +60,13 @@ pub(in crate::mcp::tools) async fn watch_attention(
         if deadline_stops_scan(watcher.scan_in_flight(), Instant::now() >= deadline) {
             return text(&watcher.deadline_decision());
         }
-        match under_command_permit(state, watcher.step(state)).await? {
+        let step = under_command_permit(state, async {
+            let step = watcher.step(state).await?;
+            revalidate().await?;
+            Ok(step)
+        })
+        .await?;
+        match step {
             AttentionStep::Continue => continue,
             AttentionStep::Ready(decision) => return text(decision.as_ref()),
             AttentionStep::Idle => {}
@@ -137,6 +145,7 @@ mod tests {
                 timeout_seconds: Some(30),
                 continuation: None,
             }),
+            || async { Ok(()) },
         ));
         let waiting = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
@@ -181,6 +190,7 @@ mod tests {
                     timeout_seconds: Some(30),
                     continuation: None,
                 }),
+                || async { Ok(()) },
             ),
         )
         .await
@@ -210,6 +220,7 @@ mod tests {
                     timeout_seconds: Some(30),
                     continuation: None,
                 }),
+                || async { Ok(()) },
             ),
         )
         .await
@@ -227,6 +238,7 @@ mod tests {
                 timeout_seconds: Some(30),
                 continuation: None,
             }),
+            || async { Ok(()) },
         ));
         let waiting = tokio::time::timeout(Duration::from_secs(2), async {
             loop {

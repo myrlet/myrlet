@@ -56,6 +56,7 @@ const HINT_INTERVAL: Duration = Duration::from_secs(1);
 /// Signals other paths leave for the wakeup loop, drained at the start of each pass.
 #[derive(Debug, Default)]
 pub(crate) struct WakeupSignals {
+    generation: u64,
     /// Claims refused because the complete Context exceeded the budget.
     refused: HashSet<(TaskId, WorkerId)>,
     /// A Prompt or Task edit may have changed a Context size since the last pass.
@@ -75,10 +76,27 @@ pub(crate) fn request_wakeup(state: &HubState) {
 }
 
 /// Stop hinting `task_id` to `worker_id` until the next Context change.
-pub(crate) fn context_refused(state: &HubState, task_id: &TaskId, worker_id: &WorkerId) {
-    signals(state)
-        .refused
-        .insert((task_id.clone(), worker_id.clone()));
+pub(crate) fn context_refused(
+    state: &HubState,
+    task_id: &TaskId,
+    worker_id: &WorkerId,
+    generation: u64,
+) {
+    let mut pending = signals(state);
+    if pending.generation == generation {
+        pending.refused.insert((task_id.clone(), worker_id.clone()));
+    }
+}
+
+pub(crate) fn context_generation(state: &HubState) -> u64 {
+    signals(state).generation
+}
+
+fn drain(state: &HubState) -> WakeupSignals {
+    let mut pending = signals(state);
+    let drained = std::mem::take(&mut *pending);
+    pending.generation = drained.generation;
+    drained
 }
 
 /// Record that `task_id` may have entered the queue or moved within the claim order, so the
@@ -95,7 +113,10 @@ pub(crate) fn slot_released(state: &HubState, worker_id: &WorkerId) {
 
 /// A Task edit may have changed a Context: hint refused pairs again.
 pub(crate) fn context_changed(state: &HubState) {
-    signals(state).context_changed = true;
+    let mut pending = signals(state);
+    pending.generation += 1;
+    pending.context_changed = true;
+    pending.refused.clear();
     request_wakeup(state);
 }
 
@@ -139,7 +160,7 @@ struct TaskHints {
 
 impl Scheduler {
     async fn pass(&mut self, state: &HubState) {
-        let signals = std::mem::take(&mut *signals(state));
+        let signals = drain(state);
         self.rewind_if_reordered(state, &signals.queued_changed)
             .await;
         self.apply_slot_releases(&signals.released_workers);
@@ -391,14 +412,11 @@ impl Scheduler {
         }
     }
 
-    /// Apply drained signals. A Context change wins over refusals drained with it, so a
-    /// refusal measured before the change costs at most one more claim attempt.
     fn absorb(&mut self, signals: WakeupSignals) {
         if signals.context_changed {
             for hints in self.tasks.values_mut() {
                 hints.refused.clear();
             }
-            return;
         }
         let sweep = self.sweep;
         for (task_id, worker_id) in signals.refused {

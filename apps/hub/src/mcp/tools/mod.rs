@@ -5,6 +5,8 @@
 //! authenticated Worker principal. `mcp.mode` controls which tools are reachable.
 //! Validation failures become `isError: true` tool results, matching the stdio MCP server.
 
+use std::future::Future;
+
 use protocol::{parse_arguments, McpTool};
 use serde::Serialize;
 use serde_json::Value;
@@ -47,21 +49,26 @@ pub(crate) fn coordinator() -> Coordinator {
 /// Execute one named tool with its JSON arguments under `scope`.
 ///
 /// `scope` is the non-secret Admin bearer credential id or OAuth subject principal.
-pub(super) async fn call(
+pub(super) async fn call<Fut: Future<Output = Result<(), String>>>(
     state: &HubState,
     scope: &str,
     name: &str,
     arguments: Option<Value>,
+    revalidate: impl Fn() -> Fut,
 ) -> Result<String, CallError> {
     ADMIN_IDEMPOTENCY_SCOPE
-        .scope(scope.to_owned(), call_in_scope(state, name, arguments))
+        .scope(
+            scope.to_owned(),
+            call_in_scope(state, name, arguments, revalidate),
+        )
         .await
 }
 
-async fn call_in_scope(
+async fn call_in_scope<Fut: Future<Output = Result<(), String>>>(
     state: &HubState,
     name: &str,
     arguments: Option<Value>,
+    revalidate: impl Fn() -> Fut,
 ) -> Result<String, CallError> {
     let tool = McpTool::parse(name).ok_or_else(|| CallError::UnknownTool(name.to_owned()))?;
     let arguments = argument_object(arguments)?;
@@ -80,7 +87,7 @@ async fn call_in_scope(
         McpTool::ShowDoc => collab::show_doc(state, parse_arguments(arguments)).await,
         McpTool::UpdateDoc => collab::update_doc(state, parse_arguments(arguments)).await,
         McpTool::WatchAttention => {
-            observe::watch_attention(state, parse_arguments(arguments)).await
+            observe::watch_attention(state, parse_arguments(arguments), revalidate).await
         }
         McpTool::Stats => observe::stats(state, parse_arguments(arguments)).await,
         McpTool::ListWorkers => observe::list_workers(state, parse_arguments(arguments)).await,

@@ -86,7 +86,7 @@ async fn claim_task(
         Some(claim) => Some(
             crate::http::workers::claim_explicit(state, worker_id.clone(), claim, now)
                 .await
-                .map_err(api)?,
+                .map_err(store_error)?,
         ),
         None => crate::http::workers::claim_next(state, worker_id.clone(), request.next(), now)
             .await

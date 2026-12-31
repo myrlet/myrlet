@@ -120,9 +120,19 @@ where
         }
         Ok(ReplayOutcome::Complete)
     };
-    tokio::time::timeout(limit, replay)
-        .await
-        .map_err(|_| ReplayError::TimedOut)?
+    let replaced = async {
+        loop {
+            let ended = state.connection_ended.notified();
+            if superseded() {
+                return;
+            }
+            ended.await;
+        }
+    };
+    tokio::select! {
+        _ = replaced => Ok(ReplayOutcome::Superseded),
+        result = tokio::time::timeout(limit, replay) => result.map_err(|_| ReplayError::TimedOut)?,
+    }
 }
 
 /// Cancellation replay failure paths: Store errors fail closed, a superseded session stops
@@ -131,8 +141,8 @@ where
 mod replay_tests {
     use std::pin::Pin;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
-    use std::task::{Context, Poll, Waker};
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
     use std::time::{Duration, Instant};
 
     use futures::Sink;
@@ -180,39 +190,27 @@ mod replay_tests {
         ids
     }
 
-    /// A sink that records frames and blocks at a chosen write until the test opens it.
     struct Gate {
-        open: AtomicBool,
+        blocked: AtomicBool,
         block_at: usize,
         frames: AtomicUsize,
-        waker: Mutex<Option<Waker>>,
     }
 
     impl Gate {
         fn ready() -> Arc<Self> {
-            let gate = Self::closed_at(usize::MAX);
-            gate.open.store(true, Ordering::SeqCst);
-            gate
+            Self::closed_at(usize::MAX)
         }
 
         fn closed_at(block_at: usize) -> Arc<Self> {
             Arc::new(Self {
-                open: AtomicBool::new(false),
+                blocked: AtomicBool::new(false),
                 block_at,
                 frames: AtomicUsize::new(0),
-                waker: Mutex::new(None),
             })
         }
 
         fn frames(&self) -> usize {
             self.frames.load(Ordering::SeqCst)
-        }
-
-        fn open(&self) {
-            self.open.store(true, Ordering::SeqCst);
-            if let Some(waker) = self.waker.lock().unwrap().take() {
-                waker.wake();
-            }
         }
     }
 
@@ -229,14 +227,15 @@ mod replay_tests {
     impl Sink<Message> for RecordingSink {
         type Error = axum::Error;
 
-        fn poll_ready(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        fn poll_ready(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
             let this = self.get_mut();
-            if this.gate.open.load(Ordering::SeqCst)
-                || this.gate.frames.load(Ordering::SeqCst) < this.gate.block_at
-            {
+            if this.gate.frames() < this.gate.block_at {
                 Poll::Ready(Ok(()))
             } else {
-                *this.gate.waker.lock().unwrap() = Some(cx.waker().clone());
+                this.gate.blocked.store(true, Ordering::SeqCst);
                 Poll::Pending
             }
         }
@@ -279,7 +278,7 @@ mod replay_tests {
 
     async fn wait_for_blocked_write(gate: &Gate) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while gate.waker.lock().unwrap().is_none() {
+        while !gate.blocked.load(Ordering::SeqCst) {
             assert!(Instant::now() < deadline, "replay made no progress");
             tokio::task::yield_now().await;
         }
@@ -386,15 +385,13 @@ mod replay_tests {
                 },
             )
             .await;
-        gate.open();
-
-        let outcome = replay.await.unwrap().unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(1), replay)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
         assert!(matches!(outcome, ReplayOutcome::Superseded));
-        assert!(
-            gate.frames() <= 2,
-            "replay wrote {} of {backlog} frames after supersession",
-            gate.frames()
-        );
+        assert_eq!(gate.frames(), 1);
         assert!(state.is_current_connection(&worker, "conn_new"));
     }
 

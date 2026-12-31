@@ -229,10 +229,18 @@ pub(crate) async fn handle_message(
         let response = if has_own_command_admission(&entry) {
             handle_single(state, headers, caller, effective, entry).await
         } else {
-            run_bounded(state.clone(), async {
+            let id = protocol::mcp_reply_id(&entry);
+            match run_bounded(state.clone(), async {
                 Ok(handle_single(state, headers, caller, effective, entry).await)
             })
-            .await?
+            .await
+            {
+                Ok(response) => response,
+                Err(error) if batch => {
+                    id.map(|id| error_response(id, -32603, error.client_message()))
+                }
+                Err(error) => return Err(error),
+            }
         };
         if let Some(response) = response {
             responses.push(response);
@@ -313,7 +321,7 @@ async fn handle_single(
             id,
             json!({ "tools": protocol::mcp_tools_for_caller(caller.effective_mode(mode), caller.is_worker()) }),
         )),
-        "tools/call" => Some(tool_call(state, caller, mode, id, params).await),
+        "tools/call" => Some(tool_call(state, headers, caller, mode, id, params).await),
         "events/list" | "events/subscribe" | "events/unsubscribe" => {
             Some(events::handle(state, headers, caller, mode, id, method, params).await)
         }
@@ -336,6 +344,7 @@ fn initialize(params: Option<&Value>, worker: bool) -> Result<Value, (i64, Strin
 
 async fn tool_call(
     state: &HubState,
+    headers: &HeaderMap,
     caller: &McpCaller,
     mode: McpMode,
     id: Value,
@@ -375,7 +384,13 @@ async fn tool_call(
         } => tools::worker::call(state, worker_id, credential, &name, arguments).await,
         McpCaller::AdminBearer { .. } | McpCaller::OAuth(_) => {
             let scope = caller.idempotency_scope();
-            tools::call(state, &scope, &name, arguments).await
+            tools::call(state, &scope, &name, arguments, || async {
+                revalidate_mode(state, headers, caller, mode)
+                    .await
+                    .map(|_| ())
+                    .map_err(tools::api)
+            })
+            .await
         }
     };
     match result {

@@ -207,28 +207,26 @@ pub(crate) async fn claim_explicit(
     worker_id: protocol::WorkerId,
     request: ClaimTaskRequest,
     now_ms: i64,
-) -> Result<(ClaimTaskResponse, Option<protocol::HubEventEnvelope>), ApiError> {
+) -> Result<(ClaimTaskResponse, Option<protocol::HubEventEnvelope>), StoreError> {
     let task_id = request.task_id.clone();
-    match state
+    let generation = crate::wakeup::context_generation(state);
+    state
         .store
         .claim_task_with_capabilities(worker_id.clone(), request, now_ms)
         .await
-    {
-        Ok((response, event)) => Ok((response, event)),
-        Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
-            crate::wakeup::context_refused(state, &task_id, &worker_id);
-            tracing::warn!(
-                task = %task_id,
-                worker = %worker_id,
-                size,
-                limit,
-                "claim refused: the complete Context exceeds the budget; shorten \
-                 a scoped Prompt or edit the Task"
-            );
-            Err(error.into())
-        }
-        Err(error) => Err(error.into()),
-    }
+        .inspect_err(|error| {
+            if let StoreError::ContextSnapshotTooLarge { size, limit } = error {
+                crate::wakeup::context_refused(state, &task_id, &worker_id, generation);
+                tracing::warn!(
+                    task = %task_id,
+                    worker = %worker_id,
+                    size,
+                    limit,
+                    "claim refused: the complete Context exceeds the budget; shorten \
+                     a scoped Prompt or edit the Task"
+                );
+            }
+        })
 }
 
 /// Shared claim-next used by HTTP and Remote MCP.
@@ -238,7 +236,41 @@ pub(crate) async fn claim_next(
     request: ClaimNextRequest,
     now_ms: i64,
 ) -> Result<Option<(ClaimTaskResponse, Option<protocol::HubEventEnvelope>)>, ApiError> {
-    Ok(state.store.claim_next(worker_id, request, now_ms).await?)
+    let refusal = match state
+        .store
+        .claim_next(worker_id.clone(), request.clone(), now_ms)
+        .await
+    {
+        Err(error @ StoreError::ContextSnapshotTooLarge { .. }) => error,
+        result => return Ok(result?),
+    };
+    let mut after = None;
+    loop {
+        let page = state.store.list_queued_tasks(after, 100).await?;
+        for (task_id, _) in page.tasks {
+            let candidate = ClaimTaskRequest {
+                task_id,
+                slot_id: request.slot_id.clone().unwrap_or_else(|| "slot-1".into()),
+                executor_kind: request.executor_kind,
+                capabilities: request.capabilities.clone(),
+            };
+            match claim_explicit(state, worker_id.clone(), candidate, now_ms).await {
+                Ok(claim) => return Ok(Some(claim)),
+                Err(
+                    StoreError::ContextSnapshotTooLarge { .. }
+                    | StoreError::InvalidTransition
+                    | StoreError::AlreadyClaimed
+                    | StoreError::NotFound
+                    | StoreError::SpaceAccessDenied,
+                ) => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let Some(next) = page.next else {
+            return Err(refusal.into());
+        };
+        after = Some(next);
+    }
 }
 
 async fn claim_handler(
