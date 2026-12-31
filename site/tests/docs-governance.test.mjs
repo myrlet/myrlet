@@ -96,6 +96,8 @@ test('internal documents never appear in generated output or llms.txt', async ()
   const llms = await readFile(path.join(root, 'site/llms.txt'), 'utf8');
   assert.match(llms, /Getting Started|Start/);
   assert.doesNotMatch(llms, /Internal|architecture/);
+  const full = await readFile(path.join(root, 'site/llms-full.txt'), 'utf8');
+  assert.doesNotMatch(full, /Internal|architecture|Not public/);
   const html = await readFile(path.join(root, 'site/docs/index.html'), 'utf8');
   assert.doesNotMatch(html, /docs\/architecture/);
 
@@ -135,7 +137,10 @@ test('generated navigation matches the published Guide set', async () => {
 test('llms.txt uses absolute links when a site origin is configured', async () => {
   const root = await fixture(
     [{ title: 'Guides', dir: 'docs/guides', recursive: true, indexFile: 'start.md' }],
-    { 'docs/guides/start.md': '# Start\n', 'docs/guides/next.md': '# Next\n' },
+    {
+      'docs/guides/start.md': '---\nhidden: true\n---\n# Start\n\n</script>\n\n[Next](next.md#next)\n\n```md\n[Next](next.md)\n```\n',
+      'docs/guides/next.md': '# Next\n',
+    },
     { siteOrigin: 'https://docs.example.invalid/' }
   );
   build(root);
@@ -143,6 +148,14 @@ test('llms.txt uses absolute links when a site origin is configured', async () =
   assert.match(llms, /\(https:\/\/docs\.example\.invalid\/docs\/\)/);
   assert.match(llms, /\(https:\/\/docs\.example\.invalid\/docs\/next\)/);
   assert.doesNotMatch(llms, /\(\.[\/]docs\//);
+  const full = await readFile(path.join(root, 'site/llms-full.txt'), 'utf8');
+  assert.doesNotMatch(full, /hidden: true/);
+  assert.ok(full.includes('[Next](https://docs.example.invalid/docs/next#next)'));
+  assert.ok(full.includes('```md\n[Next](next.md)\n```'));
+  const html = await readFile(path.join(root, 'site/docs/index.html'), 'utf8');
+  const json = html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1];
+  assert.ok(json.includes('\\u003c/script>'));
+  assert.equal(JSON.parse(json).description, '</script>');
 });
 
 test('a broken guide link fails the build', async () => {
