@@ -149,8 +149,8 @@ impl Coordinator {
         }
     }
 
-    /// Require Admin or an unrevoked `owner`-tier Worker. Task Owner assignment is not an
-    /// authorization boundary; Task management authority comes from this tier alone.
+    /// Require Admin or an approved, unrevoked `owner`-tier Worker. Task Owner assignment
+    /// does not confer management authority.
     pub(crate) fn authenticate(&self, conn: &Connection) -> Result<(), StoreError> {
         if let Some((_, tier, approval)) = self.verified_worker(conn)? {
             if approval != WorkerApprovalStatus::Approved || !tier.is_global() {

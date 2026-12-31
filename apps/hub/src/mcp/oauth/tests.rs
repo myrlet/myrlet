@@ -183,6 +183,64 @@ async fn invalid_refresh_reuses_newer_cached_jwks_during_cooldown() {
 }
 
 #[tokio::test]
+async fn timed_out_jwks_fetch_is_retried() {
+    let (base, calls, started, release) = blocked_jwks_server(test_key().jwks).await;
+    let verifier = verifier_for(&base);
+    let leader = tokio::spawn({
+        let verifier = Arc::clone(&verifier);
+        async move { verifier.current_keys().await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    tokio::time::pause();
+    tokio::time::advance(super::FETCH_TIMEOUT + Duration::from_secs(1)).await;
+    assert!(matches!(
+        leader.await.unwrap(),
+        Err(VerifyError::Invalid(_))
+    ));
+    tokio::time::resume();
+    assert!(super::lock_unpoisoned(&verifier.cache).is_none());
+
+    release.notify_waiters();
+    release.notify_one();
+    verifier.current_keys().await.expect("retry fetches keys");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn cancelled_jwks_leader_hands_off_to_waiter_and_releases_permit() {
+    let (base, calls, started, release) = blocked_jwks_server(test_key().jwks).await;
+    let verifier = verifier_for(&base);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let leader = tokio::spawn({
+            let verifier = Arc::clone(&verifier);
+            async move { verifier.current_keys().await }
+        });
+        started.notified().await;
+        let follower = tokio::spawn({
+            let verifier = Arc::clone(&verifier);
+            async move { verifier.current_keys().await }
+        });
+        while verifier.refresh_waiters.available_permits() != MAX_REFRESH_WAITERS - 1 {
+            tokio::task::yield_now().await;
+        }
+        leader.abort();
+        assert!(leader.await.unwrap_err().is_cancelled());
+        started.notified().await;
+        assert_eq!(
+            verifier.refresh_waiters.available_permits(),
+            MAX_REFRESH_WAITERS
+        );
+        release.notify_waiters();
+        follower.await.unwrap().expect("follower fetches keys");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    })
+    .await
+    .expect("waiting follower takes over the cancelled fetch");
+}
+
+#[tokio::test]
 async fn concurrent_refresh_waiters_share_one_fetch_outside_the_state_lock() {
     let old_key = test_key();
     let new_key = test_key();
