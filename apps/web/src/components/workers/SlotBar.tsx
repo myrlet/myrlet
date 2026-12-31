@@ -1,4 +1,4 @@
-import { useDispatchFacts } from "../../state/DispatchContext";
+import { useDispatchSelector } from "../../state/DispatchContext";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { taskStateMeta } from "../../format";
 import { isWorkerOnline } from "../../model/workerPresence";
@@ -15,7 +15,7 @@ export function SlotBar({
   assignments?: readonly SnapshotTaskSummary[];
   onSelectTask?: (id: string) => void;
 }) {
-  const { byId } = useDispatchFacts();
+  const byId = useDispatchSelector((s) => s.byId);
   const slots = worker.inventory?.slots;
   if (!slots) return null;
   const occupied = Math.min(slots, Math.max(worker.activeTasks, 0));

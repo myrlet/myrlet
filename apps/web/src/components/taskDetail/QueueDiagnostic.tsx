@@ -13,7 +13,7 @@ export function QueueDiagnostic({ task, hub, onInspect }: {
 }) {
   const { value: fresh, previous, retry } = useEligibility(hub, task.id, task.updatedAtMs);
   const value = fresh === undefined ? previous : fresh;
-  if (value === undefined) return <p role="status" className="reading-empty">Checking worker eligibility…</p>;
+  if (value === undefined) return <p role="status" className="text-muted text-sm py-2">Checking worker eligibility…</p>;
   if (!value || value.taskId !== task.id) return (
     <div role="alert" className="alert alert-error">Eligibility unavailable.
       <button type="button" className="bench-copy" onClick={retry}>Retry</button>

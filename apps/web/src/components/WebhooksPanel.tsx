@@ -98,7 +98,7 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
     <div className="dialog-body webhook-body">
       {canTest && <div>
         <label htmlFor="webhook-id">Webhook ID</label>
-        <div className="webhook-test">
+        <form className="webhook-test" onSubmit={(e) => { e.preventDefault(); void sendTest(); }}>
           <input id="webhook-id" className="input mono" list="recent-webhooks" autoComplete="off" value={target} disabled={sending}
             placeholder="Configured ID" onChange={e => { setTarget(e.target.value); setTest(undefined); setTestError(""); }} />
           <datalist id="recent-webhooks">
@@ -106,8 +106,8 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
               <option key={value} value={value} />
             ))}
           </datalist>
-          <Button disabled={!valid || sending} onClick={sendTest}>{sending ? "Sending…" : "Send test"}</Button>
-        </div>
+          <Button type="submit" disabled={!valid || sending}>{sending ? "Sending…" : "Send test"}</Button>
+        </form>
         {id && !valid && <p role="alert">Use up to 64 lowercase letters, digits, dots, underscores or hyphens. Start with a letter or digit.</p>}
         {testError && <p role="alert">{testError}</p>}
         {test && <p role="status">{test.webhookId} · <Outcome receipt={test} /></p>}

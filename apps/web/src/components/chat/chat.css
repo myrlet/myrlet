@@ -67,6 +67,8 @@
   .chat-targets-list { grid-area: 1 / 3 / 4 / -1; }
   .chat-receipt[data-outcome="rejected"] { flex-wrap: wrap; }
 }
+.chat-feed > div { padding-top: var(--space-2); }
+.chat-filters select { max-width: 160px; }
 .chat-routes-summary, .chat-filters, .chat-routes, .chat-composer { flex: none; }
 .chat-routes-summary { border-bottom: 1px solid var(--border-subtle); }
 .chat-routes-summary:has(+ .chat-routes) { border-bottom: 0; }

@@ -35,16 +35,19 @@ function formatRepeat(seconds: number | null): string {
   return `Every ${seconds}s`;
 }
 
+const schedulesSessionCache = new WeakMap<HubClient, ScheduleRecord[]>();
+
 export function SchedulesModal({
   clientRef,
   returnFocusRef,
   onClose,
   onCopyText,
 }: SchedulesModalProps) {
-  const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = clientRef.current ? schedulesSessionCache.get(clientRef.current) : undefined;
+  const [schedules, setSchedules] = useState<ScheduleRecord[]>(() => initialCached ?? []);
+  const [loading, setLoading] = useState(() => !initialCached);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => initialCached?.[0]?.id ?? null);
   const [version, setVersion] = useState(0);
 
 
@@ -54,11 +57,12 @@ export function SchedulesModal({
       setLoading(false);
       return;
     }
-    setLoading(true);
+    setLoading((prev) => prev || !schedulesSessionCache.has(client));
     setError(null);
     try {
       const schedRes = await client.listSchedules(signal);
       if (signal?.aborted) return;
+      schedulesSessionCache.set(client, schedRes.schedules);
       setSchedules(schedRes.schedules);
       setSelectedId((prev) =>
         prev && schedRes.schedules.some((s) => s.id === prev) ? prev : schedRes.schedules[0]?.id ?? null,

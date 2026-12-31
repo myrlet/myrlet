@@ -19,8 +19,11 @@ export default function MetricsWorkbench({ client, stale, ...source }: Sample & 
   const measured = model.measuredRounds;
   const pending = loading && (missing == null || usage === undefined || messages === undefined);
   return <>
-    <PanelHeader actions={<IconButton label="Refresh metrics" title="Refresh metrics"
-      disabled={loading || !client} onClick={refresh}><RefreshCw size={15} className={loading ? "spin" : undefined} aria-hidden /></IconButton>}>
+    <PanelHeader actions={<>
+      {loading && !pending && <span role="status" className="text-muted text-xs">Refreshing…</span>}
+      <IconButton label="Refresh metrics" title="Refresh metrics"
+        disabled={loading || !client} onClick={refresh}><RefreshCw size={15} className={loading ? "spin" : undefined} aria-hidden /></IconButton>
+    </>}>
       <div className="bench-nav"><ChartColumn size={17} aria-hidden /><h1>Metrics</h1><span>{source.spaceId}</span></div>
     </PanelHeader>
     <div role="tablist" aria-label="Metrics views" className="metrics-tabs bench-modes" onKeyDown={e => navigate(e, "button")}>
@@ -39,7 +42,15 @@ export default function MetricsWorkbench({ client, stale, ...source }: Sample & 
       {usage && <p className="metrics-scope">Space totals · {usage.tasks.total} tasks · {usage.rounds.total} rounds
         {" · "}{usage.rounds.durationMs.median == null ? "—" : duration(usage.rounds.durationMs.median)} round P50
         {" · "}{percent(usage.tokens.cacheHitRate)} cache hit · {formatTimestamp(usage.generatedAtMs)}</p>}
-      {loading && <p role="status">{pending ? "Loading task timings, rounds and receipts…" : "Refreshing metrics · previous readings shown…"}</p>}
+      {pending && (
+        <div role="status" className="flex flex-col gap-3 py-4">
+          <span className="visually-hidden">Loading task timings, rounds and receipts…</span>
+          <span className="skeleton-line" data-width="30%" />
+          <span className="skeleton-line" data-width="68%" />
+          <span className="skeleton-line" data-width="58%" />
+          <span className="skeleton-line" data-width="45%" />
+        </div>
+      )}
       {!loading && (!!missing || measured < model.expectedRounds) && <p role="status">Partial reads · {missing ?? "—"} task details unavailable · {measured}/{model.expectedRounds} settled rounds loaded.</p>}
       {tab === "Capacity" ? <Capacity capacity={capacity} truncated={truncated} /> : !pending && <>
         {!analyzed && <p role="status">{partial || stale ? "No sampled tasks available." : "No tasks in this Space."}</p>}

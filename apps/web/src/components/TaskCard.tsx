@@ -5,8 +5,14 @@ import { silence } from "../model/dispatch";
 import type { TaskPresentation } from "../model/taskPresentation";
 import { tokenCount } from "../model/triage";
 import { Tooltip } from "../shared/ui/Tooltip";
-import { useDispatchFacts } from "../state/DispatchContext";
-import { useTaskCardFacts } from "../state/TaskCardFacts";
+import {
+  useDispatchInspect,
+  useTaskDispatchById,
+  useTaskEstimate,
+  useTaskObservation,
+  useTaskPulse,
+} from "../state/DispatchContext";
+import { useCardFactsSelector, useTaskInboxSummary } from "../state/TaskCardFacts";
 import type { TileSize } from "./atlas/tiledLayout";
 import { CardOutputs, CardPullRequests } from "./CardOutputs";
 import { CardReadout } from "./CardReadout";
@@ -64,15 +70,21 @@ export const TaskCard = memo(function TaskCard({
     showMetrics,
     facts,
   } = deriveTaskCardLayout({ model: m, density, tileSize, summaryOnly, slot });
-  const { byId, pulses, estimates, inspect, observations } = useDispatchFacts();
-  const readout = expanded && status === "running" && !tileSize && !!(m.currentPlan?.steps.length || observations.get(m.id)?.tools?.length);
-  const task = byId.get(m.id);
+  const task = useTaskDispatchById(m.id);
+  const pulsed = useTaskPulse(m.id);
+  const estimate = useTaskEstimate(m.id);
+  const observation = useTaskObservation(m.id);
+  const inspect = useDispatchInspect();
+  const readout = expanded && status === "running" && !tileSize && !!(m.currentPlan?.steps.length || observation?.tools?.length);
   const source = task?.sourceTaskId;
-  const impact = estimates.get(m.id)?.impact;
+  const impact = estimate?.impact;
   const weight = impact ? <span className="unlock-weight" title="Downstream Tasks with a remaining dependency path"><span>Unlocks </span>{impact}</span> : null;
-  const activity = status === "running" && task?.workerOnline ? silence(observations.get(m.id), m.nowMs) : undefined;
-  const { inboxSummaryByTask, onOpenInboxForTask } = useTaskCardFacts();
-  const inboxSummary = inboxSummaryByTask.get(m.id);
+  const activity = status === "running" && task?.workerOnline ? silence(observation, m.nowMs) : undefined;
+  const inboxSummary = useTaskInboxSummary(m.id);
+  const blockerInboxSummary = useCardFactsSelector((s) =>
+    m.status === "held" && m.blockers.length > 0 ? s.inboxSummaryByTask : undefined,
+  );
+  const onOpenInboxForTask = useCardFactsSelector((s) => s.onOpenInboxForTask);
   const pendingDecisions = inboxSummary?.pendingDecisionCount ?? 0;
   const unreadNotices = inboxSummary?.unreadNoticeCount ?? 0;
   const decisionLabel = pendingDecisions > 0 && <>
@@ -93,7 +105,7 @@ export const TaskCard = memo(function TaskCard({
       data-density={density}
       data-reading={readout ? true : undefined}
       data-status={m.status}
-      data-arrival={pulses.has(m.id) || undefined}
+      data-arrival={pulsed || undefined}
     >
       <div className="triage-head">
         <TaskCardStatus state={m.status} stale={m.signal.tone === "stale"} />
@@ -166,7 +178,7 @@ export const TaskCard = memo(function TaskCard({
         )}
         {readout ? <CardReadout model={m} /> : planShown
           ? <CardPlan model={m} slotShown={!!slot} expanded={expanded} roomy={roomy} />
-          : <TriageBody model={m} density={density} suppressResult={suppressResult} summaryOnly={summaryOnly} inboxSummaryByTask={inboxSummaryByTask} />}
+          : <TriageBody model={m} density={density} suppressResult={suppressResult} summaryOnly={summaryOnly} inboxSummaryByTask={blockerInboxSummary} />}
         {!readout && expanded && m.stateFacts && !!downstreamTasks.length && (
           <span className="triage-downstream-title truncate" title={downstreamTasks[0].title}>
             <CornerDownRight size={13} aria-hidden /> Blocks {downstreamTasks[0].title}

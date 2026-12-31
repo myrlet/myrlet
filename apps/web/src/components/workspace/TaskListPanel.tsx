@@ -248,9 +248,9 @@ export function TaskListPanel({
       </div>
 
       <div className="list-panel-body" ref={attachBody} onKeyDown={clearOnEscape}>
-        {visibleRows.length > 0 && !searching && <div className="list-panel-col-head" aria-hidden="true">
-          <span>Title</span>
-          <span className="list-panel-col-head-meta">
+        {visibleRows.length > 0 && <div className="list-panel-col-head" aria-hidden="true">
+          <span>{searching ? `Matches (${matches})` : "Title"}</span>
+          {!searching && <span className="list-panel-col-head-meta">
             <span>Status</span>
             <span className="list-panel-slot-worker">Worker</span>
             <span className="list-panel-slot-steps">Steps</span>
@@ -258,7 +258,7 @@ export function TaskListPanel({
             <span className="list-panel-slot-duration" title="Measured execution time across rounds">Active</span>
             <span className="list-panel-slot-time">Updated</span>
             <span className="list-panel-slot-action" />
-          </span>
+          </span>}
         </div>}
 
         {ids.length === 0 ? (

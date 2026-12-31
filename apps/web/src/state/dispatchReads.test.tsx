@@ -4,7 +4,7 @@ import type { HubClient } from "../api/client";
 import type { SpaceMessage, SpaceMessagesPage, TaskActivityResponse } from "../api/types";
 import { HubApiError } from "../api/http";
 import { deferred, emptyRoundStats, makeSnapshot } from "../test/fixtures";
-import { DispatchProvider, useDispatchFacts } from "./DispatchContext";
+import { DispatchProvider, useDispatchFacts, useTaskPulse } from "./DispatchContext";
 import { useReviewHistory } from "./useVisit";
 import { useSpaceFeed } from "./useSpaceFeed";
 import { useObservations } from "./useObservations";
@@ -99,6 +99,35 @@ it("publishes a passive arrival once and still clears a previous delivery pulse"
   expect(updates.at(-1)).toEqual(["run"]);
   view.rerender(desk([posted]));
   expect(updates.at(-1)).toEqual([]);
+});
+
+it("isolates per-task pulse selectors so unrelated cards do not re-render", () => {
+  const { result } = renderHook(() => useSpaceFeed(null, "a", true, 0, false));
+  const tasks = [makeSnapshot("run", { spaceId: "a" }), makeSnapshot("other", { spaceId: "a" })];
+  const inspect = vi.fn();
+  let runRenders = 0;
+  let otherRenders = 0;
+  function RunCard() {
+    useTaskPulse("run");
+    runRenders++;
+    return null;
+  }
+  function OtherCard() {
+    useTaskPulse("other");
+    otherRenders++;
+    return null;
+  }
+  const cards = <><RunCard /><OtherCard /></>;
+  const desk = (arrivals: SpaceMessage[]) => (
+    <DispatchProvider client={null} connected tasks={tasks} inspect={inspect} byWorker={false}
+      feed={{ ...result.current, messages: arrivals, arrivals }}>{cards}</DispatchProvider>
+  );
+  const view = render(desk([]));
+  runRenders = 0;
+  otherRenders = 0;
+  view.rerender(desk([{ ...posted, deliveries: [{ target: "task:run", outcome: "appended", requestId: "chat_sent_run" }] }]));
+  expect(runRenders).toBe(1);
+  expect(otherRenders).toBe(0);
 });
 
 it("rejects the first visit's Chat callbacks on an A-B-A round trip", async () => {
