@@ -82,6 +82,7 @@ pub struct HubState {
     pub(crate) wakeup_signals: Arc<Mutex<WakeupSignals>>,
     /// Coalesced wakeup signal; a burst of commands leaves at most one pending scan.
     pub(crate) wakeup_notify: Arc<Notify>,
+    pub(crate) connection_ended: Arc<Notify>,
     /// Outstanding live control requests; in memory only, never persisted.
     pub control: Arc<ControlRelay>,
     /// Lightweight in-memory task-to-task Space Chat anti-ping-pong guard.
@@ -130,6 +131,7 @@ impl HubState {
             mcp_events,
             wakeup_signals: Arc::default(),
             wakeup_notify: Arc::new(Notify::new()),
+            connection_ended: Arc::default(),
             control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(
                 CONTROL_REPLY_TIMEOUT_MS,
             ))),

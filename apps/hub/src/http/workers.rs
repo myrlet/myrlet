@@ -207,28 +207,31 @@ pub(crate) async fn claim_explicit(
     worker_id: protocol::WorkerId,
     request: ClaimTaskRequest,
     now_ms: i64,
-) -> Result<(ClaimTaskResponse, Option<protocol::HubEventEnvelope>), ApiError> {
+) -> Result<(ClaimTaskResponse, Option<protocol::HubEventEnvelope>), StoreError> {
     let task_id = request.task_id.clone();
-    match state
+    let generation = crate::wakeup::context_generation(state);
+    state
         .store
         .claim_task_with_capabilities(worker_id.clone(), request, now_ms)
         .await
-    {
-        Ok((response, event)) => Ok((response, event)),
-        Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
-            crate::wakeup::context_refused(state, &task_id, &worker_id);
-            tracing::warn!(
-                task = %task_id,
-                worker = %worker_id,
-                size,
-                limit,
-                "claim refused: the complete Context exceeds the budget; shorten \
-                 a scoped Prompt or edit the Task"
-            );
-            Err(error.into())
-        }
-        Err(error) => Err(error.into()),
-    }
+        .inspect_err(|error| {
+            if let StoreError::ContextSnapshotTooLarge { size, limit } = error {
+                context_refused(state, &task_id, &worker_id, generation, *size, *limit);
+            }
+        })
+}
+
+fn context_refused(
+    state: &HubState,
+    task_id: &protocol::TaskId,
+    worker_id: &protocol::WorkerId,
+    generation: u64,
+    size: usize,
+    limit: usize,
+) {
+    crate::wakeup::context_refused(state, task_id, worker_id, generation);
+    tracing::warn!(task = %task_id, worker = %worker_id, size, limit,
+        "claim refused: the complete Context exceeds the budget; shorten a scoped Prompt or edit the Task");
 }
 
 /// Shared claim-next used by HTTP and Remote MCP.
@@ -238,7 +241,19 @@ pub(crate) async fn claim_next(
     request: ClaimNextRequest,
     now_ms: i64,
 ) -> Result<Option<(ClaimTaskResponse, Option<protocol::HubEventEnvelope>)>, ApiError> {
-    Ok(state.store.claim_next(worker_id, request, now_ms).await?)
+    let generation = crate::wakeup::context_generation(state);
+    let signals = state.clone();
+    Ok(state
+        .store
+        .claim_next_with_refusals(
+            worker_id.clone(),
+            request,
+            now_ms,
+            move |task_id, size, limit| {
+                context_refused(&signals, task_id, &worker_id, generation, size, limit);
+            },
+        )
+        .await?)
 }
 
 async fn claim_handler(

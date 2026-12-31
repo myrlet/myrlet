@@ -44,6 +44,7 @@ impl HubState {
     /// write lock. That serializes this old session's cleanup with any replacement install, so
     /// its presence/metrics cleanup can never touch a newer connection.
     fn cleanup_connection(&self, worker_id: &WorkerId, removed: &LiveWorker, offline: bool) {
+        self.connection_ended.notify_waiters();
         self.control
             .connection_ended(worker_id, &removed.connection_id);
         self.set_live_presence(worker_id, &removed.connection_id, None);

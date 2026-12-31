@@ -178,6 +178,7 @@ impl AttentionWatcher {
                 .await,
         )?;
         let mut failed_backlog = false;
+        let mut terminal_full = false;
         for (processed, cursor) in failures.into_iter().enumerate() {
             if processed == FAILED_TASK_PAGE {
                 failed_backlog = true;
@@ -185,7 +186,7 @@ impl AttentionWatcher {
             }
             let terminal = WatchTerminal::task(cursor.id.to_string(), TaskStatus::Failed);
             if scan.push_terminal(terminal, &budget)?.is_some() {
-                failed_backlog = true;
+                terminal_full = true;
                 break;
             }
             self.failed_watermark = Some(cursor);
@@ -200,7 +201,7 @@ impl AttentionWatcher {
             }
         }
 
-        let mut exhausted = failed_backlog || !scan.pending_workers.is_empty();
+        let mut exhausted = terminal_full || failed_backlog || !scan.pending_workers.is_empty();
         if !exhausted && !scan.inbox_finished {
             match scan
                 .read_inbox_page(state, self.inbox_baseline.as_ref(), &budget)

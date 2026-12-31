@@ -262,9 +262,7 @@ async fn a_snapshot_over_the_api_budget_leaves_the_task_unclaimed() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
 
-    // The Hub Prompt and per-scope bound are 64 KiB each; three full scopes exceed the
-    // 192 KiB Context budget once their JSON overhead is added.
-    let full = "a".repeat(65_536);
+    let full = "a".repeat(64_000);
     for path in [
         "/v1/prompts/hub".to_string(),
         "/v1/prompts/space:general".to_string(),
@@ -283,7 +281,7 @@ async fn a_snapshot_over_the_api_budget_leaves_the_task_unclaimed() {
         .post_admin(
             "/v1/tasks",
             Some("too-big"),
-            Some(r#"{"title":"Too big","prompt":"goal"}"#),
+            Some(&json!({"title":"Too big","prompt":"a".repeat(6000)}).to_string()),
         )
         .await;
     assert_eq!(task.0, 201, "{}", task.1);
@@ -303,6 +301,20 @@ async fn a_snapshot_over_the_api_budget_leaves_the_task_unclaimed() {
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "queued");
     assert!(shown.1["task"]["claimedWorkerId"].is_null());
+
+    let smaller = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("fits"),
+            Some(r#"{"title":"Fits","priority":"low","prompt":"goal"}"#),
+        )
+        .await;
+    assert_eq!(smaller.0, 201, "{}", smaller.1);
+    let claim_next = || hub.post_worker("/v1/worker/claim-next", &credential, &connection, "{}");
+    let (next, replay) = tokio::join!(claim_next(), claim_next());
+    assert_eq!(next.0, 200, "{}", next.1);
+    assert_eq!(next.1["taskId"], smaller.1["task"]["id"]);
+    assert_eq!(replay, next);
 }
 
 /// The next `hub.wakeup` for `task_id` within `window`, skipping hints for other Tasks.
@@ -350,7 +362,7 @@ async fn an_oversized_claim_stops_wakeups_until_the_context_fits_again() {
 
     let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let rejected = hub
-        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim-next", &credential, &connection, "{}")
         .await;
     assert_eq!(rejected.0, 409, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "ContextSnapshotTooLarge");

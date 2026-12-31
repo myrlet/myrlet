@@ -213,7 +213,15 @@ store_facade! {
     claim_next(worker_id: WorkerId, request: ClaimNextRequest, now_ms: i64)
         -> Option<(ClaimTaskResponse, Option<HubEventEnvelope>)>
     {
-        claim::claim_next(conn, &worker_id, &request, now_ms)
+        claim::claim_next(conn, &worker_id, &request, now_ms, |_, _, _| {})
+    }
+    claim_next_with_refusals(
+        worker_id: WorkerId,
+        request: ClaimNextRequest,
+        now_ms: i64,
+        on_refusal: impl FnMut(&TaskId, usize, usize) + Send + 'static,
+    ) -> Option<(ClaimTaskResponse, Option<HubEventEnvelope>)> {
+        claim::claim_next(conn, &worker_id, &request, now_ms, on_refusal)
     }
     record_activity(worker_id: WorkerId, task_id: TaskId, request: ActivityUploadRequest, now_ms: i64)
         -> (ActivityUploadReceipt, Vec<HubEventEnvelope>)
