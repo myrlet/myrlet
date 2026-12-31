@@ -3,6 +3,7 @@ import type { HubClient } from "../../api/client";
 import { json } from "../../api/transport";
 import type { RoundPage, RoundSummary, SnapshotTaskSummary, SpaceMessagesPage, WorkerRecord } from "../../api/types";
 import { capacitySnapshot, metricsModel, type MetricTask } from "../../model/metricsModel";
+import { sameJson } from "../../state/sameJson";
 
 interface Usage {
   generatedAtMs: number;
@@ -20,6 +21,8 @@ export interface Sample {
 }
 
 interface CachedMetricEntry {
+  readonly updatedAtMs: MetricTask["updatedAtMs"];
+  readonly rounds: MetricTask["rounds"];
   readonly role?: string | null;
   readonly claimedAtMs?: number | null;
   readonly history?: readonly RoundSummary[];
@@ -60,9 +63,8 @@ async function readTasks(client: HubClient, tasks: MetricTask[], signal: AbortSi
   async function next() {
     while (!signal.aborted && index < tasks.length) {
       const t = tasks[index++];
-      const cacheKey = `${t.id}:${t.updatedAtMs}:${t.rounds.settled}`;
-      const cached = cache.get(cacheKey);
-      if (cached) {
+      const cached = cache.get(t.id);
+      if (cached && cached.updatedAtMs === t.updatedAtMs && sameJson(cached.rounds, t.rounds)) {
         if (cached.role !== undefined) t.role = cached.role;
         if (cached.claimedAtMs !== undefined) t.claimedAtMs = cached.claimedAtMs;
         if (cached.history !== undefined) t.history = cached.history;
@@ -90,7 +92,7 @@ async function readTasks(client: HubClient, tasks: MetricTask[], signal: AbortSi
       }
       if (history !== undefined) t.history = history;
       if (detailOk && (!needsRounds || (history && history.length >= t.rounds.settled))) {
-        cache.set(cacheKey, { role: t.role, claimedAtMs: t.claimedAtMs, history: t.history });
+        cache.set(t.id, { updatedAtMs: t.updatedAtMs, rounds: t.rounds, role: t.role, claimedAtMs: t.claimedAtMs, history: t.history });
       }
     }
   }

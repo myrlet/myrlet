@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { searchChatHits, type ChatRow } from "./chatModel";
 
@@ -118,23 +118,4 @@ export function useChatAutoScroll(
     pending,
     resetPending: () => setPending(0),
   };
-}
-
-/** Persist the composer draft per Space across drawer remounts. */
-export function useChatDraft(spaceId: string | undefined, draftBySpace: Map<string, string>) {
-  const [draft, setDraftState] = useState(() => (spaceId ? draftBySpace.get(spaceId) ?? "" : ""));
-  const setDraft = (next: string | ((current: string) => string)) => {
-    setDraftState(current => {
-      const value = typeof next === "function" ? next(current) : next;
-      if (spaceId) {
-        if (value) draftBySpace.set(spaceId, value);
-        else draftBySpace.delete(spaceId);
-      }
-      return value;
-    });
-  };
-  useEffect(() => {
-    setDraftState(spaceId ? draftBySpace.get(spaceId) ?? "" : "");
-  }, [spaceId]);
-  return [draft, setDraft] as const;
 }

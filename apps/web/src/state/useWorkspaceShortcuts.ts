@@ -31,6 +31,7 @@ export function useWorkspaceShortcuts({
       const inDrawer = state.surface?.kind === "inbox" || state.surface?.kind === "chat" || state.surface?.kind === "documents";
       if (finder && inDrawer && !document.querySelector('[aria-modal="true"]')) {
         event.preventDefault();
+        if (state.editingDocument) return;
         state.openOverlay("list");
         return;
       }

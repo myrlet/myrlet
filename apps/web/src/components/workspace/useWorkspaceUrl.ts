@@ -95,8 +95,8 @@ export function useWorkspaceUrl({
           const section = params.get("section");
           urlActionsRef.current.openOverlay(isSettingsSection(section) ? section : "preferences");
         } else if (urlPanel === "chat") {
-          if (urlMsg) {
-            useWorkspaceStore.getState().openSource("chat", urlMsg, urlSpace ?? "", "");
+          if (urlMsg || urlSpace) {
+            useWorkspaceStore.getState().openSource("chat", urlMsg ?? "", urlSpace || null, "");
           } else {
             urlActionsRef.current.openOverlay("chat");
           }

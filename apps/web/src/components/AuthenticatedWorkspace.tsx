@@ -252,7 +252,7 @@ export function AuthenticatedWorkspace({
           tasks={tasks}
           navigation={navigation}
           projection={projection}
-          currentSpace={currentSpace}
+          currentSpace={chatOpen ? drawerSpace ?? null : currentSpace}
           surface={surface}
           activeMsgId={surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined}
           actions={urlActions}
