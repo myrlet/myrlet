@@ -9,6 +9,7 @@ mod checks;
 mod driver;
 mod events;
 mod inbox;
+mod replay_output;
 mod stream;
 
 #[cfg(test)]

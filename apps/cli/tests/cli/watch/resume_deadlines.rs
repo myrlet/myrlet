@@ -702,17 +702,17 @@ async fn any_resume_coalesces_settlements_and_stops_before_an_intervening_inbox_
 }
 
 #[tokio::test]
-async fn inbox_replay_finishes_past_fifty_matches_before_acknowledging() {
+async fn inbox_replay_resumes_after_a_cross_batch_deadline_without_gaps() {
     for mode in ["attention", "any"] {
         let hub = Hub::default();
         set_inbox_messages(
             &hub,
-            (1..=51)
+            (1..=651)
                 .rev()
                 .map(|i| inbox_message(&format!("msg_{i:032x}"), i, "notice"))
                 .collect(),
         );
-        *hub.inbox_page_size.lock().unwrap() = Some(5);
+        *hub.inbox_page_size.lock().unwrap() = Some(37);
         set_event_frames(
             &hub,
             vec![json!({
@@ -723,12 +723,30 @@ async fn inbox_replay_finishes_past_fifty_matches_before_acknowledging() {
                 "epochId": "epoch-pages",
             })],
         );
-        let url = start(hub).await;
-        let decision = resume_decision(&url, "5", mode, "5").await;
-        assert_eq!(decision["messages"].as_array().unwrap().len(), 51);
-        assert_eq!(decision["messages"][50]["createdAtMs"], 1);
+        let url = start(hub.clone()).await;
+        // The deadline allows several batches but cannot cover all 18+ pages.
+        set_inbox_page_delay(&hub, Duration::from_millis(100));
+        let partial = resume_decision(&url, "5", mode, "1").await;
+        let prefix = partial["messages"].as_array().unwrap();
+        assert!(
+            (100..651).contains(&prefix.len()),
+            "{mode}: {}",
+            prefix.len()
+        );
+        assert_eq!(partial["eventSeq"], 5);
+        assert!(partial.get("inboxCursor").is_none());
+
+        set_inbox_page_delay(&hub, Duration::ZERO);
+        let cursor = partial["eventSeq"].to_string();
+        let decision = resume_decision(&url, &cursor, mode, "5").await;
+        let messages = decision["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 651);
+        assert_eq!(prefix, &messages[..prefix.len()]);
+        for (offset, message) in messages.iter().enumerate() {
+            assert_eq!(message["id"], format!("msg_{:032x}", 651 - offset));
+        }
         assert_eq!(decision["eventSeq"], 6);
-        assert_eq!(decision["inboxCursor"], format!("51:msg_{:032x}", 51));
+        assert_eq!(decision["inboxCursor"], format!("651:msg_{:032x}", 651));
     }
 }
 

@@ -25,7 +25,7 @@ pub(crate) async fn resume_attention_step(
     loop {
         // A confirmed match stops replay at that event until one bounded Chat poll has run
         // after the latest arm; later independent events stay queued for the next wait.
-        if state.has_pending_match() {
+        if state.has_pending_match() || resume.inbox_tail.is_some() {
             return Ok(finalize_pending_attention(state, resume, chats));
         }
         let Some(event) = resume.front_event() else {
@@ -124,6 +124,14 @@ pub(crate) async fn resume_attention_step(
                             Vec::new(),
                             Some(partial),
                         )));
+                    }
+                    InboxScanStep::Batch(batch) => {
+                        resume.inbox_tail = state.inbox_scan.take();
+                        state.add_confirmed(batch);
+                        if chats.has_pending_resume() {
+                            resume.hold_cursor();
+                        }
+                        return Ok(finalize_pending_attention(state, resume, chats));
                     }
                     InboxScanStep::Complete(messages) => {
                         state.completed_scan =

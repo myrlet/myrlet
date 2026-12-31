@@ -1,6 +1,6 @@
 //! Combined fleet/Inbox wake orchestration behind `watch --until any`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
 use tokio::time::Instant;
@@ -16,7 +16,7 @@ use super::inbox_wait::{InboxStep, InboxWatch};
 use super::resume::{
     self, ActiveInboxScan, Check, CompletedInboxScan, InboxScanStep, ResumeDriver, ResumeInterest,
 };
-use super::{finish_wait, Backoff, EventCursor, TARGET_POLL_INTERVAL};
+use super::{Backoff, EventCursor, TARGET_POLL_INTERVAL};
 use crate::output::{WatchDecision, WatchInboxMessage, WatchTerminal};
 use crate::CliError;
 
@@ -46,11 +46,16 @@ impl CombinedResumeState {
 }
 
 fn push_unique_messages(target: &mut Vec<WatchInboxMessage>, extra: &[WatchInboxMessage]) {
-    for message in extra {
-        if !target.iter().any(|existing| existing.id == message.id) {
-            target.push(message.clone());
-        }
+    let mut unseen: HashSet<_> = extra.iter().map(|message| &message.id).collect();
+    for message in target.iter() {
+        unseen.remove(&message.id);
     }
+    target.extend(
+        extra
+            .iter()
+            .filter(|message| unseen.remove(&message.id))
+            .cloned(),
+    );
 }
 
 /// Cursor fallback when no matched-message cursor is available.
@@ -151,6 +156,14 @@ async fn resume_any_step(
                         after.map(InboxCursor::encode),
                     )));
                 }
+                InboxScanStep::Batch(batch) => {
+                    resume.inbox_tail = state.inbox_scan.take();
+                    return Ok(Some(WatchDecision::matched_any(
+                        Vec::new(),
+                        batch,
+                        after.map(InboxCursor::encode),
+                    )));
+                }
                 InboxScanStep::Complete(scanned) => {
                     state.completed_scan = state.inbox_scan.as_ref().map(ActiveInboxScan::coverage);
                     state.inbox_scan = None;
@@ -217,8 +230,9 @@ pub(super) async fn watch_any<W: Write, E: Write>(
         result => result,
     };
     super::emit_resume_diagnostic(&mut resume, stderr);
-    let result = result.map(|decision| resume.decorate(decision));
-    finish_wait(result, Vec::new(), json, stdout).await
+    resume
+        .finish_cli(client, deadline, result?, json, stdout)
+        .await
 }
 
 async fn fleet_rounds(

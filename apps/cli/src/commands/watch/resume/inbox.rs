@@ -10,6 +10,8 @@ use crate::CliError;
 
 const MAX_SCAN_PAGES: usize = 10;
 const MAX_SCAN_RECORDS: usize = 500;
+const MAX_SCAN_MATCHES: usize = 50;
+const MAX_SCAN_BYTES: usize = 64 * 1024;
 
 /// Incremental scan of Inbox pages for messages created at or after `since_ms` and newer
 /// than an optional explicit cursor. Progress survives retries and partial deadlines.
@@ -19,6 +21,7 @@ pub(crate) struct ResumeInboxScan {
     scan_before: Option<String>,
     messages: Vec<WatchInboxMessage>,
     attention_only: bool,
+    retained_bytes: usize,
     scanned_records: usize,
     pages_scanned: usize,
 }
@@ -28,6 +31,8 @@ pub(crate) enum InboxScanStep {
     Progress,
     /// One budget batch ended after a page; return to polling with pagination intact.
     Paused,
+    /// Drain before fetching more. The event is still unresolved.
+    Batch(Vec<WatchInboxMessage>),
     Retry,
     TimedOut,
     Complete(Vec<WatchInboxMessage>),
@@ -41,6 +46,7 @@ impl ResumeInboxScan {
             scan_before: None,
             messages: Vec::new(),
             attention_only,
+            retained_bytes: 0,
             scanned_records: 0,
             pages_scanned: 0,
         }
@@ -85,7 +91,12 @@ impl ResumeInboxScan {
                 )
             }
         };
-        self.pages_scanned = self.pages_scanned.saturating_add(1);
+        self.accept_page(page)
+    }
+
+    fn accept_page(&mut self, page: protocol::InboxPage) -> Result<InboxScanStep, CliError> {
+        self.pages_scanned += 1;
+        let mut before: Option<InboxCursor> = None;
         let mut reached_older = false;
         for message in page.messages {
             // An explicit resume cursor is the complete boundary; otherwise scan from the
@@ -98,9 +109,31 @@ impl ResumeInboxScan {
                 reached_older = true;
                 break;
             }
+            let matched = !self.attention_only || is_inbox_attention(&message);
+            // Two fixed-width IDs, timestamp and allocation overhead, plus the message ID.
+            let bytes = 128 + message.id.len();
+            if matched && bytes > MAX_SCAN_BYTES {
+                return Err(CliError::Runtime(
+                    "Inbox message ID exceeds replay budget".into(),
+                ));
+            }
+            if self.scanned_records >= MAX_SCAN_RECORDS
+                || (matched
+                    && (self.messages.len() == MAX_SCAN_MATCHES
+                        || self.retained_bytes + bytes > MAX_SCAN_BYTES))
+            {
+                if let Some(cursor) = before {
+                    self.scan_before = Some(cursor.encode());
+                }
+                return Ok(self.end_batch());
+            }
+            before = Some(InboxCursor {
+                created_at_ms: message.created_at_ms,
+                id: message.id.clone(),
+            });
             self.scanned_records += 1;
-            if !self.attention_only || is_inbox_attention(&message) {
-                // Keep only decision fields across batches, never the message bodies.
+            if matched {
+                self.retained_bytes += bytes;
                 self.messages.push(message.into());
             }
         }
@@ -110,20 +143,27 @@ impl ResumeInboxScan {
         );
         if reached_older || repeated || page.next_cursor.is_none() {
             self.scan_before = None;
-            self.reset_budgets();
             return Ok(InboxScanStep::Complete(std::mem::take(&mut self.messages)));
         }
         self.scan_before = page.next_cursor;
-        if self.pages_scanned >= MAX_SCAN_PAGES || self.scanned_records >= MAX_SCAN_RECORDS {
-            self.reset_budgets();
-            return Ok(InboxScanStep::Paused);
+        if self.pages_scanned >= MAX_SCAN_PAGES
+            || self.scanned_records >= MAX_SCAN_RECORDS
+            || self.messages.len() == MAX_SCAN_MATCHES
+        {
+            return Ok(self.end_batch());
         }
         Ok(InboxScanStep::Progress)
     }
 
-    fn reset_budgets(&mut self) {
+    fn end_batch(&mut self) -> InboxScanStep {
         self.scanned_records = 0;
         self.pages_scanned = 0;
+        self.retained_bytes = 0;
+        if self.messages.is_empty() {
+            InboxScanStep::Paused
+        } else {
+            InboxScanStep::Batch(std::mem::take(&mut self.messages))
+        }
     }
 }
 
@@ -161,6 +201,10 @@ impl ActiveInboxScan {
         deadline: Option<Instant>,
     ) -> Result<InboxScanStep, CliError> {
         self.scan.next_step(client, deadline).await
+    }
+
+    pub(super) fn original_cursor(&self) -> Option<String> {
+        self.scan.boundary.as_ref().map(InboxCursor::encode)
     }
 
     /// Coverage proven by a completed walk; incomplete scans never produce coverage.
@@ -238,4 +282,53 @@ pub(crate) fn push_unique_round(terminals: &mut Vec<WatchTerminal>, terminal: Wa
 /// Convert matched Inbox messages into the compact decision shape.
 pub(crate) fn watch_inbox_messages(messages: Vec<InboxMessage>) -> Vec<WatchInboxMessage> {
     messages.into_iter().map(WatchInboxMessage::from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_drains_bounded_batches_at_the_last_visited_row() {
+        let mut scan = ResumeInboxScan::new(1, None, false);
+        let mut remaining = 551;
+        let mut delivered = 0;
+        while remaining > 0 {
+            let end = (remaining - 37_i64).max(0);
+            let messages = (end + 1..=remaining)
+                .rev()
+                .map(|i| InboxMessage {
+                    id: format!("msg_{i:032x}"),
+                    sender_worker_id: protocol::WorkerId::new("0000000000000000").unwrap(),
+                    task_id: protocol::TaskId::new("VDEF9MW1430B91M0").unwrap(),
+                    markdown: String::new(),
+                    created_at_ms: i,
+                    read_at_ms: None,
+                    decision: None,
+                    answer: None,
+                    withdrawn_at_ms: None,
+                })
+                .collect();
+            let step = scan
+                .accept_page(protocol::InboxPage {
+                    messages,
+                    next_cursor: (end > 0).then(|| format!("{}:msg_{:032x}", end + 1, end + 1)),
+                })
+                .unwrap();
+            assert!(scan.messages.len() <= MAX_SCAN_MATCHES);
+            assert!(scan.retained_bytes <= MAX_SCAN_BYTES);
+            if let InboxScanStep::Batch(batch) | InboxScanStep::Complete(batch) = step {
+                assert!(scan.messages.is_empty());
+                assert!(batch.len() <= MAX_SCAN_MATCHES);
+                for message in batch {
+                    assert_eq!(message.created_at_ms, 551 - delivered);
+                    delivered += 1;
+                }
+            }
+            remaining = scan.scan_before.as_deref().map_or(0, |cursor| {
+                InboxCursor::decode(cursor).unwrap().created_at_ms - 1
+            });
+        }
+        assert_eq!(delivered, 551);
+    }
 }
