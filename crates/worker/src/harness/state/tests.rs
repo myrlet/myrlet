@@ -781,6 +781,46 @@ fn pi_steer_response_after_turn_end_is_withdrawn_and_rejected() {
 }
 
 #[test]
+fn silent_claude_prompts_bound_close_without_inventing_a_round() {
+    for idle in [false, true] {
+        let mut machine = Machine::new(
+            HarnessKind::Claude.harness().profile,
+            CompletionPolicy::Manual,
+        );
+        let mut actions = drive!(machine, machine.start("start".into()));
+        if idle {
+            machine.native(Native::Settled { interrupted: false });
+            actions = drive!(machine, machine.control(1, &append("next", "continue")));
+            assert_eq!(reply(&actions, 1).outcome, ControlOutcome::Accepted);
+        }
+        let op = commands(&actions)[0].0;
+        assert!(has_reconcile(&actions, op));
+        assert!(!closes(&machine.control(2, &close("close"))));
+        let expired = machine.timer(Timer::Reconcile(op));
+        assert!(closes(&expired) && has_close_grace(&expired));
+        assert!(lifecycle_events(&expired).is_empty());
+        assert_eq!(machine.open_round(), None);
+    }
+}
+
+#[test]
+fn claude_continuation_consumed_before_ack_waits_for_its_own_result() {
+    let mut machine = active_claude(CompletionPolicy::Manual);
+    let actions = drive!(machine, machine.control(1, &follow("f", "late")));
+    let op = commands(&actions)[0].0;
+    machine.native(Native::Settled { interrupted: false });
+    machine.native(Native::SteerConsumed { op });
+    let accepted = machine.native(ok(op));
+    assert_eq!(reply(&accepted, 1).outcome, ControlOutcome::Accepted);
+    assert!(settles(&accepted).is_empty());
+    machine.native(Native::TurnStarted);
+    assert_eq!(
+        settles(&machine.native(Native::Settled { interrupted: false })),
+        vec![(1, RoundEndReason::Idle, 0)]
+    );
+}
+
+#[test]
 fn a_claude_steer_crossing_turn_end_keeps_the_same_round() {
     let mut machine = active_claude(CompletionPolicy::Manual);
     let actions = drive!(machine, machine.control(1, &follow("f", "late")));
@@ -1272,6 +1312,24 @@ fn an_interrupt_waits_for_the_native_terminal_observation() {
 }
 
 #[test]
+fn interrupt_ack_without_terminal_still_times_out() {
+    for kind in [HarnessKind::Claude, HarnessKind::Codex] {
+        let mut machine = if kind == HarnessKind::Claude {
+            active_claude(CompletionPolicy::Manual)
+        } else {
+            started(kind)
+        };
+        let actions = drive!(machine, machine.control(1, &interrupt("pause")));
+        let op = commands(&actions)[0].0;
+        machine.native(ok(op));
+        let expired = machine.timer(Timer::Response(op));
+        assert_eq!(reply(&expired, 1).outcome, ControlOutcome::Uncertain);
+        assert!(machine.pending_interrupt.is_none());
+        assert_eq!(closes(&expired), kind == HarnessKind::Claude);
+    }
+}
+
+#[test]
 fn claude_interrupt_is_capability_gated_and_session_preserving() {
     let mut machine = started(HarnessKind::Claude);
     let missing = machine.control(1, &interrupt("p0"));
@@ -1302,6 +1360,11 @@ fn claude_interrupt_is_capability_gated_and_session_preserving() {
     assert_eq!(settles(&settled), vec![(1, RoundEndReason::Interrupted, 0)]);
     assert!(!closes(&settled));
     assert!(machine.control_available(), "the live session stays idle");
+    assert!(machine
+        .native(Native::Settled { interrupted: true })
+        .is_empty());
+    assert!(machine.timer(Timer::Response(op)).is_empty());
+    assert!(machine.control_available());
     // A later Idle Append starts the next Round in the same Session.
     let next = drive!(machine, machine.control(3, &follow("next", "continue")));
     assert!(commands(&next)

@@ -301,6 +301,11 @@ impl Machine {
                     self.runtime_capabilities = Some(RuntimeCapabilities { steer, interrupt });
                 }
                 Native::TurnStarted => self.on_turn_started(),
+                Native::RecoveredSteer { op } => {
+                    self.pending_steers
+                        .retain(|prior| is_recent_steer_correlation(*prior, op));
+                    self.pending_steers.insert(op);
+                }
                 Native::SteerConsumed { op } => self.on_steer_consumed(op),
                 Native::SteerCancelled { op } => self.on_steer_cancelled(op),
                 Native::Settled { interrupted } => self.on_settled(interrupted),

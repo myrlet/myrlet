@@ -111,7 +111,7 @@ where
     // Zero Rounds alone cannot distinguish a prompt awaiting evidence from a
     // definitive rejection. Only the latter is already safe to drain on Close.
     let startup_active = rounds.is_empty() && !lifecycle.startup_rejected;
-    let next_op = super::codec::recovered_id_base(0) as u64;
+    let mut next_op = super::codec::recovered_id_base(0) as u64;
     let startup = (matches!(kind, HarnessKind::Acp) && startup_active).then_some(next_op);
     let (mut recovery, scan_from, mut capabilities) = if let Some(checkpoint) = checkpoint {
         if checkpoint.kind() != kind {
@@ -154,14 +154,21 @@ where
             }
             for record in framer.push(&chunk[..read]) {
                 if opening_boundary == Some(record.start) {
-                    recovery.begin_round();
+                    recovery.begin_round(open_round.is_some());
                     opening_boundary = None;
                 }
+                let in_tail = replay_from.is_some_and(|from| record.start >= from);
                 let events = record
                     .bytes
                     .as_deref()
                     .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
-                    .map(|value| recovery.decode(&value))
+                    .map(|value| {
+                        if in_tail {
+                            recovery.decode_tail(&value, &mut next_op)
+                        } else {
+                            recovery.decode(&value)
+                        }
+                    })
                     .unwrap_or_default();
                 for event in &events {
                     if let Native::Capabilities { steer, interrupt } = event {
@@ -169,7 +176,7 @@ where
                     }
                 }
                 follow_offset = record.end;
-                if replay_from.is_some_and(|from| record.start >= from) && !events.is_empty() {
+                if in_tail && !events.is_empty() {
                     replay.push((
                         Span {
                             start: record.start,
@@ -186,7 +193,7 @@ where
     // native record. Reset at the boundary even when replay found no record at it,
     // so the previous Round's child bookkeeping cannot survive into the new Round.
     if opening_boundary.is_some() {
-        recovery.begin_round();
+        recovery.begin_round(open_round.is_some());
     }
 
     let turn_active = open_round.is_some() || startup_active;
@@ -203,7 +210,7 @@ where
         next_op,
     );
     let codec = recovery.into_codec();
-    if startup.is_some() && codec.is_some() {
+    if startup_active && codec.is_some() && matches!(kind, HarnessKind::Acp | HarnessKind::Claude) {
         machine.resume_startup();
     }
     if !turn_active {
@@ -287,6 +294,56 @@ mod tests {
         fn poll_complete(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<u64>> {
             Pin::new(&mut self.get_mut().inner).poll_complete(cx)
         }
+    }
+
+    #[tokio::test]
+    async fn recovered_claude_queue_spans_replay_and_live_consumption() {
+        use serde_json::json;
+        let dir = private_tempdir();
+        let kind = HarnessKind::Claude;
+        let checkpoint = RecoveryCheckpoint::capture(0, None, &(kind.harness().codec)());
+        let mut round = LocalRound::new(1, 1);
+        round.start_offset = Some(0);
+        let path = dir.path().join("events.jsonl");
+        let queued = json!({"type":"command_lifecycle","state":"queued","command_uuid":"q"});
+        let result = json!({"type":"result","result":"first"});
+        write_events(
+            &path,
+            [queued, result]
+                .iter()
+                .flat_map(super::super::codec::line)
+                .collect::<Vec<_>>(),
+        );
+        let surface = recover_surface_with_checkpoint(
+            kind,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[round],
+            &LifecycleQueue::default(),
+            Some(&checkpoint),
+        )
+        .await
+        .unwrap();
+        let mut machine = surface.machine;
+        for (_, events) in surface.replay {
+            for event in events {
+                machine.native(event);
+            }
+        }
+        assert_eq!(machine.open_round(), Some(1));
+        let mut live = surface.codec.unwrap();
+        for record in [
+            json!({"type":"command_lifecycle","state":"started","command_uuid":"q"}),
+            json!({"type":"system","subtype":"init"}),
+            json!({"type":"result","result":"second"}),
+        ] {
+            for event in live.decode_value(&record).events {
+                machine.native(event);
+            }
+        }
+        assert_eq!(machine.open_round(), None);
     }
 
     #[tokio::test]

@@ -176,6 +176,16 @@ impl RecoveryCodec {
         }
     }
 
+    /// Rebuild queued input only within the unsettled tail. There is no old caller to ACK.
+    pub fn decode_tail(&mut self, record: &Value, next_op: &mut Op) -> Vec<Native> {
+        if let Codec::Claude(codec) = &mut self.codec {
+            if let Some(event) = codec.recover_queued(record, next_op) {
+                return vec![event];
+            }
+        }
+        self.decode(record)
+    }
+
     /// Decode one historical record and return the protocol-neutral native observations.
     pub fn decode(&mut self, record: &Value) -> Vec<Native> {
         if !record.is_object() {
@@ -278,9 +288,12 @@ impl RecoveryCodec {
         }
     }
 
-    pub fn begin_round(&mut self) {
-        if let Codec::Codex(codec) = &mut self.codec {
-            codec.begin_round();
+    pub fn begin_round(&mut self, open: bool) {
+        match &mut self.codec {
+            Codec::Codex(codec) => codec.begin_round(),
+            // An opening checkpoint can still carry the preceding load flag.
+            Codec::Acp(codec) if open => codec.prompt_started(),
+            _ => {}
         }
     }
 

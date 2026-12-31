@@ -93,6 +93,8 @@ pub enum Native {
     Capabilities { steer: bool, interrupt: bool },
     /// A native turn is running (and, for Codex, its turn id is known).
     TurnStarted,
+    /// Replay proved queue acceptance without a surviving caller.
+    RecoveredSteer { op: Op },
     /// An accepted native steer was consumed by the native turn it targeted.
     SteerConsumed { op: Op },
     /// An accepted native steer was withdrawn/cancelled without being consumed.
