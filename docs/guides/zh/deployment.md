@@ -1,10 +1,12 @@
-# 部署
+# 如何跨主机部署 Myrlet？
 
-读完本指南，你会有一个正在运行的 Hub，以及至少一个已登记、已批准并已连接的 Worker；你可以使用已发布镜像或源码构建。下面依次介绍数据根、原生启动、Worker 登记与批准、TLS 和容器布局。首次本地运行请从[快速开始](getting-started.md)开始；备份、恢复和升级见[备份与恢复](backup-and-recovery.md)。
+在 TLS 反向代理后运行一个 Myrlet Hub，让各台远程 Worker 连接该 Hub 的 HTTPS 地址。在独立的虚拟机或容器中为每个 Worker 配置专用数据根，然后逐一登记、批准并检查连接。
 
 Myrlet 提供四个二进制——`hub`、`worker`、`myrlet-shim` 和 `myrlet`——或对应的已发布镜像（`ghcr.io/myrlet/{hub,worker,myrlet}`）。Hub 和一体化镜像从同一来源提供内置 Web UI。
 
-## 数据根
+首次本地运行请从[快速开始](getting-started.md)开始；备份、恢复和升级见[备份与恢复](backup-and-recovery.md)。
+
+## Myrlet 数据应该存放在哪里？
 
 把 `MYRLET_HOME` 设置为任何检出之外的本地文件系统上的绝对路径，例如 `/var/lib/myrlet`。把所有权交给服务账户，并设置模式 `0700`。Hub 与 Worker 可以运行在不同的主机上。规范布局由[存储、配置与运行时状态](../../architecture/storage.md#data-root-myrlet_home)定义；文件和路径安全由[授权 — 传输与文件系统安全](../../architecture/authorization.md#transport-and-filesystem-safety)定义。
 

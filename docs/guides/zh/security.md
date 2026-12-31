@@ -1,6 +1,8 @@
-# 安全运维
+# 如何隔离 Myrlet Worker？
 
-读完本指南，你将为一套部署落实操作控制：隔离每个 Worker、分离数据根、保护 Admin 凭据、验证 TLS、设置安全的文件权限，并审查信任门禁。授权模型、凭据规则、传输强制以及明确的非沙箱边界由[授权、Worker 信任与安全](../../architecture/authorization.md)定义。本指南告诉你该做什么；它不再重述规范规则。
+将每个 Myrlet Worker 放在独立的虚拟机或容器中，只授予任务所需的仓库、挂载、网络路由和凭据访问权限。Myrlet 本身不提供沙箱，Harness 可以访问 Worker 账户能访问的所有资源。
+
+为 Hub 和 Worker 分设数据根，保护 Admin 凭据，验证 TLS，设置安全的文件权限，并检查信任门禁。授权模型、凭据规则、传输强制以及明确的非沙箱边界由[授权、Worker 信任与安全](../../architecture/authorization.md)定义。本指南告诉你该做什么；它不再重述规范规则。
 
 ## 隔离每个 Worker
 

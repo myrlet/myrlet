@@ -1,12 +1,12 @@
-# Harness 设置
+# 如何让 Myrlet Worker 运行 Claude Code 或 Codex？
 
-**可选的操作指导，不属于 Worker Core 契约。**
+为 Worker 账户安装并认证 `claude` 或 `codex`，在 `worker.yaml` 中添加对应的执行器，通过 Worker 的 `PATH` 或绝对路径指定可执行文件。运行 `myrlet check config`，再实际调用一次，确认能收到响应。
 
-完成本清单后，Worker 能启动你选择的 Harness，`myrlet check config` 通过，并且一次真实调用已经产生响应。Myrlet 不安装、配置、更新或认证 Harness；使用哪个可执行文件以及如何获取它，由你和你的 Agent 决定。
+**可选的操作指导，不属于 Worker Core 契约。** Myrlet 不安装、配置、更新或认证 Harness；使用哪个可执行文件以及如何获取它，由你和你的 Agent 决定。
 
 适配器契约和启动行为由 [Harness 集成](../../architecture/harness-integration.md)定义；`worker.yaml` 字段结构由 [`worker.yaml`](../../architecture/storage.md#workeryaml)定义。
 
-## Worker 需要什么
+## Worker 必须能启动哪个 CLI？
 
 1. Worker 可以启动的 Harness 可执行文件：Claude Code（`claude`）、Codex（`codex`）、Pi（`pi`）或 ACP 兼容 Agent（例如 `dsh --profile acp` 或 `opencode acp`）。
 2. 该可执行文件可通过 Worker 进程的 `PATH` 访问，或在 `worker.yaml` 中给出绝对 `path`。

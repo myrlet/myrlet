@@ -1,12 +1,12 @@
-# Harness Setup
+# How do I connect Claude Code or Codex to a Myrlet Worker?
 
-**Optional operational guidance, not part of the Worker Core contract.**
+Install and authenticate `claude` or `codex` for the Worker account, then add the matching executor to `worker.yaml` using the Worker’s `PATH` or an absolute executable path. Run `myrlet check config` and verify that a real invocation returns a response.
 
-By the end of this checklist, the Worker can launch the Harness you choose, `myrlet check config` passes, and one real invocation has produced a response. Myrlet does not install, configure, update, or authenticate a Harness; you and your Agent decide which executable to use and how it is obtained.
+**Optional operational guidance, not part of the Worker Core contract.** Myrlet does not install, configure, update, or authenticate a Harness; you and your Agent decide which executable to use and how it is obtained.
 
 The adapter contract and launch behavior are owned by [Harness integration](../architecture/harness-integration.md); the `worker.yaml` field shape by [`worker.yaml`](../architecture/storage.md#workeryaml).
 
-## What the Worker needs
+## Which CLI must the Worker be able to launch?
 
 1. A Harness executable that the Worker can launch: Claude Code (`claude`), Codex (`codex`), Pi (`pi`), or an ACP-compatible agent (for example `dsh --profile acp` or `opencode acp`).
 2. The executable reachable through the Worker process's `PATH`, or an absolute `path` in `worker.yaml`.

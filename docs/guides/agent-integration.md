@@ -1,12 +1,14 @@
-# Owner Agent Guide
+# How does an Owner Agent delegate work in Myrlet?
 
-By the end of this guide, an Owner Agent will be able to authenticate, submit a Task, follow its Rounds, send in-flight guidance or new idle input, cancel, read Round and Task results, and decide whether to follow up or retry. The Owner Agent keeps the user's conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)), delegates scoped work to remote Workers over `myrlet`, and evaluates the result. The embedded Web UI stays a read-only Task monitor and Admin console. It never selects a Worker for a claim and never waits for the Hub to declare success or failure.
+An Owner Agent uses `myrlet submit` to describe the work and its requirements so an eligible Worker can claim the Task. After each Round, the Owner Agent checks the Deliverable and decides whether to send further instructions, retry, or pass the work to the next step.
+
+Use an `owner` API credential, a Worker promoted to `owner`, or an Admin credential. If you still need a paired Worker, start with [Getting started](getting-started.md). Exact commands are in the [CLI reference](../../skills/myrlet/references/cli.md); authorization semantics are owned by [Authorization](../architecture/authorization.md#principals-and-permission-tiers); the wire contract by [Hub API](../architecture/hub-api.md).
+
+The Owner Agent keeps the user's conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)). The embedded Web UI provides read-only Task monitoring and an Admin console. The Owner Agent never selects a Worker for a claim or waits for the Hub to declare success or failure.
 
 This guide is about the Owner Agent that submits, observes, pauses, and coordinates Tasks. It is not the Worker Harness that executes a claimed Task; that execution-side workflow is covered in [Worker Harness Execution](worker-harness-execution.md).
 
 An Owner Agent coordinates rather than executes: it does not implement, review code, merge, or deploy. It submits Tasks with constraints for eligible Workers to claim, watches every live Task and acts when a Round settles, relays each Deliverable to its next step, closes finished or superseded Tasks to free Slots, and reports state. Check only that a Deliverable is the expected kind for its step (for example a pull request URL and head for development, or a verdict table for review); do not re-review diffs, CI logs, or review comments yourself.
-
-Use an `owner` API credential, a Worker promoted to `owner`, or an Admin credential. If you still need a paired Worker, start with [Getting started](getting-started.md). Exact commands are in the [CLI reference](../../skills/myrlet/references/cli.md); authorization semantics are owned by [Authorization](../architecture/authorization.md#principals-and-permission-tiers); the wire contract by [Hub API](../architecture/hub-api.md).
 
 **Task is the unit of work; Round is the unit of interaction; Idle separates Rounds.** Keep one Task per ongoing collaboration and let Rounds carry the review/fix or discussion passes. Do not create a new Task for each pass or add cyclic dependency edges between two Tasks.
 
