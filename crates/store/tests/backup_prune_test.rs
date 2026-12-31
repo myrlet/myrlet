@@ -120,6 +120,32 @@ async fn destructive_pruning_waits_for_backup_file_capture() {
     let first_output = dir.path().join("backup-before-prune.tar.gz");
     let (pause, backup) = start_paused_backup(&store, &first_output).await;
 
+    let raw = b"archive bytes for pruned";
+    let retry = store::archive::VerifiedArchive::verify(
+        pruned_archive.clone(),
+        ArchiveMetadata {
+            raw_length: raw.len() as u64,
+            raw_sha256: sha256_hex(raw),
+        },
+    )
+    .unwrap();
+    let (entered, paused) = tokio::sync::oneshot::channel();
+    let (resume, release) = std::sync::mpsc::channel();
+    let hook = std::sync::Mutex::new((Some(entered), release));
+    store::test_support::set_archive_io_hook(Arc::new(move || {
+        let mut hook = hook.lock().unwrap();
+        hook.0.take().unwrap().send(()).unwrap();
+        hook.1
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+    }));
+    let publication = store.publish_archive(worker.clone(), pruned_task.clone(), retry, PRUNE_NOW);
+    tokio::pin!(publication);
+    tokio::select! {
+        result = &mut publication => panic!("retry did not pause: {result:?}"),
+        result = paused => result.unwrap(),
+    }
+
     // Ordinary Task writes do not take the gate and still commit during capture.
     let live = submit(&store, "during-backup", definition("during backup")).await;
     assert!(store.get_task(live).await.is_ok());
@@ -138,6 +164,13 @@ async fn destructive_pruning_waits_for_backup_file_capture() {
 
     pause.release();
     backup.await.unwrap();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut prune)
+            .await
+            .is_err()
+    );
+    resume.send(()).unwrap();
+    publication.await.unwrap();
     let summary = prune.await.unwrap();
     assert_eq!(summary.files, 1);
     assert!(!archive_path(&store, &pruned_task).exists());

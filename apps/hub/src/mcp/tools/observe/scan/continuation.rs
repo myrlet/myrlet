@@ -5,8 +5,7 @@ use std::collections::{HashMap, HashSet};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use protocol::{
-    is_message_id, SpaceId, TaskId, WatchWorkerEvent, WatchWorkerTracker, WorkerApprovalStatus,
-    WorkerId,
+    is_message_id, SpaceId, WatchWorkerEvent, WatchWorkerTracker, WorkerApprovalStatus, WorkerId,
 };
 use serde::{Deserialize, Serialize};
 use store::reads::FailedTaskCursor;
@@ -18,14 +17,6 @@ use super::Position;
 const MAX_CONTINUATION_BYTES: usize = 64 * 1024;
 const CONTINUATION_PREFIX: &str = "watch2:";
 const CONTINUATION_VERSION: u8 = 2;
-
-/// Last failed Task covered by the scan in `(terminalAtMs, id)` order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct FailureBaseline {
-    pub(super) terminal_at_ms: i64,
-    pub(super) id: TaskId,
-}
 
 /// Opaque resume state for a scan that stopped at its budget.
 ///
@@ -50,7 +41,7 @@ pub(super) struct ScanContinuation {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) spaces: Vec<SpaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) failed_baseline: Option<FailureBaseline>,
+    pub(super) failed_baseline: Option<FailedTaskCursor>,
     /// Approved Workers that were online, so a later transition can report Offline.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) online_worker_baselines: Vec<WorkerId>,
@@ -193,10 +184,7 @@ pub(super) fn build_continuation(
         inbox_finished: scan.inbox_finished,
         chat_baselines: baselines,
         spaces: scan.spaces.clone(),
-        failed_baseline: failed_baseline.map(|cursor| FailureBaseline {
-            terminal_at_ms: cursor.terminal_at_ms,
-            id: cursor.id.clone(),
-        }),
+        failed_baseline: failed_baseline.cloned(),
         online_worker_baselines,
         pending_worker_baselines,
         pending_worker_events: scan.pending_workers.clone(),

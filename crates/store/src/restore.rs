@@ -6,7 +6,7 @@
 //! descriptors. Existing target contents are moved aside while the replacement is installed
 //! and restored on failure.
 
-mod archive;
+pub(crate) mod archive;
 mod database;
 mod fsops;
 mod lock;
@@ -69,6 +69,7 @@ pub struct RestoreSummary {
     pub target: String,
     pub files: u32,
     pub bytes: u64,
+    pub cleanup_warning: Option<String>,
 }
 
 /// Verify and restore `input` into the stopped Hub directory `target`.
@@ -77,7 +78,12 @@ pub fn restore_backup(
     target: &Path,
     force: bool,
 ) -> Result<RestoreSummary, RestoreError> {
-    restore_backup_impl(input, target, force, FailPoint::default())
+    let summary = restore_backup_impl(input, target, force, FailPoint::default())?;
+    if let Some(warning) = &summary.cleanup_warning {
+        use std::io::Write;
+        let _ = writeln!(io::stderr(), "warning: {warning}");
+    }
+    Ok(summary)
 }
 
 /// Test-support hook to fail after moving old entries and installing `installed_entries`
@@ -96,6 +102,7 @@ pub fn restore_backup_with_failure_after(
         FailPoint {
             after_old_moved: None,
             after_installed: Some(installed_entries),
+            ..FailPoint::default()
         },
     )
 }
@@ -115,6 +122,7 @@ pub fn restore_backup_with_old_move_failure_after(
         FailPoint {
             after_old_moved: Some(moved_entries),
             after_installed: None,
+            ..FailPoint::default()
         },
     )
 }
@@ -123,6 +131,7 @@ pub fn restore_backup_with_old_move_failure_after(
 struct FailPoint {
     after_old_moved: Option<usize>,
     after_installed: Option<usize>,
+    cleanup: bool,
 }
 
 fn restore_backup_impl(
@@ -151,7 +160,7 @@ fn restore_backup_impl(
 
     verify_target_identity(target, &target_meta)?;
     lock.verify(&target_dir)?;
-    swap_into_target(
+    let cleanup_warning = swap_into_target(
         &target_dir,
         staging_dir,
         &parent_dir,
@@ -167,6 +176,7 @@ fn restore_backup_impl(
         target: target.to_string_lossy().into_owned(),
         files: u32::try_from(extracted.len()).unwrap_or(u32::MAX),
         bytes: extracted.values().map(|file| file.size).sum(),
+        cleanup_warning,
     })
 }
 
@@ -307,7 +317,7 @@ fn swap_into_target(
     force: bool,
     lock: &TargetLock,
     fail_point: FailPoint,
-) -> Result<(), RestoreError> {
+) -> Result<Option<String>, RestoreError> {
     let mut backup_temp = TempDirHandle::create(parent, ".myrlet-restore-backup-")?;
     let backup_dir = backup_temp.dir();
     // Persist the backup directory name before moving old target entries into it.
@@ -374,8 +384,51 @@ fn swap_into_target(
             }
         };
     }
-    backup_temp.cleanup()?;
-    Ok(())
+    let cleanup = if fail_point.cleanup {
+        Err(io::Error::other("injected cleanup failure"))
+    } else {
+        backup_temp.cleanup()
+    };
+    Ok(cleanup.err().map(|error| {
+        let path = target_path.with_file_name(backup_temp.preserve());
+        format!(
+            "restore committed; could not finish removing old entries under {}: {error}",
+            path.display()
+        )
+    }))
+}
+
+#[test]
+fn cleanup_failure_preserves_old_entries_after_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let target = root.path().join("target");
+    let input = root.path().join("backup.tar.gz");
+    drop(crate::HubStore::open(&source.join("hub.sqlite")).unwrap());
+    crate::backup::create_backup(&source, &input, 1).unwrap();
+    protocol::ensure_private_dir(&target).unwrap();
+    fs::write(target.join("old"), b"old").unwrap();
+    let summary = restore_backup_impl(
+        &input,
+        &target,
+        true,
+        FailPoint {
+            cleanup: true,
+            ..FailPoint::default()
+        },
+    )
+    .unwrap();
+    assert!(target.join("hub.sqlite").exists());
+    assert!(!target.join("old").exists());
+    let backup = fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.join("old").exists())
+        .unwrap();
+    assert!(summary
+        .cleanup_warning
+        .unwrap()
+        .contains(backup.to_str().unwrap()));
 }
 
 fn rollback_swap(

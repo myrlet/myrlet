@@ -106,12 +106,7 @@ impl AttentionWatcher {
                 continuation.spaces.push(current);
             }
         }
-        let failed_watermark = continuation
-            .failed_baseline
-            .map(|baseline| FailedTaskCursor {
-                terminal_at_ms: baseline.terminal_at_ms,
-                id: baseline.id,
-            });
+        let failed_watermark = continuation.failed_baseline;
         let mut workers = WatchWorkerTracker::new();
         let mut worker_baselines = Vec::with_capacity(
             continuation.online_worker_baselines.len()
