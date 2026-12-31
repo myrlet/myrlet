@@ -150,7 +150,7 @@ pub struct HubStore {
     /// retention sweeps and Artifact deletion hold the write permit, so they cannot delete
     /// a file after a backup has snapshotted the row that references it. Ordinary Task reads
     /// and writes never acquire this gate.
-    backup_gate: tokio::sync::RwLock<()>,
+    backup_gate: std::sync::Arc<tokio::sync::RwLock<()>>,
     /// Gates Artifact publication against reconciliation and deletion.
     ///
     /// Publications hold a read permit across preparation, file installation, and
@@ -184,7 +184,7 @@ impl HubStore {
             db: BlockingSqlite::new(connection),
             archives_root,
             hub_dir: Some(parent.to_path_buf()),
-            backup_gate: tokio::sync::RwLock::new(()),
+            backup_gate: Default::default(),
             artifact_publication_gate: tokio::sync::RwLock::new(()),
             _archives_temp: None,
             mcp_event_keyring,
@@ -202,7 +202,7 @@ impl HubStore {
             db: BlockingSqlite::new(connection),
             archives_root,
             hub_dir: None,
-            backup_gate: tokio::sync::RwLock::new(()),
+            backup_gate: Default::default(),
             artifact_publication_gate: tokio::sync::RwLock::new(()),
             _archives_temp: Some(temp),
             mcp_event_keyring: mcp_events_crypto::EventSecretKeyring::ephemeral(),

@@ -20,14 +20,16 @@ impl HubStore {
             task_id: task_id.clone(),
             confirmed: true,
         };
+        let publication = self.backup_gate.clone().read_owned().await;
         let prepared = self
             .db
             .call(move |conn| archive::prepare(conn, &root, &worker_id, &task_id, upload, now_ms))
             .await?;
-        let (prepared, needs_insert) =
-            tokio::task::spawn_blocking(move || archive::install(prepared))
-                .await
-                .map_err(|_| StoreError::internal("archive install task failed"))??;
+        let ((prepared, needs_insert), _publication) = tokio::task::spawn_blocking(move || {
+            archive::install(prepared).map(|installed| (installed, publication))
+        })
+        .await
+        .map_err(|_| StoreError::internal("archive install task failed"))??;
         let event = self
             .db
             .call(move |conn| archive::confirm(conn, prepared, needs_insert))

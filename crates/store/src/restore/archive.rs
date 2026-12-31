@@ -19,7 +19,7 @@ const COPY_BUFFER_BYTES: usize = 64 * 1024;
 /// Pre-manifest bound on decompressed member bytes. Stops a hostile tar.gz from filling
 /// the disk before SHA-256 and manifest checks run. This is not a documented product quota;
 /// legitimate backups at or below this size restore unchanged.
-const MAX_RESTORE_EXTRACTED_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+pub(crate) const MAX_RESTORE_EXTRACTED_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 pub(super) struct ExtractedFile {
     pub(super) size: u64,
@@ -191,7 +191,11 @@ fn write_staged_entry<R: Read>(
     Ok((size, hex_lower(hasher.finalize())))
 }
 
-fn account_extracted_bytes(total: &mut u64, adding: u64, limit: u64) -> Result<(), RestoreError> {
+pub(crate) fn account_extracted_bytes(
+    total: &mut u64,
+    adding: u64,
+    limit: u64,
+) -> Result<(), RestoreError> {
     match total.checked_add(adding) {
         Some(next) if next <= limit => {
             *total = next;

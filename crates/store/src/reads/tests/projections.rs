@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn later_failure_with_lower_id_at_watermark_is_returned_once() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 3, 1);
+    let fail = |index| {
+        conn.execute(
+            "UPDATE tasks SET status='failed', terminal_at_ms=100 WHERE id=?1",
+            [seed_id(0, index).as_str()],
+        )
+        .unwrap();
+    };
+    fail(2);
+    let baseline = failed_task_watermark(&conn).unwrap();
+    fail(1);
+    let page = failed_tasks_after(&conn, baseline.as_ref(), 1).unwrap();
+    assert_eq!(page[0].id, seed_id(0, 1));
+    fail(0);
+    let page = failed_tasks_after(&conn, page.last(), 1).unwrap();
+    assert_eq!(page[0].id, seed_id(0, 0));
+    assert!(failed_tasks_after(&conn, page.last(), 1)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn failed_task_watermark_and_keyset_include_archived_rows_and_ignore_legacy_nulls() {
     let conn = initialized_connection();
     seed(&conn, 0, 4, 1);
@@ -23,6 +47,7 @@ fn failed_task_watermark_and_keyset_include_archived_rows_and_ignore_legacy_null
         Some(FailedTaskCursor {
             terminal_at_ms: 100,
             id: ids[1].clone(),
+            prior_ids: vec![ids[0].clone()],
         }),
         "archived rows count and the ID breaks same-millisecond ties"
     );
@@ -35,6 +60,7 @@ fn failed_task_watermark_and_keyset_include_archived_rows_and_ignore_legacy_null
         vec![FailedTaskCursor {
             terminal_at_ms: 100,
             id: ids[0].clone(),
+            prior_ids: vec![],
         }]
     );
     assert!(
@@ -49,6 +75,7 @@ fn failed_task_watermark_and_keyset_include_archived_rows_and_ignore_legacy_null
             Some(&FailedTaskCursor {
                 terminal_at_ms: 100,
                 id: ids[0].clone(),
+                prior_ids: vec![],
             }),
             10,
         )
@@ -56,15 +83,12 @@ fn failed_task_watermark_and_keyset_include_archived_rows_and_ignore_legacy_null
         vec![FailedTaskCursor {
             terminal_at_ms: 100,
             id: ids[1].clone(),
+            prior_ids: vec![ids[0].clone()],
         }],
         "same-millisecond rows resume by ID tie-break and skip the legacy NULL stamp"
     );
 
-    for sql in [
-        FAILED_TASK_WATERMARK_SQL,
-        FAILED_TASKS_FIRST_SQL,
-        FAILED_TASKS_AFTER_SQL,
-    ] {
+    for sql in [FAILED_TASK_WATERMARK_SQL, FAILED_TASKS_AFTER_SQL] {
         let plan = crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         assert!(
             plan.iter()

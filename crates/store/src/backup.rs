@@ -22,6 +22,8 @@ use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use tar::{Builder, EntryType, Header};
 
+use crate::restore::archive::{account_extracted_bytes, MAX_RESTORE_EXTRACTED_BYTES};
+
 /// Reserved Hub upload staging prefix; in-flight uploads are not committed backup state.
 const UPLOAD_STAGING_PREFIX: &str = ".myrlet-upload-";
 const EXCLUDED_FILES: [&str; 3] = ["admin.sock", "hub.lock", "mcp-events.key"];
@@ -39,6 +41,8 @@ pub enum BackupError {
     Snapshot,
     #[error("the backup archive could not be written")]
     Archive,
+    #[error("the backup exceeds the extracted byte limit for restore")]
+    RestoreLimit,
 }
 
 impl From<rusqlite::Error> for BackupError {
@@ -119,6 +123,15 @@ pub fn create_backup(
     output: &Path,
     now_ms: i64,
 ) -> Result<BackupSummary, BackupError> {
+    create_backup_limited(hub_dir, output, now_ms, MAX_RESTORE_EXTRACTED_BYTES)
+}
+
+fn create_backup_limited(
+    hub_dir: &Path,
+    output: &Path,
+    now_ms: i64,
+    limit: u64,
+) -> Result<BackupSummary, BackupError> {
     if !output.is_absolute() {
         return Err(BackupError::RelativeOutput);
     }
@@ -175,6 +188,7 @@ pub fn create_backup(
             .prepare("SELECT archive_path, source FROM entries ORDER BY archive_path")
             .map_err(|_| BackupError::Archive)?;
         let mut rows = statement.query([]).map_err(|_| BackupError::Archive)?;
+        let mut extracted_bytes = 0;
         while let Some(row) = rows.next().map_err(|_| BackupError::Archive)? {
             let archive_path: String = row.get(0).map_err(|_| BackupError::Archive)?;
             let source: Vec<u8> = row.get(1).map_err(|_| BackupError::Archive)?;
@@ -183,6 +197,8 @@ pub fn create_backup(
                 PathBuf::from(std::ffi::OsString::from_vec(source)),
             );
             let (size_bytes, sha256) = append_file(&mut builder, &entry, now_ms)?;
+            account_extracted_bytes(&mut extracted_bytes, size_bytes, limit)
+                .map_err(|_| BackupError::RestoreLimit)?;
             let manifest_file = ManifestFile {
                 path: entry.archive_path,
                 size_bytes,
@@ -229,6 +245,8 @@ pub fn create_backup(
             .as_file_mut()
             .seek(SeekFrom::Start(0))
             .map_err(|_| BackupError::Archive)?;
+        account_extracted_bytes(&mut extracted_bytes, manifest_size, limit)
+            .map_err(|_| BackupError::RestoreLimit)?;
         let mut header = tar_header(manifest_size, now_ms);
         builder
             .append_data(&mut header, "manifest.json", manifest_file.as_file_mut())
@@ -257,6 +275,23 @@ pub fn create_backup(
         bytes,
         sha256,
     })
+}
+
+#[test]
+fn manifest_counts_toward_restore_limit_before_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join("hub.sqlite");
+    Connection::open(&db)
+        .unwrap()
+        .execute_batch("CREATE TABLE sample(value)")
+        .unwrap();
+    let output = root.path().join("backup.tar.gz");
+    let limit = db.metadata().unwrap().len();
+    assert!(matches!(
+        create_backup_limited(root.path(), &output, 0, limit),
+        Err(BackupError::RestoreLimit)
+    ));
+    assert!(!output.exists());
 }
 
 /// Copy the live Hub database with the SQLite Online Backup API from a separate read-only
